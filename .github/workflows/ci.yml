@@ -129,20 +129,15 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      # tar <8 and minimatch <11.0.8 reach us only through electron-builder
+      # tar and minimatch reach us vulnerable only through electron-builder
       # (app-builder-lib 26.18.0, @electron/universal 2.0.3, node-gyp 12.4.0),
-      # which runs at packaging time only. Upstream has not released a version
-      # that allows the fixed majors (electron-userland/electron-builder#10683).
-      # Drop this list once `bun audit fix` can raise them.
-      - run: >-
-          bun audit
-          --ignore=GHSA-25mm-r35j-6hgm --ignore=GHSA-3wwj-8j6r-q339
-          --ignore=GHSA-4pf9-5fpx-xmr6 --ignore=GHSA-6wwr-g865-f46r
-          --ignore=GHSA-72fp-85cc-g945 --ignore=GHSA-7c32-79xj-j3jp
-          --ignore=GHSA-98v3-7xjr-fg83 --ignore=GHSA-c859-jr93-m5j4
-          --ignore=GHSA-ffhw-4r4q-5cwv --ignore=GHSA-g3hv-75wg-m249
-          --ignore=GHSA-gvrf-jx37-rjv5 --ignore=GHSA-hqgx-p3r3-2cfg
-          --ignore=GHSA-jmj2-9c5q-vw73 --ignore=GHSA-mhqm-9wj8-w7r4
-          --ignore=GHSA-mpg7-vg3p-wc3m --ignore=GHSA-p96f-8xj2-g85p
-          --ignore=GHSA-ph3c-p786-j4rp --ignore=GHSA-qv2w-fc3h-pm27
-          --ignore=GHSA-rgjp-p5j7-w36x --ignore=GHSA-wpwg-r92p-fjjh
+      # which runs at packaging time only and allows no fixed major yet
+      # (electron-userland/electron-builder#10683). New advisories against them
+      # keep appearing, so every one filed against these two packages is
+      # ignored, not a fixed list. Remove once `bun audit fix` can raise them,
+      # and before any runtime dependency starts pulling tar or minimatch in.
+      - name: bun audit
+        run: |
+          report=$(bun audit --json || true)
+          mapfile -t ignores < <(jq -r '(.tar // [], .minimatch // [])[] | "--ignore=" + (.url | split("/") | last)' <<<"$report")
+          bun audit "${ignores[@]}"
