@@ -194,10 +194,11 @@ describe("answering an ask_user raised for an external question", () => {
     await host.until(() => page.asks().length === 1);
     expect(page.asks()[0]?.eventId).toBe(second);
 
+    await host.until(() => page.needsYou(botId) === 2);
     await answer(page.asks()[0]!.id, "Yes");
     await host.until(() => page.rows()[second] === "acted");
     expect(page.rows()[first]).toBe("open");
-    expect(page.needsYou(botId)).toBe(1);
+    await host.until(() => page.needsYou(botId) === 1);
   });
 
   test("an ask the user answers after its event was dismissed still reaches the bot, and the event stays dismissed", async () => {
@@ -226,11 +227,13 @@ describe("asks that are not about an external question", () => {
     expect(page.asks()[0]).toMatchObject({ question: "Name?" });
     expect("eventId" in page.asks()[0]!).toBe(false);
 
+    // The open event and the pending ask each count until the answer closes the ask.
+    await host.until(() => page.needsYou(botId) === 2);
     await answer(page.asks()[0]!.id, "Ada");
     await host.until(() => host.toolResults().length === 1);
     expect(host.toolResults()).toEqual(["Ada"]);
     expect(page.rows()[eventId]).toBe("open");
-    expect(page.needsYou(botId)).toBe(1);
+    await host.until(() => page.needsYou(botId) === 1);
   });
 
   test("an ask for a question of another bot is not linked, and answering it leaves that bot's question open", async () => {
@@ -305,10 +308,11 @@ describe("asks that are not about an external question", () => {
     expect("eventId" in page.asks()[0]!).toBe(false);
 
     host.stopAsking();
+    await host.until(() => page.needsYou(botId) === 2);
     await answer(page.asks()[0]!.id, "Postgres");
     await host.until(() => host.messagesOf(botId).length === 2);
     expect(page.rows()[queued]).toBe("open");
-    expect(page.needsYou(botId)).toBe(1);
+    await host.until(() => page.needsYou(botId) === 1);
   });
 
   test("an ask in a new session cannot name an event from the old one", async () => {
