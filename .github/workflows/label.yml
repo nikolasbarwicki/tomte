@@ -1,0 +1,31 @@
+name: label
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  label:
+    name: label
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The title comes from the event payload. This job does not check out the pull request.
+      - name: Label from the Conventional Commit title
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = context.payload.pull_request.title || "";
+            const type = title.split(":")[0].split("(")[0].trim();
+            const labels = { feat: "enhancement", fix: "bug", docs: "documentation" };
+            const label = labels[type];
+            if (!label) return;
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.payload.pull_request.number,
+              labels: [label],
+            });
