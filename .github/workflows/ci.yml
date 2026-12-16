@@ -141,3 +141,16 @@ jobs:
           report=$(bun audit --json || true)
           mapfile -t ignores < <(jq -r '(.tar // [], .minimatch // [])[] | "--ignore=" + (.url | split("/") | last)' <<<"$report")
           bun audit "${ignores[@]}"
+
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+
+      - name: Check the deploy script
+        run: shellcheck deploy/install.sh
