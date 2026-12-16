@@ -14,14 +14,24 @@ export const duration = (ms: number) => {
   return min % 60 === 0 ? `${min / 60} h` : `${Math.floor(min / 60)} h ${min % 60} min`;
 };
 
-export const fileSize = (n: number) =>
-  n < 1024
-    ? `${n} B`
-    : n < 1024 ** 2
-      ? `${(n / 1024).toFixed(1)} KB`
-      : n < 1024 ** 3
-        ? `${(n / 1024 ** 2).toFixed(1)} MB`
-        : `${(n / 1024 ** 3).toFixed(1)} GB`;
+const SIZE_UNITS = ["B", "KB", "MB", "GB"] as const;
+
+/** Byte count people can read. A value that would round to 1024.0 of a unit steps up, so 1048575 is "1.0 MB". */
+export const fileSize = (n: number) => {
+  if (n < 1024) return `${n} B`;
+  let value = n;
+  let unit = 0;
+  while (value >= 1024 && unit < SIZE_UNITS.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  let shown = value.toFixed(1);
+  if (Number(shown) >= 1024 && unit < SIZE_UNITS.length - 1) {
+    shown = (Number(shown) / 1024).toFixed(1);
+    unit++;
+  }
+  return `${shown} ${SIZE_UNITS[unit]}`;
+};
 
 const midnight = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
 
