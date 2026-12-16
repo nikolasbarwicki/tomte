@@ -18,7 +18,8 @@ Definition of done: `bun run check` passes, plus relevant smokes when touching U
 - **Stale docs.** When documentation and code disagree, follow the code and report or update every mismatch.
 - **Expensive / real-model scripts.** Ask before running `bun run eval:loop-routing` (runs ~31 sessions on the user's real Claude sign-in; `--dry-run` is free).
 - **Licensing.** AGPL-3.0-only (ADR-0013). Any new bundled non-npm component needs its license text in `licenses/<name>.txt` and an entry in `NOTICE`.
-- **Deploy kit.** Keep `deploy/README.md` in sync with `deploy/install.sh`, `deploy/tomte.service`, and `packages/host/src/platform/config.ts`. Check changes with `shellcheck deploy/install.sh`, `caddy validate --config deploy/Caddyfile --adapter caddyfile`, and (Linux) `systemd-analyze verify deploy/tomte.service`.
+- **Deploy kit.** Keep `deploy/README.md` in sync with `deploy/install.sh`, `deploy/tomte.service`, and `packages/host/src/platform/config.ts`. Check changes with `shellcheck deploy/install.sh` (CI runs this on every pull request and on pushes to `main` and `master`), `caddy validate --config deploy/Caddyfile --adapter caddyfile`, and (Linux) `systemd-analyze verify deploy/tomte.service`.
+- **CI.** `.github/workflows/ci.yml` runs `bun run check`, the PR title lint, sherif, gitleaks, `bun audit`, and `shellcheck deploy/install.sh`.
 
 ## Where to read next
 
