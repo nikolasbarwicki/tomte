@@ -1,4 +1,4 @@
-import { Attachment, BotModel, EffortLevel } from "@tomte/contract/events";
+import { Attachment, HarnessId } from "@tomte/contract/events";
 import { z } from "zod";
 
 import {
@@ -25,8 +25,9 @@ const Send = z.object({
 const Id = z.object({ id: z.string() });
 /** `note`: a line for the bot with the answer, which a Deny carries as the reason. */
 const Answer = Id.extend({ value: z.string(), note: z.string().trim().max(500).optional() });
-const Model = z.object({ model: BotModel });
-const Effort = z.object({ effort: EffortLevel });
+const Model = z.object({ model: z.string().min(1) });
+const Effort = z.object({ effort: z.string().min(1) });
+const Harness = z.object({ harness: HarnessId });
 
 /** Routes that act on the chat the page shows. */
 export function chatRoutes({ dataRoot, db, chats, browser, routines }: ApiContext): OpenChatRoutes {
@@ -71,11 +72,20 @@ export function chatRoutes({ dataRoot, db, chats, browser, routines }: ApiContex
       return json(res, { error: "no such question" }, 404);
     },
     "/api/model": async ({ res, parse }, chat) => {
-      await chat.setModel(parse(Model).model);
-      return json(res, { ok: true });
+      const refused = await chat.setModel(parse(Model).model);
+      return refused ? json(res, { error: refused }, 400) : json(res, { ok: true });
     },
     "/api/effort": async ({ res, parse }, chat) => {
-      await chat.setEffort(parse(Effort).effort);
+      const refused = await chat.setEffort(parse(Effort).effort);
+      return refused ? json(res, { error: refused }, 400) : json(res, { ok: true });
+    },
+    "/api/harness": async ({ res, parse }, chat) => {
+      const { harness } = parse(Harness);
+      if (harness === chat.bot.harness) return json(res, { ok: true });
+      const refused = await chat.setHarness(harness);
+      if (refused) return json(res, { error: refused }, 409);
+      routines.sessionEnded(chat.bot.id);
+      browser.cancelTakeover(chat.bot.id, "a new session started");
       return json(res, { ok: true });
     },
     "/api/session/new": async ({ res }, chat) => {

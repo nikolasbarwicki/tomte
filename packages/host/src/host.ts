@@ -105,7 +105,9 @@ async function phaseCreate(cwd: string, sessionId: string) {
   t.close();
   const file = join(botFilesPath(acceptanceRoot(cwd), sessionId), "hello.txt");
   if (!existsSync(file)) throw new Error("hello.txt was not created");
-  console.log(`result=${r.result.subtype} hello.txt=${JSON.stringify(readFileSync(file, "utf8"))}`);
+  console.log(
+    `tools=${r.toolsUsed.join(",")} hello.txt=${JSON.stringify(readFileSync(file, "utf8"))}`,
+  );
 }
 
 async function phaseResume(cwd: string, sessionId: string) {
@@ -208,7 +210,7 @@ async function chat(botArg?: string) {
     const [c, arg] = line.split(/\s+/, 2);
     try {
       if (c === "/model" && arg) await t.setModel(arg);
-      else if (c === "/effort" && arg) await t.setEffort(arg as Parameters<Thread["setEffort"]>[0]);
+      else if (c === "/effort" && arg) await t.setEffort(arg);
       else if (c === "/new") {
         t.close("new session");
         newSession(config.dataRoot, bot);
@@ -217,16 +219,9 @@ async function chat(botArg?: string) {
       } else {
         touchBot(config.dataRoot, bot);
         process.stdout.write("claude> ");
-        await t.send(line, (m) => {
-          if (
-            m.type === "stream_event" &&
-            m.event.type === "content_block_delta" &&
-            m.event.delta.type === "text_delta"
-          )
-            process.stdout.write(m.event.delta.text);
-          if (m.type === "assistant")
-            for (const b of m.message.content)
-              if (b.type === "tool_use") process.stdout.write(`\n  [tool ${b.name}]\n`);
+        await t.send(line, (e) => {
+          if (e.type === "delta") process.stdout.write(e.text);
+          if (e.type === "tool") process.stdout.write(`\n  [tool ${e.name}]\n`);
         });
         process.stdout.write("\n");
       }
