@@ -27,6 +27,7 @@
     "probe:credential-fd": "bun scripts/probe-credential-fd.ts",
     "typecheck": "bun --filter '*' typecheck && tsc -p scripts",
     "test": "bun test && bun scripts/check-coverage.ts",
+    "test:file": "bun --config=scripts/bunfig.test-file.toml test",
     "depcheck": "depcruise packages",
     "check": "bun scripts/check-stamp.ts begin && bun run fmt:check && bun run lint && bun run knip && bun run typecheck && bun run depcheck && bun run test && bun scripts/check-stamp.ts write",
     "fmt": "oxfmt",

@@ -84,7 +84,7 @@ jobs:
             echo "No test files changed."
             exit 0
           fi
-          bun test --rerun-each 10 --coverage-reporter=lcov "${files[@]/#/./}"
+          bun run test:file --rerun-each 10 "${files[@]/#/./}"
 
   pr-title:
     name: pr-title

@@ -8,7 +8,7 @@ Definition of done: `bun run check` passes, plus relevant smokes when touching U
 - Dev server (host + Vite UI on `127.0.0.1:5173`): `bun run dev`
 - Full gate (runs in order, stops on first failure): `bun run check`
 - Individual gates: `bun run fmt:check` (`bun run fmt` fixes), `bun run lint`, `bun run knip`, `bun run typecheck`, `bun run depcheck`, `bun run test`
-- Single test file: `bun test --coverage-reporter=lcov <path/to/file.test.ts>` (drops the repo-wide coverage table)
+- Single test file: `bun run test:file ./path/to/file.test.ts` (no coverage table or per-file threshold)
 - Browser smokes (needs Chrome; outside `check`): `bun run smoke:ui`
 
 ## Non-standard rules and gotchas
