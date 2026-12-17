@@ -38,7 +38,7 @@ afterEach(async () => {
 async function antigravityBot(h: HandoffHost) {
   const id = h.createBot("Ada");
   expect((await h.ui("/api/open", { botId: id })).status).toBe(200);
-  page = await watchEvents(h);
+  page = await watchEvents(h, { chatOf: id });
   expect((await h.ui("/api/harness", { harness: "antigravity" })).status).toBe(200);
   return id;
 }
@@ -174,8 +174,7 @@ describe("an Antigravity bot", () => {
 
     await h.restart();
     expect((await h.ui("/api/open", { botId: id })).status).toBe(200);
-    page = await watchEvents(h);
-    await h.until(() => of("delta").length > 0);
+    page = await watchEvents(h, { chatOf: id });
     expect(
       of("delta")
         .map((e) => e.text)
@@ -198,8 +197,7 @@ describe("an Antigravity bot", () => {
     await h.restart();
     h.acpForget();
     expect((await h.ui("/api/open", { botId: id })).status).toBe(200);
-    page = await watchEvents(h);
-    await h.until(() => of("delta").length > 0);
+    page = await watchEvents(h, { chatOf: id });
     await send(h, "which word?");
     await h.until(() => echoed("which word?"));
     expect(
@@ -211,8 +209,8 @@ describe("an Antigravity bot", () => {
 
     await h.restart();
     expect((await h.ui("/api/open", { botId: id })).status).toBe(200);
-    page = await watchEvents(h);
-    await h.until(() => JSON.stringify(of("user")).includes("which word?"));
+    page = await watchEvents(h, { chatOf: id });
+    expect(JSON.stringify(of("user"))).toContain("which word?");
     expect(JSON.stringify(of("user"))).toContain("remember the word teal");
     await send(h, "still there?");
     await h.until(() => echoed("still there?"));

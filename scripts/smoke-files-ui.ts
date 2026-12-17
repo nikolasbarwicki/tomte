@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { botFilesPath } from "../packages/host/src/bots/index.ts";
-import { startSmoke } from "./smoke-kit.ts";
+import { sendWithEnter, startSmoke } from "./smoke-kit.ts";
 
 const smoke = await startSmoke("files-ui", { hostFlags: () => ["--max-upload-mib", "1"] });
 const { host, page, check, pageErrors, runDir } = smoke;
@@ -74,7 +74,7 @@ try {
   await picker(composer, false).setInputFiles(join(source, "report.txt"));
   await picker(composer, true).setInputFiles(join(source, "tree"));
   await box.fill("read these");
-  await box.press("Enter");
+  await sendWithEnter(box);
   await host.until(() => host.messagesOf(botId).length === 1);
   const sent = host.messagesOf(botId)[0]!;
   check(sent.startsWith("read these\n"), "the message carries its text");
@@ -94,7 +94,7 @@ try {
   console.log("the same folder attached again goes into a new one");
   await picker(composer, true).setInputFiles(join(source, "tree"));
   await box.fill("again");
-  await box.press("Enter");
+  await sendWithEnter(box);
   await host.until(() => host.messagesOf(botId).length === 2);
   check(
     host.messagesOf(botId)[1]!.includes(`path="${join(files, "attachments", "tree 2")}"`),

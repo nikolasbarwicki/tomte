@@ -46,6 +46,46 @@ jobs:
 
       - run: bun run check
 
+  # A test that races fails some runs only, so one green `check` cannot clear it. Every test file the PR adds or changes runs ten
+  # times here before it can land.
+  rerun-changed-tests:
+    name: rerun-changed-tests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Cache Bun install cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - run: bun install --frozen-lockfile
+
+      - name: Install Linux sandbox tools
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap socat
+
+      - name: Rerun changed tests
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mapfile -t files < <(git diff --name-only --diff-filter=AM "$BASE_SHA"...HEAD -- '*.test.ts' '*.test.tsx')
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No test files changed."
+            exit 0
+          fi
+          bun run test:file --rerun-each 10 "${files[@]/#/./}"
+
   pr-title:
     name: pr-title
     if: github.event_name == 'pull_request'
