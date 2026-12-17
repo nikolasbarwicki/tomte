@@ -7,9 +7,13 @@ import {
   type EffortLevel,
   type Query,
   type SDKMessage,
-  type SDKResultMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { DEFAULT_EFFORT, DEFAULT_MODEL, type MemoryScope } from "@tomte/contract/events";
+import {
+  DEFAULT_EFFORT,
+  DEFAULT_MODEL,
+  EffortLevel as Effort,
+  type MemoryScope,
+} from "@tomte/contract/events";
 
 import {
   claudeHarness,
@@ -17,41 +21,37 @@ import {
   spawnOptions,
   type ClaudeAccess,
   type HostServerLease,
-  type HostServersSource,
   type ResolvedCli,
 } from "../harness/index.ts";
 import type { IntegrationsSource } from "../integrations/index.ts";
+import type { BotThread, TurnEvent, TurnResult } from "./bot-thread.ts";
 import { type MemoryPaths } from "./memory.ts";
 import {
-  ASK_INSTRUCTIONS,
   Inbox,
-  MEMORY_INSTRUCTIONS,
   createCanUseTool,
   createHostMcpServer,
-  memorySections,
+  systemPromptAppend,
   type HostDelegate,
 } from "./session-kit.ts";
-import { TurnError, type TurnUsage, type UsageMeter } from "./usage.ts";
+import { TurnError, type UsageMeter } from "./usage.ts";
 
-/** What every bot thread the host opens shares, whether in a chat or in a headless routine run. */
-export interface ThreadEnv {
-  /** The workspace directory the Claude CLI runs in. */
-  cwd: string;
-  /** Where bots, their memory and the user memory live. */
-  dataRoot: string;
-  cli: ResolvedCli;
-  /** The environment and sign-in every Claude CLI child runs with. */
-  claude: ClaudeAccess;
-  integrations: IntegrationsSource;
-  hostServers: HostServersSource;
-  /** Extra environment variables for the Claude CLI of one bot, such as where it posts external events. Read whenever a session opens. */
-  botEnv: (botId: string) => Promise<Record<string, string>>;
-  /** Approve every tool call instead of asking the user; off when `HostConfig.askApproval` is set. */
-  approveAll: boolean;
-  /** Whether the owner always allows this bot a tool (`allow_always`); asked before the delegate. */
-  allows: (botId: string, tool: string) => boolean;
-  /** Sees every result of every thread, to tell each turn's usage from the session's running totals. */
-  meter: UsageMeter;
+function showMessage(m: SDKMessage, emit: (e: TurnEvent) => void) {
+  if (m.type === "system" && m.subtype === "compact_boundary")
+    emit({
+      type: "compacted",
+      trigger: m.compact_metadata.trigger,
+      preTokens: m.compact_metadata.pre_tokens,
+    });
+  if (m.type === "assistant")
+    for (const blk of m.message.content)
+      if (blk.type === "tool_use")
+        emit({ type: "tool", name: blk.name, input: JSON.stringify(blk.input) });
+  if (m.type !== "stream_event" || m.parent_tool_use_id) return;
+  const ev = m.event;
+  if (ev.type === "content_block_start" && ev.content_block.type === "text")
+    emit({ type: "text_start" });
+  if (ev.type === "content_block_delta" && ev.delta.type === "text_delta")
+    emit({ type: "delta", text: ev.delta.text });
 }
 
 export interface ThreadOptions {
@@ -90,17 +90,8 @@ export interface ThreadOptions {
   filesDir?: string;
 }
 
-const HOST_INSTRUCTIONS = `${ASK_INSTRUCTIONS}\n\n${MEMORY_INSTRUCTIONS}`;
-
-export interface TurnResult {
-  result: SDKResultMessage & { subtype: "success" };
-  text: string;
-  toolsUsed: string[];
-  /** What this turn used; null when the host cannot tell (a resumed session it had no mark for). */
-  usage: TurnUsage | null;
-}
-
-export class Thread {
+/** A bot session on Claude Code, through the Agent SDK. */
+export class Thread implements BotThread {
   readonly sessionId: string;
   private started: boolean;
   private live?:
@@ -142,16 +133,14 @@ export class Thread {
     await this.o.claude.requireSignIn();
     const session = await this.o.integrations?.session(this.o.filesDir);
     const lease = this.o.hostServers?.();
-    const persona = this.o.persona?.();
-    const append =
-      HOST_INSTRUCTIONS +
-      (lease?.instructions ? `\n\n${lease.instructions}` : "") +
-      (persona ? `\n\n${persona}` : "") +
-      memorySections(this.o.memory);
     const launch = claudeHarness.launch({
       hostServers: lease?.servers ?? [],
       integrations: session,
-      systemPromptAppend: append,
+      systemPromptAppend: systemPromptAppend({
+        leaseInstructions: lease?.instructions,
+        persona: this.o.persona?.(),
+        memory: this.o.memory,
+      }),
       isolation: lease?.isolation,
     });
     try {
@@ -216,7 +205,7 @@ export class Thread {
     }
   }
 
-  async send(text: string, onEvent?: (m: SDKMessage) => void): Promise<TurnResult> {
+  async send(text: string, onEvent?: (e: TurnEvent) => void): Promise<TurnResult> {
     if (this.busy) throw new Error("a turn is already running on this thread");
     this.busy = true;
     this.closedMidSend = false;
@@ -239,7 +228,7 @@ export class Thread {
       while (true) {
         const { value: m, done } = await it.next();
         if (done) throw new Error("Claude Code exited before the turn produced a result");
-        onEvent?.(m);
+        if (onEvent) showMessage(m, onEvent);
         if (m.type === "assistant") {
           for (const b of m.message.content) {
             if (b.type === "text") out += b.text;
@@ -254,7 +243,7 @@ export class Thread {
             throw new TurnError(`turn failed (${m.subtype}): ${detail}`, usage);
           }
           await this.reconcileIntegrations();
-          return { result: m, text: m.result || out, toolsUsed, usage };
+          return { text: m.result || out, toolsUsed, usage };
         }
       }
     } catch (e) {
@@ -275,10 +264,10 @@ export class Thread {
     this.log(`[host] setModel(${model}) called on live query session=${this.sessionId}`);
   }
 
-  async setEffort(effort: EffortLevel) {
-    this.effort = effort;
+  async setEffort(effort: string) {
+    this.effort = Effort.parse(effort);
     if (!this.live) return;
-    await this.live.q.applyFlagSettings({ effortLevel: effort });
+    await this.live.q.applyFlagSettings({ effortLevel: this.effort });
     this.log(`[host] applyFlagSettings(effortLevel=${effort}) on live query`);
   }
 

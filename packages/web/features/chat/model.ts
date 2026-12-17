@@ -1,4 +1,6 @@
+import type { HarnessCatalog } from "@tomte/contract/api";
 import type {
+  Bot,
   ChatMode,
   Presence,
   SourceEvent,
@@ -7,6 +9,17 @@ import type {
 } from "@tomte/contract/events";
 
 import type { Item } from "@/host/transcript.ts";
+
+/**
+ * What the model chip says the bot runs on: the catalog's names ("Gemini 4 Neon · High"), just the model's name when it has no
+ * efforts, and the raw ids while the catalog is not loaded or does not list the model.
+ */
+export function modelLabel(bot: Pick<Bot, "model" | "effort">, catalog?: HarnessCatalog): string {
+  const model = catalog?.models.find((m) => m.id === bot.model);
+  if (!model) return `${bot.model} · ${bot.effort}`;
+  if (model.efforts.length === 0) return model.name;
+  return `${model.name} · ${model.efforts.find((e) => e.id === bot.effort)?.name ?? bot.effort}`;
+}
 
 /** What the bot is doing for the chat: a background-tasks bot says it itself, a standard bot is working while its turn runs. */
 export const livePresence = (

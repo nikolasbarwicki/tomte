@@ -3,7 +3,7 @@
 import { z } from "zod";
 
 import { BotAvatar } from "./avatars.ts";
-import { EventSource, ExternalEventKind, WorkSnapshot } from "./events.ts";
+import { EventSource, ExternalEventKind, HarnessId, WorkSnapshot } from "./events.ts";
 
 /** Whether bots can get a browser on this host, and why not. */
 export const BrowserAvailability = z.discriminatedUnion("status", [
@@ -306,20 +306,54 @@ export type ProviderStatus = z.infer<typeof ProviderStatus>;
 export const ClaudeTokenSaved = z.object({ ok: z.literal(true), status: ProviderStatus });
 export type ClaudeTokenSaved = z.infer<typeof ClaudeTokenSaved>;
 
+/** One pickable value of a harness setting: the id the host stores and sends to the CLI, and the label the UI shows. */
+export const HarnessChoice = z.object({ id: z.string(), name: z.string() });
+export type HarnessChoice = z.infer<typeof HarnessChoice>;
+
+/** A model a bot may pick on a harness, with the reasoning efforts that model takes. */
+export const HarnessModel = HarnessChoice.extend({
+  /** In the order the UI shows them; empty when the model has no effort setting. */
+  efforts: z.array(HarnessChoice),
+  /** The effort the model runs at until one is picked; null when `efforts` is empty. */
+  defaultEffort: z.string().nullable(),
+});
+export type HarnessModel = z.infer<typeof HarnessModel>;
+
 /**
- * A model provider the host runs bots on. Claude is the only one today; the list is how the UI is told about more.
- * `access` is how the host reaches it (`subscription`: a sign-in of the provider's CLI; `api_key`: a custom provider). `connect` is the one step that
- * signs the host in, shown while it is not connected. `models` are the ids a bot may pick.
+ * What a harness offers a bot. `available` is false while the host cannot start it (its CLI is missing or signed out), with `detail`
+ * saying why; `models` may then be empty. `defaultModel` is what a bot switched to this harness starts on. `backgroundTasks`: whether
+ * it can run a background-tasks chat.
+ */
+export const HarnessCatalog = z.object({
+  id: HarnessId,
+  name: z.string(),
+  available: z.boolean(),
+  detail: z.string(),
+  models: z.array(HarnessModel),
+  defaultModel: z.string().nullable(),
+  backgroundTasks: z.boolean(),
+});
+export type HarnessCatalog = z.infer<typeof HarnessCatalog>;
+
+/** The `/api/harnesses` response, one catalog per harness in `HarnessId` order. */
+export const HarnessCatalogs = z.object({ harnesses: z.array(HarnessCatalog) });
+export type HarnessCatalogs = z.infer<typeof HarnessCatalogs>;
+
+/**
+ * A model provider the host runs bots on: one per harness. `access` is how the host reaches it (`subscription`: a sign-in of the
+ * provider's CLI; `api_key`: a custom provider). `connect` is the one step that signs the host in, shown while it is not connected.
+ * `models` are what a bot may pick. The Claude-only fields (`gateway`, `longLivedToken`, `sshCommand`, `login`) are null or false
+ * for another harness.
  */
 export const ModelProvider = z.object({
-  id: z.string(),
+  id: HarnessId,
   name: z.string(),
   vendor: z.string(),
   access: z.enum(["subscription", "api_key"]),
   status: ProviderStatus,
   detail: z.string(),
   connect: z.string(),
-  models: z.array(z.string()),
+  models: z.array(HarnessModel),
   /** The account the CLI is signed in with; null unless signed in. */
   account: z
     .object({

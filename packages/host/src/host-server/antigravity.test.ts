@@ -1,0 +1,231 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { z } from "zod";
+
+import { getBot } from "../bots/index.ts";
+import { defined } from "../testing/defined.ts";
+import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
+import { watchEvents, type EventsWatch } from "../testing/watch-events.ts";
+
+const REMOTE = ["--mode", "remote", "--secrets-key-file", "/etc/tomte-test/secrets.key"];
+
+let host: HandoffHost | undefined;
+let page: EventsWatch | undefined;
+let temp: string;
+const savedConfigDir = process.env.CLAUDE_CONFIG_DIR;
+
+async function start(flags: string[] = [], env: Record<string, string> = {}) {
+  temp = realpathSync(mkdtempSync(join(tmpdir(), "antigravity-")));
+  // The Agent SDK reads transcripts from this process's own config directory; keep it away from the real one.
+  process.env.CLAUDE_CONFIG_DIR = join(temp, "host-process-claude");
+  host = await startHandoffHost(flags, undefined, undefined, undefined, env);
+  return host;
+}
+
+afterEach(async () => {
+  page?.stop();
+  page = undefined;
+  await host?.stop();
+  host = undefined;
+  if (savedConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = savedConfigDir;
+  rmSync(temp, { recursive: true, force: true });
+});
+
+async function antigravityBot(h: HandoffHost) {
+  const id = h.createBot("Ada");
+  expect((await h.ui("/api/open", { botId: id })).status).toBe(200);
+  page = await watchEvents(h);
+  expect((await h.ui("/api/harness", { harness: "antigravity" })).status).toBe(200);
+  return id;
+}
+
+const requests = (h: HandoffHost, method: string) =>
+  h.acpCalls().filter((c) => c.type === "request" && c.method === method);
+const SessionParams = z.object({ sessionId: z.string() });
+const ConfigParams = z.object({ configId: z.string(), value: z.string() });
+const PromptParams = z.object({ prompt: z.array(z.object({ text: z.string() })) });
+const promptedSessions = (h: HandoffHost) =>
+  requests(h, "session/prompt").map((r) => SessionParams.parse(r.params).sessionId);
+const of = (type: string) => page!.events().filter((e) => e.type === type);
+const echoed = (text: string) =>
+  of("delta")
+    .map((e) => e.text)
+    .join("")
+    .includes(`echo: ${text}`);
+
+async function send(h: HandoffHost, text: string) {
+  const ended = of("done").length + of("error").length;
+  expect((await h.ui("/api/send", { text })).status).toBe(200);
+  await h.until(() => of("done").length + of("error").length > ended, 8000);
+}
+
+describe("an Antigravity bot", () => {
+  test("switching starts a new session on the harness's default model and streams the agent's reply", async () => {
+    const h = await start();
+    const id = await antigravityBot(h);
+    expect(getBot(h.dataRoot, id)).toMatchObject({
+      harness: "antigravity",
+      model: "fake-flash",
+      effort: "high",
+    });
+    expect(getBot(h.dataRoot, id)?.sessions).toHaveLength(2);
+
+    await send(h, "hello there");
+    const deltas = of("delta")
+      .map((e) => e.text)
+      .join("");
+    expect(deltas).toBe("echo: hello there");
+    expect(of("error")).toEqual([]);
+    expect(requests(h, "session/new").at(-1)?.params).toMatchObject({
+      _meta: { antigravity: { systemPrompt: { append: expect.any(String) } } },
+    });
+    const prompt = PromptParams.parse(requests(h, "session/prompt").at(-1)?.params);
+    expect(prompt.prompt[0]?.text).toContain("hello there");
+    expect(h.messagesOf(id)).toEqual([]);
+  });
+
+  test("a model and an effort the bot picks reach the agent; one its harness lacks is refused", async () => {
+    const h = await start();
+    const id = await antigravityBot(h);
+    await send(h, "first");
+
+    expect((await h.ui("/api/model", { model: "opus" })).status).toBe(400);
+    expect((await h.ui("/api/effort", { effort: "max" })).status).toBe(400);
+
+    expect((await h.ui("/api/model", { model: "fake-pro" })).status).toBe(200);
+    expect((await h.ui("/api/effort", { effort: "xhigh" })).status).toBe(200);
+    const config = () =>
+      requests(h, "session/set_config_option").map((r) => {
+        const p = ConfigParams.parse(r.params);
+        return `${p.configId}=${p.value}`;
+      });
+    await h.until(() => config().includes("thought_level=xhigh"));
+    expect(config()).toContain("model=fake-pro");
+    expect(getBot(h.dataRoot, id)).toMatchObject({ model: "fake-pro", effort: "xhigh" });
+
+    expect((await h.ui("/api/model", { model: "fake-flash" })).status).toBe(200);
+    expect(getBot(h.dataRoot, id)).toMatchObject({ model: "fake-flash", effort: "high" });
+    expect((await h.ui("/api/effort", { effort: "medium" })).status).toBe(400);
+
+    expect((await h.ui("/api/model", { model: "fake-orchestrator" })).status).toBe(200);
+    expect(getBot(h.dataRoot, id)).toMatchObject({ model: "fake-orchestrator", effort: "high" });
+  });
+
+  test("a background-tasks bot cannot move to Antigravity, and an Antigravity bot cannot become one", async () => {
+    const h = await start();
+    const id = await antigravityBot(h);
+    const res = await h.ui("/api/bots/chat-mode", { botId: id, chatMode: "background_tasks" });
+    expect(res.status).toBe(409);
+    expect(getBot(h.dataRoot, id)?.chatMode).toBe("standard");
+  });
+
+  test("the owner's approval decides whether the agent runs a command", async () => {
+    const h = await start([], { TOMTE_ASK_APPROVAL: "1" });
+    await antigravityBot(h);
+    h.acpScript({ execute: "rm -rf build", reply: "done" });
+    const outcomes = () => h.acpCalls().filter((c) => c.type === "permission");
+
+    for (const [value, ran] of [
+      ["allow", true],
+      ["deny", false],
+    ] as const) {
+      const cards = of("approve").length;
+      expect((await h.ui("/api/send", { text: "clean up" })).status).toBe(200);
+      await h.until(() => of("approve").length > cards, 8000);
+      const card = of("approve").at(-1)!;
+      expect(JSON.stringify(card)).toContain("rm -rf build");
+      const before = outcomes().length;
+      expect((await h.ui("/api/answer", { id: card.id, value })).status).toBe(200);
+      await h.until(() => outcomes().length > before, 8000);
+      expect(outcomes().at(-1)?.outcome).toEqual({
+        outcome: "selected",
+        optionId: ran ? "proceed_once" : "cancel",
+      });
+    }
+    expect(h.acpCalls().filter((c) => c.type === "ran")).toHaveLength(1);
+  });
+
+  test("ask_user reaches the owner through the host's MCP bridge, and the answer reaches the agent", async () => {
+    const h = await start();
+    await antigravityBot(h);
+    h.acpScript({ mcp: { server: "host", tool: "ask_user", args: { question: "Which branch?" } } });
+    expect((await h.ui("/api/send", { text: "ship it" })).status).toBe(200);
+    await h.until(() => of("ask").length === 1, 8000);
+    const ask = of("ask")[0]!;
+    expect(ask.question).toBe("Which branch?");
+    expect((await h.ui("/api/answer", { id: ask.id, value: "main" })).status).toBe(200);
+    await h.until(() => h.acpCalls().some((c) => c.type === "mcp"), 8000);
+    expect(h.acpCalls().find((c) => c.type === "mcp")?.result).toEqual({
+      isError: false,
+      text: "main",
+    });
+  });
+
+  test("after a restart the page is replayed the conversation and the agent resumes its own session", async () => {
+    const h = await start();
+    const id = await antigravityBot(h);
+    await send(h, "remember the word teal");
+    const agentSession = defined(promptedSessions(h).at(-1), "prompted session");
+    page!.stop();
+
+    await h.restart();
+    expect((await h.ui("/api/open", { botId: id })).status).toBe(200);
+    page = await watchEvents(h);
+    await h.until(() => of("delta").length > 0);
+    expect(
+      of("delta")
+        .map((e) => e.text)
+        .join(""),
+    ).toContain("echo: remember the word teal");
+    expect(JSON.stringify(of("user"))).toContain("remember the word teal");
+
+    await send(h, "which word?");
+    expect(requests(h, "session/resume").at(-1)?.params).toMatchObject({ sessionId: agentSession });
+    expect(new Set(promptedSessions(h))).toEqual(new Set([agentSession]));
+  });
+
+  test("a session the agent no longer has goes on in a new one, and later resumes that one", async () => {
+    const h = await start();
+    const id = await antigravityBot(h);
+    await send(h, "remember the word teal");
+    const lost = defined(promptedSessions(h).at(-1), "prompted session");
+    page!.stop();
+
+    await h.restart();
+    h.acpForget();
+    expect((await h.ui("/api/open", { botId: id })).status).toBe(200);
+    page = await watchEvents(h);
+    await h.until(() => of("delta").length > 0);
+    await send(h, "which word?");
+    await h.until(() => echoed("which word?"));
+    expect(
+      requests(h, "session/resume").map((r) => SessionParams.parse(r.params).sessionId),
+    ).toContain(lost);
+    const replacement = defined(promptedSessions(h).at(-1), "replacement session");
+    expect(replacement).not.toBe(lost);
+    page!.stop();
+
+    await h.restart();
+    expect((await h.ui("/api/open", { botId: id })).status).toBe(200);
+    page = await watchEvents(h);
+    await h.until(() => JSON.stringify(of("user")).includes("which word?"));
+    expect(JSON.stringify(of("user"))).toContain("remember the word teal");
+    await send(h, "still there?");
+    await h.until(() => echoed("still there?"));
+    expect(requests(h, "session/resume").at(-1)?.params).toMatchObject({ sessionId: replacement });
+  });
+
+  test("a bot that needs shell isolation fails its turn without launching the agent", async () => {
+    const h = await start(REMOTE);
+    await antigravityBot(h);
+    const launches = () => h.acpCalls().filter((c) => c.type === "launch").length;
+    const before = launches();
+    await send(h, "hello");
+    expect(String(of("error").at(-1)?.message)).toContain("shell isolation");
+    expect(launches()).toBe(before);
+  });
+});

@@ -1,7 +1,7 @@
-import { ATTACHMENTS_DIR } from "@tomte/contract/api";
-import type { Attachment, BotModel, ChatMode, EffortLevel } from "@tomte/contract/events";
+import { ATTACHMENTS_DIR, HarnessCatalogs } from "@tomte/contract/api";
+import type { Attachment, ChatMode, HarnessId } from "@tomte/contract/events";
 
-import { act } from "@/host/api.ts";
+import { act, errorOf, post, readJson } from "@/host/api.ts";
 import { upload, uploadAll } from "@/host/upload.ts";
 import type { PickedFile } from "@/lib/picked-files.ts";
 
@@ -36,10 +36,20 @@ export const newSession = () => act("/api/session/new", {});
 export const setChatMode = (botId: string, chatMode: ChatMode) =>
   act("/api/bots/chat-mode", { botId, chatMode });
 
-/** Saves the open bot's model or effort; the host applies it to the running session, or to a background-tasks bot's next task. */
-export const setModel = (model: BotModel) => act("/api/model", { model });
+/** What each harness offers a bot (its models and their efforts); throws the host's error message when the request fails. */
+export async function loadHarnesses(): Promise<HarnessCatalogs["harnesses"]> {
+  const res = await post("/api/harnesses", {});
+  if (!res.ok) throw new Error(await errorOf(res));
+  return (await readJson(res, HarnessCatalogs)).harnesses;
+}
 
-export const setEffort = (effort: EffortLevel) => act("/api/effort", { effort });
+/** Moves the open bot to another harness on its default model; the host starts a new session, and answers 409 while the bot works or when its chat mode needs a harness that has it. */
+export const setHarness = (harness: HarnessId) => act("/api/harness", { harness });
+
+/** Saves the open bot's model or effort, ids from its harness's catalog; the host applies it to the running session, or to a background-tasks bot's next task. */
+export const setModel = (model: string) => act("/api/model", { model });
+
+export const setEffort = (effort: string) => act("/api/effort", { effort });
 
 /** Answers a wait card with one of its action ids. */
 export const answerWait = (id: string, action: string) => act("/api/waits/answer", { id, action });

@@ -191,9 +191,6 @@ export function Models() {
       {providers?.map((p) => (
         <ProviderCard key={p.id} provider={p} onChange={refresh} />
       ))}
-      <p className="text-muted-foreground rounded-lg border border-dashed p-3 text-sm">
-        Other providers will appear here when the host supports them.
-      </p>
     </div>
   );
 }
@@ -210,6 +207,7 @@ function ProviderCard({
     listed.id === "claude" && live ? { ...listed, status: PROVIDER_OF_STATE[live.state] } : listed;
   const status = STATUS[p.status];
   const account = accountLine(p);
+  const claude = p.id === "claude";
   return (
     <Card>
       <CardHeader>
@@ -228,8 +226,11 @@ function ProviderCard({
         {p.detail && (
           <p className="text-muted-foreground font-mono text-xs break-words">{p.detail}</p>
         )}
-        {p.id === "claude" && <IgnoredEnv names={live?.ignoredEnv ?? []} />}
-        {!p.gateway && !p.longLivedToken && (
+        {claude && <IgnoredEnv names={live?.ignoredEnv ?? []} />}
+        {!claude && p.status !== "connected" && p.connect && (
+          <p className="text-muted-foreground text-xs break-words">{p.connect}</p>
+        )}
+        {claude && !p.gateway && !p.longLivedToken && (
           <>
             <MethodNotes notes={METHOD_NOTES.signIn} />
             <SignIn provider={p} onChange={onChange} />
@@ -237,22 +238,22 @@ function ProviderCard({
             {p.sshCommand && <SshCommand command={p.sshCommand} />}
           </>
         )}
-        {!p.gateway && p.longLivedToken && (
+        {claude && !p.gateway && p.longLivedToken && (
           <LongLivedToken rejected={live?.reason === "token-rejected"} onChange={onChange} />
         )}
         {p.models.length > 0 && (
           <ul aria-label={`${p.name} models`} className="flex flex-wrap gap-1.5">
             {p.models.map((m) => (
-              <li key={m} className="bg-muted rounded-md px-1.5 py-0.5 font-mono text-xs">
-                {m}
+              <li key={m.id} className="bg-muted rounded-md px-1.5 py-0.5 text-xs">
+                {m.name}
               </li>
             ))}
           </ul>
         )}
-        {p.status === "connected" && !p.gateway && !p.longLivedToken && !p.login && (
+        {claude && p.status === "connected" && !p.gateway && !p.longLivedToken && !p.login && (
           <PlanUsage revision={p} />
         )}
-        <CustomProvider provider={p} onChange={onChange} />
+        {claude && <CustomProvider provider={p} onChange={onChange} />}
       </CardContent>
     </Card>
   );

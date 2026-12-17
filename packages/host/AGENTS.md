@@ -6,6 +6,7 @@ Module layering rules live in `.dependency-cruiser.cjs` and `docs/adr/0003-featu
 
 - Prefer whole-host tests via `startHandoffHost` over mocking internals.
 - **Fake Claude CLI** (`src/testing/fake-claude.ts`): reads `loop.json` (`host.loopScript(...)`), `plan-usage.json`, `invalid-token`, and `oauth.json` (see file header for all steps). A `loop.json` `match` is a substring of the entire message including the appended `<work_state>` block—use distinctive match strings.
+- **Fake Antigravity CLI** (`src/testing/fake-acp.ts`): an ACP agent every `startHandoffHost` host runs Antigravity bots on (`HostServerOptions.antigravityCli`). Script a prompt with `host.acpScript(...)` and read what it saw with `host.acpCalls()` (see file header).
 - **Fake Telegram** (`src/testing/fake-telegram.ts`): loopback Bot API with real long-polling. Never pass a real-looking token; use `123:fake-token`.
 - **Fake Google** (`src/testing/fake-google.ts`): point `HostServerOptions.google` at it; never aim tests at real Google endpoints.
 - **Update helper tests** (`src/testing/update-world.ts`): run in temp roots with faked `systemctl`/`runuser`; nothing runs as real root in unit tests.
@@ -17,6 +18,7 @@ Module layering rules live in `.dependency-cruiser.cjs` and `docs/adr/0003-featu
 - `claude.startGate()` serializes CLI startups and sign-in probes host-wide. Always read `spawnSpec()` inside the gate, and never call `startGate()` from inside a start (deadlocks).
 - `claude auth status` reports signed in for any string on `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`, so the host enforces the `sk-ant-oat01-` shape (`ClaudeLongLivedToken`) and persists rejected token SHA-256 digests (`claude-long-lived-token-rejected`).
 - Bot sessions launch isolated: `settingSources: []` and `ENABLE_CLAUDEAI_MCP_SERVERS=false`.
+- Antigravity bots run `agy acp` signed in with the user's Google account; its child gets `BILLING_ENV` stripped too, plus Google's API-key variables (`src/harness/antigravity.ts`). It cannot confine a bot's shell, so a bot that needs shell isolation (remote mode) fails its turn on Antigravity rather than run unconfined.
 - Re-run `bun run probe:credential-fd` (real CLI) and `bun run eval:loop-routing` (ask first—uses the user's real Claude sign-in) whenever bumping the managed CLI version in `src/harness/cli.ts`.
 
 ## Security and persistence invariants

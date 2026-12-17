@@ -245,7 +245,9 @@ describe("providers", () => {
       status: "connected",
       detail: `${host.cliPath} (CLAUDE_PATH)`,
       connect: expect.stringContaining("/login"),
-      models: ["opus", "sonnet", "haiku"],
+      models: ["opus", "sonnet", "haiku"].map((id) =>
+        expect.objectContaining({ id, defaultEffort: "medium" }),
+      ),
       account: {
         method: "claude.ai",
         email: "owner@example.test",
@@ -269,5 +271,29 @@ describe("providers", () => {
     expect(signedOut?.account).toBeNull();
     host.setSignedIn(true);
     expect((await providers())[0]?.status).toBe("connected");
+  });
+
+  test("Antigravity is listed with the models its CLI offers, each with its own efforts", async () => {
+    const agy = (await providers()).find((p) => p.id === "antigravity");
+    expect(agy).toMatchObject({
+      name: "Antigravity",
+      vendor: "Google",
+      status: "connected",
+      cliVersion: "1.5.32",
+      account: null,
+    });
+    expect(agy?.models).toEqual([
+      {
+        id: "fake-flash",
+        name: "Fake Flash",
+        efforts: [
+          { id: "low", name: "LOW" },
+          { id: "high", name: "HIGH" },
+        ],
+        defaultEffort: "high",
+      },
+      expect.objectContaining({ id: "fake-pro", defaultEffort: "medium" }),
+      { id: "fake-orchestrator", name: "Fake Orchestrator", efforts: [], defaultEffort: null },
+    ]);
   });
 });

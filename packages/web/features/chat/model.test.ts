@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 
+import type { HarnessCatalog } from "@tomte/contract/api";
 import type { WorkEvent } from "@tomte/contract/events";
 
 import type { Item } from "@/host/transcript.ts";
@@ -7,6 +8,7 @@ import type { Item } from "@/host/transcript.ts";
 import {
   approvalAnswerLabel,
   approvalButtons,
+  modelLabel,
   needsYouItems,
   needsYouRows,
   rowLabels,
@@ -23,7 +25,13 @@ const work = (kind: "question" | "blocked" | "failed"): WorkEvent => ({
       lastEventAt: 2,
       work: null,
       events: [
-        { id: "e1", kind, title: "waiting for the API key", receivedAt: 2, state: "open" },
+        {
+          id: "e1",
+          kind,
+          title: "waiting for the API key",
+          receivedAt: 2,
+          state: "open",
+        },
         { id: "e2", kind, title: "handled one", receivedAt: 1, state: "acted" },
       ],
     },
@@ -129,7 +137,12 @@ test("an approval card's buttons come from the host's actions, the first is the 
   ];
   expect(approvalButtons(actions)).toEqual([
     { id: "allow", label: "Allow", main: true, takesNote: false },
-    { id: "allow_always", label: "Always allow for this bot", main: false, takesNote: false },
+    {
+      id: "allow_always",
+      label: "Always allow for this bot",
+      main: false,
+      takesNote: false,
+    },
     { id: "deny", label: "Deny", main: false, takesNote: true },
   ]);
 });
@@ -138,4 +151,44 @@ test("an answered approval card reads Allowed, Always allowed or Denied, and the
   expect(
     ["allow", "allow_always", "deny", "expired", "cancelled"].map(approvalAnswerLabel),
   ).toEqual(["Allowed", "Always allowed", "Denied", "expired", "cancelled"]);
+});
+
+const neon: HarnessCatalog = {
+  id: "antigravity",
+  name: "Antigravity",
+  available: true,
+  detail: "",
+  models: [
+    {
+      id: "gemini-4-neon",
+      name: "Gemini 4 Neon",
+      efforts: [
+        { id: "high", name: "High" },
+        { id: "xhigh", name: "Extra" },
+      ],
+      defaultEffort: "high",
+    },
+    {
+      id: "gemini-pro-orchestrator",
+      name: "Gemini Pro Orchestrator",
+      efforts: [],
+      defaultEffort: null,
+    },
+  ],
+  defaultModel: "gemini-4-neon",
+  backgroundTasks: false,
+};
+
+test("the model chip names the model and effort from the catalog, and shows raw ids until it lists them", () => {
+  expect(modelLabel({ model: "gemini-4-neon", effort: "xhigh" }, neon)).toBe(
+    "Gemini 4 Neon · Extra",
+  );
+  expect(modelLabel({ model: "gemini-4-neon", effort: "xhigh" })).toBe("gemini-4-neon · xhigh");
+  expect(modelLabel({ model: "gemini-9", effort: "high" }, neon)).toBe("gemini-9 · high");
+});
+
+test("a model without efforts is named alone, whatever effort the bot kept", () => {
+  expect(modelLabel({ model: "gemini-pro-orchestrator", effort: "high" }, neon)).toBe(
+    "Gemini Pro Orchestrator",
+  );
 });

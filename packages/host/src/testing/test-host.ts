@@ -2,6 +2,7 @@
 // Each test file starts its own host with `startHandoffHost()` and stops it with `stop()`; `hostFlags` are command-line flags for the host's config and `ui` is the built web UI the client listener serves.
 // The data root is a temp directory and the database is in memory, unless `hostFlags` carries `--data-root`: then the database is a file in that data root. `cwd` is the host's workspace directory inside the data root.
 // The host runs the fake CLI through a wrapper script that names the fake's state directory on its command line, so the fake needs nothing from its environment.
+// Antigravity bots run the fake ACP agent (`fake-acp.ts`) the same way.
 import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import {
@@ -33,6 +34,7 @@ import { asDevice, pairDevice } from "./paired-device.ts";
 
 const FAKE_ENGINE = join(import.meta.dir, "fake-agent-browser.ts");
 const FAKE_CLAUDE = join(import.meta.dir, "fake-claude.ts");
+const FAKE_ACP = join(import.meta.dir, "fake-acp.ts");
 const ENV_KEYS = ["AGENT_BROWSER_PATH", "AGENT_BROWSER_EXECUTABLE_PATH"] as const;
 
 /** Remote mode parses on Linux only; the data root is explicit, so tests on any OS can name it. */
@@ -182,6 +184,18 @@ export interface HandoffHost {
   until(check: () => boolean, ms?: number): Promise<void>;
   /** Moves the clock that pairing codes expire by forward; nothing sleeps. It survives `restart()`. */
   advanceClock(ms: number): void;
+  /** What the fake Antigravity CLI recorded, oldest first: launches, requests, permission outcomes and MCP tool results, by `type`. */
+  acpCalls(): { type: string; [k: string]: unknown }[];
+  /** Scripts what the fake Antigravity CLI does per prompt (see the header of `fake-acp.ts`); `undefined` goes back to echoing. */
+  acpScript(script?: {
+    execute?: string;
+    mcp?: { server: string; tool: string; args?: Record<string, unknown> };
+    reply?: string;
+    stopReason?: string;
+    error?: string;
+  }): void;
+  /** Deletes the sessions the fake Antigravity CLI saved, as clearing `agy`'s history would. */
+  acpForget(): void;
   /** Closes the host and starts a new one on the same database and data root; `server` is replaced. `hostFlags` replaces the flags the host started with. */
   restart(hostFlags?: string[]): Promise<void>;
   stop(): Promise<void>;
@@ -214,7 +228,8 @@ export async function startHandoffHost(
   const dataRoot = join(root, "ws");
   const fakeDir = join(root, "fake");
   const claudeDir = join(root, "claude");
-  for (const d of [dataRoot, fakeDir, claudeDir]) mkdirSync(d, { recursive: true });
+  const acpDir = join(root, "acp");
+  for (const d of [dataRoot, fakeDir, claudeDir, acpDir]) mkdirSync(d, { recursive: true });
   const chrome = join(root, "chrome");
   writeFileSync(chrome, "");
   process.env.AGENT_BROWSER_PATH = FAKE_ENGINE;
@@ -225,6 +240,12 @@ export async function startHandoffHost(
     `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_CLAUDE)} ${JSON.stringify(claudeDir)} "$@"\n`,
   );
   chmodSync(cliPath, 0o755);
+  const agyPath = join(root, "agy-wrapper");
+  writeFileSync(
+    agyPath,
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_ACP)} ${JSON.stringify(acpDir)} "$@"\n`,
+  );
+  chmodSync(agyPath, 0o755);
 
   let config = parseHostConfig(["--data-root", dataRoot, ...hostFlags], env, LINUX).config;
   const restoreEnv = () => {
@@ -251,6 +272,7 @@ export async function startHandoffHost(
     createHostServer({
       config,
       cli: { path: cliPath, source: "CLAUDE_PATH", needsShell: false },
+      antigravityCli: agyPath,
       db,
       secrets,
       browser: { env: { FAKE_AGENT_BROWSER_DIR: fakeDir } },
@@ -330,6 +352,12 @@ export async function startHandoffHost(
     launches: () => lines(join(claudeDir, "launches.jsonl")),
     controls: () => lines(join(claudeDir, "controls.jsonl")),
     engineCalls: () => lines(join(fakeDir, "calls.jsonl")),
+    acpCalls: () => lines(join(acpDir, "calls.jsonl")),
+    acpScript: (script) =>
+      script === undefined
+        ? rmSync(join(acpDir, "script.json"), { force: true })
+        : writeFileSync(join(acpDir, "script.json"), JSON.stringify(script)),
+    acpForget: () => rmSync(join(acpDir, "sessions"), { recursive: true, force: true }),
     rememberOnMessage: (scope, line) =>
       writeFileSync(join(claudeDir, "remember.json"), JSON.stringify({ scope, line })),
     askOnMessage: (question, options, claim) =>

@@ -329,9 +329,10 @@ try {
   await openSection("Tasks");
   await needsBackgroundTasks.waitFor();
   check(true, "the Tasks section of a standard bot says tasks run in Background tasks mode");
+  // The chip names the model once the harness catalogs arrive; until then it shows the raw ids.
+  await modelChip.filter({ hasText: /Sonnet · Medium/ }).waitFor();
   check(
-    (await modelChip.innerText()).includes("Sonnet") &&
-      (await modelChip.locator("svg").count()) === 1,
+    (await modelChip.locator("svg").count()) === 1,
     "the chip names the model and has no split arrow",
   );
 
