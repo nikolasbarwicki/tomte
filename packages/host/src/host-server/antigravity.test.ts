@@ -194,6 +194,7 @@ describe("an Antigravity bot", () => {
     h.acpForget();
     expect((await h.ui("/api/open", { botId: id })).status).toBe(200);
     page = await watchEvents(h);
+    await h.until(() => of("delta").length > 0);
     await send(h, "which word?");
     expect(of("error")).toEqual([]);
     const replacement = defined(promptedSessions(h).at(-1), "replacement session");
