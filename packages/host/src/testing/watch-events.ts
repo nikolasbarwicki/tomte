@@ -30,9 +30,13 @@ export interface EventsWatch {
   hostStatus(): HostStatus | undefined;
 }
 
-/** One page's `/api/events` stream from now on, read as the events it was sent. `stop()` ends it. */
+/**
+ * One page's `/api/events` stream from now on, read as the events it was sent. `stop()` ends it. With `chatOf`, it resolves once the
+ * page holds that bot's whole chat, so events counted afterwards are new ones and not the replayed transcript.
+ */
 export async function watchEvents(
   host: Pick<HandoffHost, "clientUrl" | "authHeaders">,
+  { chatOf }: { chatOf?: string } = {},
 ): Promise<EventsWatch> {
   const abort = new AbortController();
   const res = await fetch(`${host.clientUrl}/api/events`, {
@@ -40,6 +44,8 @@ export async function watchEvents(
     headers: host.authHeaders,
   });
   const seen: PageEvent[] = [];
+  let shown = () => {};
+  const chatShown = new Promise<void>((resolve) => (shown = resolve));
   void (async () => {
     const reader = res.body!.getReader();
     let text = "";
@@ -50,12 +56,18 @@ export async function watchEvents(
         text += new TextDecoder().decode(r.value);
         const parts = text.split("\n\n");
         text = parts.pop() ?? "";
-        for (const p of parts) if (p.startsWith("data: ")) seen.push(...eventsOf(p.slice(6)));
+        for (const p of parts) {
+          if (!p.startsWith("data: ")) continue;
+          const events = eventsOf(p.slice(6));
+          seen.push(...events);
+          if (events[0]?.type === "chat" && events[0].botId === chatOf) shown();
+        }
       }
     } catch {
       // The test ended the stream.
     }
   })();
+  if (chatOf !== undefined) await chatShown;
   return {
     stop: () => abort.abort(),
     events: () => [...seen],
