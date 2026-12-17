@@ -28,7 +28,7 @@
     "typecheck": "bun --filter '*' typecheck && tsc -p scripts",
     "test": "bun test && bun scripts/check-coverage.ts",
     "depcheck": "depcruise packages",
-    "check": "bun run fmt:check && bun run lint && bun run knip && bun run typecheck && bun run depcheck && bun run test",
+    "check": "bun run fmt:check && bun run lint && bun run knip && bun run typecheck && bun run depcheck && bun run test && bun scripts/check-stamp.ts write",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "lint": "oxlint --type-aware",

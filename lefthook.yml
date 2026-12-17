@@ -24,4 +24,5 @@ commit-msg:
 pre-push:
   jobs:
     - name: check
-      run: bun run check
+      # Skipped when `bun run check` already passed on exactly these files (scripts/check-stamp.ts).
+      run: bun scripts/check-stamp.ts || bun run check
