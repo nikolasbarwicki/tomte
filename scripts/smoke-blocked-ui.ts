@@ -6,7 +6,14 @@
 // model, a real coordinator or the OS. Covers: a blocked report showing in the Needs you bar and as "Blocked" in Work ahead
 // of a failure, `Unblock…` preparing a draft that closes the item when sent, and `Status` sending its question as an answer.
 // Exits non-zero on the first failed check.
-import { eventAccess, needsYouView, recordRequests, runNotify, startSmoke } from "./smoke-kit.ts";
+import {
+  eventAccess,
+  needsYouView,
+  recordRequests,
+  runNotify,
+  sendWithEnter,
+  startSmoke,
+} from "./smoke-kit.ts";
 
 const smoke = await startSmoke("blocked-ui");
 const { host, page, check, pageErrors, runDir } = smoke;
@@ -69,7 +76,7 @@ try {
   );
   await box.pressSequentially("key is in the vault");
   const before = sends.length;
-  await box.press("Enter");
+  await sendWithEnter(box);
   await host.until(() => sends.length > before);
   const answer = sends.at(-1)!;
   check(answer.status === 200, "the answer is accepted");

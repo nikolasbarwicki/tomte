@@ -22,6 +22,19 @@ const SMOKES = [
 ];
 const scripts = process.argv.length > 2 ? process.argv.slice(2) : SMOKES;
 
+// Enter on a locator races the chat opening: the composer drops it until the chat is open. `page.keyboard` presses are the Needs you
+// bar's own keys.
+const enterOnLocator = /(?<!keyboard)\.press\("Enter"\)/;
+const racing = (
+  await Promise.all(scripts.map(async (s) => [s, await Bun.file(s).text()] as const))
+).filter(([s, text]) => s !== "scripts/smoke-kit.ts" && enterOnLocator.test(text));
+if (racing.length > 0) {
+  console.error(
+    `smoke-ui: ${racing.map(([s]) => s).join(", ")} press Enter on a locator; send with sendWithEnter(box) from smoke-kit.ts`,
+  );
+  process.exit(1);
+}
+
 const ownDist =
   process.env.SMOKE_WEB_DIST === undefined
     ? await mkdtemp(join(tmpdir(), "tomte-smoke-web-"))

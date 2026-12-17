@@ -6,7 +6,14 @@
 // question gets the value, no message is queued or sent, the item closes only then), keyboard triage, an idle and a busy bot
 // without a question (sent / queued, closed only on delivery), a question whose turn died (its card is marked expired and the
 // item can still be answered), and a second page that races the first. Exits non-zero on the first failed check.
-import { eventAccess, eventPoster, needsYouView, recordRequests, startSmoke } from "./smoke-kit.ts";
+import {
+  eventAccess,
+  eventPoster,
+  needsYouView,
+  recordRequests,
+  sendWithEnter,
+  startSmoke,
+} from "./smoke-kit.ts";
 
 const smoke = await startSmoke("needs-you-ui");
 const { host, page, context, check, pageErrors } = smoke;
@@ -170,7 +177,7 @@ try {
   console.log("no question pending: a busy bot");
   host.hold();
   await box.fill("keep busy");
-  await box.press("Enter");
+  await sendWithEnter(box);
   await host.until(() => host.messagesOf(botId).at(-1) === "keep busy");
   await post("Which colour?", ["Red", "Blue"]);
   await settled(1);
@@ -229,7 +236,7 @@ try {
   const results = host.toolResults().length;
   host.askOnMessage("Which environment?", ["prod", "staging"]);
   await box.fill("deploy it");
-  await box.press("Enter");
+  await sendWithEnter(box);
   await page.getByText("Which environment?", { exact: true }).last().waitFor();
   host.stopAsking();
   // The count is the host's: the sidebar badge shows it too, and the card is not counted a second time as a row.

@@ -16,7 +16,13 @@ import { join } from "node:path";
 import { format } from "node:util";
 
 import type { EventAccess } from "@tomte/contract/api";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import {
+  chromium,
+  type Browser,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from "playwright-core";
 
 import { startHandoffHost, type HandoffHost } from "../packages/host/src/testing/test-host.ts";
 import { directoryAssets } from "../packages/host/src/ui/index.ts";
@@ -284,6 +290,15 @@ export function recordRequests(page: Page) {
       });
   });
   return { sends, answers };
+}
+
+/**
+ * Sends what a composer holds with Enter once the page can send. The composer drops Enter until the bot's chat is open, which its
+ * Send button turning enabled shows; a trial click waits for that without clicking.
+ */
+export async function sendWithEnter(box: Locator) {
+  await box.page().getByRole("button", { name: "Send", exact: true }).click({ trial: true });
+  await box.press("Enter");
 }
 
 /** The Needs you bar, the composer and the badges of one bot's page. */
