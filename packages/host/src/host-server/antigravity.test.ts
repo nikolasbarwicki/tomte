@@ -51,6 +51,11 @@ const PromptParams = z.object({ prompt: z.array(z.object({ text: z.string() })) 
 const promptedSessions = (h: HandoffHost) =>
   requests(h, "session/prompt").map((r) => SessionParams.parse(r.params).sessionId);
 const of = (type: string) => page!.events().filter((e) => e.type === type);
+const echoed = (text: string) =>
+  of("delta")
+    .map((e) => e.text)
+    .join("")
+    .includes(`echo: ${text}`);
 
 async function send(h: HandoffHost, text: string) {
   const ended = of("done").length + of("error").length;
@@ -196,7 +201,10 @@ describe("an Antigravity bot", () => {
     page = await watchEvents(h);
     await h.until(() => of("delta").length > 0);
     await send(h, "which word?");
-    expect(of("error")).toEqual([]);
+    await h.until(() => echoed("which word?"));
+    expect(
+      requests(h, "session/resume").map((r) => SessionParams.parse(r.params).sessionId),
+    ).toContain(lost);
     const replacement = defined(promptedSessions(h).at(-1), "replacement session");
     expect(replacement).not.toBe(lost);
     page!.stop();
@@ -207,6 +215,7 @@ describe("an Antigravity bot", () => {
     await h.until(() => JSON.stringify(of("user")).includes("which word?"));
     expect(JSON.stringify(of("user"))).toContain("remember the word teal");
     await send(h, "still there?");
+    await h.until(() => echoed("still there?"));
     expect(requests(h, "session/resume").at(-1)?.params).toMatchObject({ sessionId: replacement });
   });
 

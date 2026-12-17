@@ -81,6 +81,20 @@ describe("the Antigravity catalog", () => {
       ["fake-orchestrator", [], null],
     ]);
   });
+
+  test("gives up on an agent that never answers", async () => {
+    const launch = {
+      name: "Antigravity",
+      path: "/bin/sleep",
+      args: ["30"],
+      env: process.env,
+      cwd: dir,
+      log: () => {},
+    };
+    await expect(discoverCatalog(launch, 50)).rejects.toThrow(
+      "Antigravity did not list its models within 0.05 s",
+    );
+  });
 });
 
 describe("the MCP bridge", () => {

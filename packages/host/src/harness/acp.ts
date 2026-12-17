@@ -344,13 +344,14 @@ export function acpMcpServers(
  */
 export async function discoverCatalog(
   launch: AcpLaunch,
+  timeoutMs = DISCOVERY_TIMEOUT_MS,
 ): Promise<{ models: HarnessModel[]; defaultModel: string | null }> {
   const client = new AcpClient(launch);
   const { promise: timedOut, reject } = Promise.withResolvers<never>();
   const timer = setTimeout(
     reject,
-    DISCOVERY_TIMEOUT_MS,
-    new Error(`${launch.name} did not list its models within ${DISCOVERY_TIMEOUT_MS / 1000} s`),
+    timeoutMs,
+    new Error(`${launch.name} did not list its models within ${timeoutMs / 1000} s`),
   );
   try {
     return await Promise.race([listModels(client, launch.cwd), timedOut]);
