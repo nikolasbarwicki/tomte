@@ -14,7 +14,7 @@ Definition of done: `bun run check` passes, plus relevant smokes when touching U
 ## Non-standard rules and gotchas
 
 - **Coverage floors never drop.** `bun test` always runs with coverage. Never lower `coverageThreshold` in `bunfig.toml` (Bun reads plural keys `lines`/`functions` only; singular keys are silently ignored) or `BASELINE` in `scripts/check-coverage.ts`. Add tests when coverage drops; raise the floors when coverage rises.
-- **Git hooks are the real merge gate.** The private repo has no server-side branch protection. Never pass `--no-verify`. Pre-commit runs `oxfmt`, `oxlint`, and `gitleaks` (requires `brew install gitleaks` on macOS); `commit-msg` enforces Conventional Commits (`commitlint`, body lines ≤ 100 characters); pre-push runs `bun run check` unless it already passed on the same files.
+- **Git hooks are the real merge gate.** The private repo has no server-side branch protection. Never pass `--no-verify`. Pre-commit runs `oxfmt`, `oxlint`, and `gitleaks` (requires `brew install gitleaks` on macOS); `commit-msg` enforces Conventional Commits (`commitlint`, body lines ≤ 100 characters); pre-push runs `bun run check` unless it already passed on the files of every pushed commit.
 - **Stale docs.** When documentation and code disagree, follow the code and report or update every mismatch.
 - **Real CLIs spend the user's sign-in.** Use the fakes (`packages/host/src/testing/`) by default. Ask before running real `claude` or `agy`, or a script that does (`bun run eval:loop-routing` runs ~31 sessions; `--dry-run` is free).
 - **Licensing.** AGPL-3.0-only (ADR-0013). Any new bundled non-npm component needs its license text in `licenses/<name>.txt` and an entry in `NOTICE`.

@@ -24,5 +24,6 @@ commit-msg:
 pre-push:
   jobs:
     - name: check
-      # Skipped when `bun run check` already passed on exactly these files (scripts/check-stamp.ts).
-      run: bun scripts/check-stamp.ts || bun run check
+      # Skipped when `bun run check` already passed on exactly the files of every pushed commit (scripts/check-stamp.ts).
+      use_stdin: true
+      run: bun scripts/check-stamp.ts push || bun run check
