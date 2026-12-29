@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import { discoverCatalog } from "./acp.ts";
-import { antigravityTool, antigravityVersion, resolveAntigravity } from "./antigravity.ts";
+import { antigravity, antigravityTool } from "./antigravity.ts";
+import { cliVersion, findCli } from "./cli.ts";
 import { bridgeMcpServers, type McpBridge } from "./mcp-bridge.ts";
 
 describe("Antigravity's tool calls", () => {
@@ -70,11 +71,11 @@ describe.skipIf(process.platform === "win32")("finding the Antigravity CLI", () 
   test("AGY_PATH names it, and nothing else is tried when that file is missing", async () => {
     const agy = script(join(dir, "my-agy"), "echo 1.2.3");
     process.env.AGY_PATH = agy;
-    expect(resolveAntigravity()).toBe(agy);
-    expect(await antigravityVersion(agy)).toBe("1.2.3");
+    expect(findCli(antigravity.cli)).toBe(agy);
+    expect(await cliVersion(agy)).toBe("1.2.3");
     process.env.AGY_PATH = join(dir, "missing");
-    expect(resolveAntigravity()).toBeUndefined();
-    expect(await antigravityVersion(join(dir, "missing"))).toBeNull();
+    expect(findCli(antigravity.cli)).toBeUndefined();
+    expect(await cliVersion(join(dir, "missing"))).toBeNull();
   });
 
   // With a terminal on stdin the host's own PATH is used, not the login shell's.
@@ -85,9 +86,9 @@ describe.skipIf(process.platform === "win32")("finding the Antigravity CLI", () 
       const bin = join(dir, "bin");
       mkdirSync(bin);
       process.env.SHELL = script(join(dir, "shell"), `printf '%s' '${join(dir, "none")}:${bin}'`);
-      expect(resolveAntigravity()).toBeUndefined();
+      expect(findCli(antigravity.cli)).toBeUndefined();
       const agy = script(join(bin, "agy"), "echo 1.2.3");
-      expect(resolveAntigravity()).toBe(agy);
+      expect(findCli(antigravity.cli)).toBe(agy);
     },
   );
 });

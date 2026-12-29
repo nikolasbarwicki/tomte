@@ -245,6 +245,10 @@ describe("providers", () => {
       status: "connected",
       detail: `${host.cliPath} (CLAUDE_PATH)`,
       connect: expect.stringContaining("/login"),
+      notes: {
+        billing: expect.stringContaining("Claude plan"),
+        terms: expect.stringContaining("Terms risk"),
+      },
       models: ["opus", "sonnet", "haiku"].map((id) =>
         expect.objectContaining({ id, defaultEffort: "medium" }),
       ),

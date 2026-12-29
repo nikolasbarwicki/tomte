@@ -69,6 +69,8 @@ export interface HarnessSession {
 
 /** How a harness behaves where harnesses differ. Shared code reads these; it never compares ids. */
 export interface HarnessTraits {
+  /** Whether a chat on it can run in background-tasks mode. */
+  backgroundTasks: boolean;
   /** False: the host refuses to open a bot that must run isolated. */
   confinesShell: boolean;
   /** Whether an approval can change what the call runs with; where it cannot, such an approval is refused. */

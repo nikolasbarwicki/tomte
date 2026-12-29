@@ -72,13 +72,8 @@ const accessLine = (p: ModelProvider) =>
     ? `${p.name} subscription, through the ${p.name} CLI`
     : `Custom provider, through the ${p.name} CLI`;
 
-/** How each way of using Claude is billed and what its terms say; every method on this page shows both lines. */
+/** How the other ways of using Claude are billed and what their terms say; the sign-in's own lines come with the provider. */
 const METHOD_NOTES = {
-  signIn: {
-    billing: "Billed to your Claude plan: bots use its session and weekly limits.",
-    terms:
-      "Terms risk: Anthropic's consumer terms restrict automated access (a bot or a script) unless Anthropic permits it. Whether running bots on your plan is covered is your decision.",
-  },
   longLivedToken: {
     billing: "Billed to your Claude plan, like signing in: bots use its session and weekly limits.",
     terms:
@@ -230,9 +225,10 @@ function ProviderCard({
         {!claude && p.status !== "connected" && p.connect && (
           <p className="text-muted-foreground text-xs break-words">{p.connect}</p>
         )}
+        {!claude && <MethodNotes notes={p.notes} />}
         {claude && !p.gateway && !p.longLivedToken && (
           <>
-            <MethodNotes notes={METHOD_NOTES.signIn} />
+            <MethodNotes notes={p.notes} />
             <SignIn provider={p} onChange={onChange} />
             <PasteToken onChange={onChange} />
             {p.sshCommand && <SshCommand command={p.sshCommand} />}

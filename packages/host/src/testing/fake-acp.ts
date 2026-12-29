@@ -2,11 +2,13 @@
 // Usage: bun fake-acp.ts <state-dir> acp | --version. The state directory holds what it records and how a test scripts it:
 //   calls.jsonl    every launch (argv, cwd, env), request (method, params), permission outcome and MCP tool result, each with a `type`
 //   sessions/<id>  each session's model and effort, so a later launch can resume it
-//   script.json    what a prompt does, in this order (see `Script`): ask to run `execute`, call the MCP tool `mcp`, reply `reply`
-//                  (`echo: <message>` when left out), end on `stopReason` (`end_turn`) or fail with `error`. `once` runs the script
+//   script.json    what a prompt does, in this order (see `Script`): exit with `crash` on stderr, say `before`, ask to run `execute` (only recorded)
+//                  or `shell` (really run in the working directory when allowed), call the MCP tool `mcp`, reply `reply`
+//                  (`echo: <message>` when left out) in two pieces `pauseMs` apart, end on `stopReason` (`end_turn`) or fail with `error`. `once` runs the script
 //                  for one prompt only
 // A rejected permission ends the turn with `end_turn` and no text, as agy 1.6.3 and 1.6.5 do.
 // Models: fake-flash (low, high; high by default), fake-pro (low to xhigh; medium by default) and fake-orchestrator, which has no efforts.
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
@@ -30,6 +32,10 @@ if (args[0] === "--version") {
 mkdirSync(join(dir, "sessions"), { recursive: true });
 
 type Script = {
+  crash?: string;
+  shell?: string;
+  before?: string;
+  pauseMs?: number;
   execute?: string;
   mcp?: { server: string; tool: string; args?: Record<string, unknown> };
   reply?: string;
@@ -159,16 +165,28 @@ async function prompt(params: { sessionId: string; prompt: { text?: string }[] }
     script.mcp.args = JSON.parse(JSON.stringify(script.mcp.args).replaceAll("{event}", event));
   if (script.once) rmSync(scriptFile);
   if (script.error) throw new Error(script.error);
-  if (script.execute !== undefined) {
+  if (script.crash !== undefined) {
+    console.error(script.crash);
+    process.exit(1);
+  }
+  if (script.before !== undefined)
+    update(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      messageId: randomUUID(),
+      content: { type: "text", text: script.before },
+    });
+  const command = script.shell ?? script.execute;
+  if (command !== undefined) {
     const allowed = await permitted(sessionId, {
       toolCallId: randomUUID(),
       name: "run_command",
-      title: script.execute,
+      title: command,
       kind: "execute",
-      rawInput: { CommandLine: script.execute },
+      rawInput: { CommandLine: command },
     });
     if (!allowed) return { stopReason: "end_turn", usage: USAGE };
-    record({ type: "ran", command: script.execute });
+    if (script.shell !== undefined) spawnSync("sh", ["-c", script.shell]);
+    record({ type: "ran", command });
   }
   if (script.mcp) {
     const call = script.mcp;
@@ -185,13 +203,15 @@ async function prompt(params: { sessionId: string; prompt: { text?: string }[] }
   const reply = script.reply ?? `echo: ${text}`;
   const half = Math.ceil(reply.length / 2);
   const messageId = randomUUID();
-  for (const piece of [reply.slice(0, half), reply.slice(half)])
+  for (const [i, piece] of [reply.slice(0, half), reply.slice(half)].entries()) {
+    if (i > 0 && script.pauseMs) await Bun.sleep(script.pauseMs);
     if (piece)
       update(sessionId, {
         sessionUpdate: "agent_message_chunk",
         messageId,
         content: { type: "text", text: piece },
       });
+  }
   update(sessionId, { sessionUpdate: "usage_update", used: 1200, size: 100_000 });
   return {
     stopReason: script.stopReason ?? "end_turn",

@@ -33,7 +33,7 @@ import {
 } from "../bots/index.ts";
 import type { Events, ExternalRow } from "../events/index.ts";
 import type { Handoffs, Mention } from "../handoffs/index.ts";
-import type { HarnessCatalogSource, HostServersSource, TurnEvent } from "../harness/index.ts";
+import type { HarnessDirectory, HostServersSource, TurnEvent } from "../harness/index.ts";
 import { openFront, type FrontSession, type LoopStore } from "../loop/index.ts";
 import { parkingDelegate, type Executor, type ParkingWaits } from "../routines/index.ts";
 import type { RunGate } from "../upkeep/index.ts";
@@ -55,7 +55,7 @@ import { botsEvent, filesEvent, memoryEvents } from "./views.ts";
 export interface ChatsDeps extends ThreadEnv {
   /** The host servers a background-tasks bot's front session may use; `hostServers` is what a standard bot's thread gets. */
   frontServers: HostServersSource;
-  harnesses: HarnessCatalogSource;
+  harnesses: HarnessDirectory;
   db: Database;
   /** How long an idle background-tasks front stays open; 10 minutes when omitted. */
   frontIdleMs?: number;

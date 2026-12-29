@@ -1,8 +1,9 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { promisify } from "node:util";
 
 import type { SpawnOptions, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
@@ -172,4 +173,32 @@ export function authCommand(
     });
     p.on("exit", (c) => res(c ?? 1));
   });
+}
+
+/**
+ * Where a harness's CLI is: what its path variable names, else the first on the login shell's `PATH`; undefined while it is not
+ * installed. Looked up on every call, so an install made while the host runs is found.
+ */
+export function findCli(cli: { binary: string; pathVar: string }): string | undefined {
+  const named = process.env[cli.pathVar];
+  if (named) return existsSync(named) ? named : undefined;
+  for (const dir of (loginShellPath() ?? "").split(delimiter)) {
+    const file = dir && join(dir, isWin ? `${cli.binary}.exe` : cli.binary);
+    if (file && existsSync(file)) return file;
+  }
+  return undefined;
+}
+
+const versions = new Map<string, string | null>();
+
+/** What a CLI prints for `--version`, asked once per path; null when it does not answer. */
+export async function cliVersion(path: string): Promise<string | null> {
+  const known = versions.get(path);
+  if (known !== undefined) return known;
+  const out = await promisify(execFile)(path, ["--version"], { timeout: 5000 }).then(
+    (r) => r.stdout.trim().split("\n")[0] || null,
+    () => null,
+  );
+  versions.set(path, out);
+  return out;
 }

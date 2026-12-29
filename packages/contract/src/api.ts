@@ -353,6 +353,8 @@ export const ModelProvider = z.object({
   status: ProviderStatus,
   detail: z.string(),
   connect: z.string(),
+  /** Who pays for what bots use, and what the vendor's terms say about it. */
+  notes: z.object({ billing: z.string(), terms: z.string() }),
   models: z.array(HarnessModel),
   /** The account the CLI is signed in with; null unless signed in. */
   account: z

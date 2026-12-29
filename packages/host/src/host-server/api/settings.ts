@@ -12,6 +12,7 @@ import {
   type ModelProviders,
   type ProviderStatus,
 } from "@tomte/contract/api";
+import { HarnessId } from "@tomte/contract/events";
 import type { ClaudeState } from "@tomte/contract/host-status";
 
 import {
@@ -22,7 +23,7 @@ import {
   userMemoryPath,
   writeMemory,
 } from "../../bots/index.ts";
-import { antigravityProfile, antigravityVersion, remoteLoginCommand } from "../../harness/index.ts";
+import { HARNESSES, cliVersion, remoteLoginCommand } from "../../harness/index.ts";
 import {
   claudeGatewaySecretName,
   claudeLongLivedTokenSecretName,
@@ -42,13 +43,59 @@ export function settingsRoutes({
   dataRoot,
   cli,
   claude,
-  antigravity,
   harnesses,
   config,
   chats,
   events,
   secrets,
 }: ApiContext): ApiRoutes {
+  const card = (id: HarnessId) => {
+    const { name, vendor, notes, connect } = HARNESSES[id];
+    return { id, name, vendor, notes, connect };
+  };
+
+  const claudeProvider = async (): Promise<ModelProvider> => {
+    const { state } = await claude.recheck("providers");
+    const { account, cliVersion: version } = claude.report();
+    const gateway = claude.gateway();
+    const remoteLogin = config.mode === "remote" ? remoteLoginCommand(config) : null;
+    return {
+      ...card("claude"),
+      ...(remoteLogin && {
+        connect: `Sign in on this page, or run \`${remoteLogin}\` in a terminal on the host.`,
+      }),
+      access: gateway ? "api_key" : "subscription",
+      status: PROVIDER_STATUS[state],
+      detail: `${cli.path} (${cli.source})`,
+      models: (await harnesses.get("claude")).models,
+      account,
+      cliVersion: version,
+      gateway: gateway ?? null,
+      longLivedToken: claude.hasLongLivedToken(),
+      sshCommand: remoteLogin,
+      login: claude.login.pending() ?? null,
+    };
+  };
+
+  const provider = async (id: HarnessId): Promise<ModelProvider> => {
+    if (id === "claude") return claudeProvider();
+    const { available, detail, models } = await harnesses.get(id);
+    const path = harnesses.path(id);
+    return {
+      ...card(id),
+      access: "subscription",
+      status: available ? "connected" : "disconnected",
+      detail,
+      models,
+      account: null,
+      cliVersion: path ? await cliVersion(path) : null,
+      gateway: null,
+      longLivedToken: false,
+      sshCommand: null,
+      login: null,
+    };
+  };
+
   return {
     "/api/memory/update": async ({ res, parse }) => {
       const update = parse(MemoryUpdate);
@@ -78,51 +125,10 @@ export function settingsRoutes({
       chats.reconfigure(undefined, "instructions changed");
       return json(res, { ok: true });
     },
-    "/api/providers": async ({ res }) => {
-      const { state } = await claude.recheck("providers");
-      const { account, cliVersion } = claude.report();
-      const gateway = claude.gateway();
-      const claudeProvider: ModelProvider = {
-        id: "claude",
-        name: "Claude",
-        vendor: "Anthropic",
-        access: gateway ? "api_key" : "subscription",
-        status: PROVIDER_STATUS[state],
-        detail: `${cli.path} (${cli.source})`,
-        connect:
-          config.mode === "remote"
-            ? `Sign in on this page, or run \`${remoteLoginCommand(config)}\` in a terminal on the host.`
-            : "Sign in on this page, or run `claude` in a terminal and sign in with `/login`.",
-        models: (await harnesses.get("claude")).models,
-        account,
-        cliVersion,
-        gateway: gateway ?? null,
-        longLivedToken: claude.hasLongLivedToken(),
-        sshCommand: config.mode === "remote" ? remoteLoginCommand(config) : null,
-        login: claude.login.pending() ?? null,
-      };
-      const agy = await harnesses.get("antigravity");
-      const agyPath = antigravity();
-      const antigravityProvider: ModelProvider = {
-        id: "antigravity",
-        name: agy.name,
-        vendor: "Google",
-        access: "subscription",
-        status: agy.available ? "connected" : "disconnected",
-        detail: agy.detail,
-        connect: antigravityProfile.connect,
-        models: agy.models,
-        account: null,
-        cliVersion: agyPath ? await antigravityVersion(agyPath) : null,
-        gateway: null,
-        longLivedToken: false,
-        sshCommand: null,
-        login: null,
-      };
-      return json(res, {
-        providers: [claudeProvider, antigravityProvider],
-      } satisfies ModelProviders);
-    },
+    "/api/providers": async ({ res }) =>
+      json(res, {
+        providers: await Promise.all(HarnessId.options.map(provider)),
+      } satisfies ModelProviders),
     "/api/harnesses": async ({ res }) =>
       json(res, { harnesses: await harnesses.list() } satisfies HarnessCatalogs),
     "/api/providers/claude/usage": async ({ res }) => {

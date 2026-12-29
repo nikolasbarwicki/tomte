@@ -1,5 +1,6 @@
 import type {
   ClaudeAccess,
+  HarnessDirectory,
   HostServersSource,
   ResolvedCli,
   TurnEvent,
@@ -17,8 +18,8 @@ export interface ThreadEnv {
   cli: ResolvedCli;
   /** The environment and sign-in every Claude CLI child runs with. */
   claude: ClaudeAccess;
-  /** Where the Antigravity CLI (`agy`) is; undefined while it is not installed. Read whenever an Antigravity session opens. */
-  antigravity: () => string | undefined;
+  /** Where the CLIs of the other harnesses are; asked whenever a session opens. */
+  harnesses: Pick<HarnessDirectory, "path">;
   /** How long a question holds its tool call open before it is parked, on a harness that limits calls; the harness's own time when omitted. */
   parkQuestionsAfterMs?: number | undefined;
   integrations: IntegrationsSource;

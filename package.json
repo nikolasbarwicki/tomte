@@ -27,6 +27,7 @@
     "eval:loop-routing": "bun scripts/eval-loop-routing.ts",
     "probe:google-mcp": "bun scripts/probe-google-mcp.ts",
     "probe:google-mcp-memory": "bun scripts/probe-google-mcp-memory.ts",
+    "probe:harness": "bun scripts/probe-harness.ts",
     "probe:credential-fd": "bun scripts/probe-credential-fd.ts",
     "typecheck": "bun --filter '*' typecheck && tsc -p scripts",
     "test": "bun test --parallel=4 --no-isolate && bun scripts/check-coverage.ts",

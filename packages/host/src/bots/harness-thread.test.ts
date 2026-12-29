@@ -32,6 +32,7 @@ function thread(logFile?: string) {
     harness: {
       name: "Stub",
       traits: {
+        backgroundTasks: false,
         confinesShell: false,
         changesInput: false,
         mcpCallLimitMs: null,

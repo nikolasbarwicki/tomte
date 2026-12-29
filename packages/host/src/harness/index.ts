@@ -18,11 +18,18 @@ export {
   remoteLoginCommand,
   type ClaudeAccess,
 } from "./claude-access.ts";
-export { authCommand, installManagedCli, isMusl, resolveCli, type ResolvedCli } from "./cli.ts";
+export {
+  authCommand,
+  cliVersion,
+  findCli,
+  installManagedCli,
+  isMusl,
+  resolveCli,
+  type ResolvedCli,
+} from "./cli.ts";
 export { spawnOptions } from "./spawn.ts";
-export type { AcpProfile } from "./acp.ts";
-export { openAcpSession } from "./acp-session.ts";
-export { antigravityProfile, antigravityVersion, resolveAntigravity } from "./antigravity.ts";
+export { looksSignedOut, type HarnessAdapter } from "./adapter.ts";
+export { HARNESSES, type AdapterId } from "./registry.ts";
 export { harnessHome } from "./home.ts";
 export {
   addUsage,
@@ -35,7 +42,7 @@ export {
   type TurnEvent,
   type TurnUsage,
 } from "./session.ts";
-export { createHarnessCatalogs, type HarnessCatalogSource } from "./catalogs.ts";
+export { createHarnessDirectory, type HarnessDirectory } from "./directory.ts";
 
 /** The host servers one live harness session may use; `release` revokes their tokens when the session closes. */
 export interface HostServerLease {

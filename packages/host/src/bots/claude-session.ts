@@ -7,6 +7,7 @@ import {
 import { EffortLevel } from "@tomte/contract/events";
 
 import {
+  HARNESSES,
   claudeHarness,
   isAuthFailure,
   spawnOptions,
@@ -44,7 +45,7 @@ export const permissionResult = (d: CallDecision): PermissionResult =>
 /** Claude Code through the Agent SDK. */
 export const claudeBinding = (o: ClaudeSessionOptions): HarnessBinding => ({
   name: "Claude Code",
-  traits: { confinesShell: true, changesInput: true, mcpCallLimitMs: null, denial: "continues" },
+  traits: HARNESSES.claude.traits,
   ready: () => o.claude.requireSignIn(),
   open: (opening, host) => openClaudeSession(o, opening, host),
   failed(e) {

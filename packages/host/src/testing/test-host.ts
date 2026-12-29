@@ -275,7 +275,7 @@ export async function startHandoffHost(
     createHostServer({
       config,
       cli: { path: cliPath, source: "CLAUDE_PATH", needsShell: false },
-      antigravityCli: agyPath,
+      harnessPaths: { antigravity: agyPath },
       db,
       secrets,
       browser: { env: { FAKE_AGENT_BROWSER_DIR: fakeDir } },

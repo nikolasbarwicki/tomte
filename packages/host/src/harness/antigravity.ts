@@ -1,46 +1,17 @@
-import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
-import { delimiter, join } from "node:path";
-import { promisify } from "node:util";
-
 import { z } from "zod";
 
+import { openAcpSession, probeAcp } from "./acp-session.ts";
 import type { AcpProfile, AcpToolCall } from "./acp.ts";
-import { BILLING_ENV } from "./claude-access.ts";
-import { loginShellPath } from "./cli.ts";
+import { adapterEnv, type HarnessAdapter } from "./adapter.ts";
 import type { ToolCall } from "./session.ts";
 
-/** Host environment variables that would bill Antigravity's model calls to an API key instead of the user's sign-in; the agent never inherits them, nor the Claude ones. */
-const GOOGLE_BILLING_ENV = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI"];
-
-const BINARY = process.platform === "win32" ? "agy.exe" : "agy";
-
-/**
- * Where the Antigravity CLI (`agy`) is: `AGY_PATH` when set, else the first `agy` on the login shell's `PATH`; undefined while
- * it is not installed. Looked up on every call, so an install made while the host runs is found.
- */
-export function resolveAntigravity(): string | undefined {
-  if (process.env.AGY_PATH)
-    return existsSync(process.env.AGY_PATH) ? process.env.AGY_PATH : undefined;
-  for (const dir of (loginShellPath() ?? "").split(delimiter)) {
-    const file = dir && join(dir, BINARY);
-    if (file && existsSync(file)) return file;
-  }
-  return undefined;
-}
-
-const versions = new Map<string, string | null>();
-
-/** What `agy --version` prints, once per binary; null when it does not answer. */
-export async function antigravityVersion(path: string): Promise<string | null> {
-  if (versions.has(path)) return versions.get(path) ?? null;
-  const out = await promisify(execFile)(path, ["--version"], { timeout: 5000 }).then(
-    (r) => r.stdout.trim().split("\n")[0] || null,
-    () => null,
-  );
-  versions.set(path, out);
-  return out;
-}
+const BILLING = [
+  "GEMINI_API_KEY",
+  "GOOGLE_API_KEY",
+  "GOOGLE_GENAI_USE_VERTEXAI",
+  "GOOGLE_GEMINI_BASE_URL",
+  "AGY_ADC_AUTH",
+];
 
 const ToolInput = z.record(z.string(), z.unknown()).catch({});
 
@@ -82,27 +53,35 @@ export function antigravityTool(call: AcpToolCall): ToolCall {
   return { name: call.name ?? call.title ?? call.kind ?? "tool", input };
 }
 
-/** Google's Antigravity CLI over ACP (`agy acp`), signed in with the user's own Google account. */
-export const antigravityProfile: AcpProfile = {
+const profile: AcpProfile = {
   name: "Antigravity",
   args: (home) => ["acp", "--gemini-dir", home, "--include-default-customizations=false"],
+  env: () => adapterEnv(BILLING, { AGY_CLI_DISABLE_AUTO_UPDATE: "1" }),
+  sessionMeta: (append) => ({ antigravity: { systemPrompt: { append } } }),
+  canonicalTool: antigravityTool,
+};
+
+/** Google's Antigravity CLI over ACP (`agy acp`), signed in with the user's own Google account. */
+export const antigravity: HarnessAdapter & { id: "antigravity" } = {
+  id: "antigravity",
+  name: profile.name,
+  vendor: "Google",
   traits: {
+    backgroundTasks: false,
     confinesShell: false,
     changesInput: false,
     // agy fails an MCP call after 180 s, whatever progress the server reports.
     mcpCallLimitMs: 180_000,
     denial: "ends-turn",
   },
-  env() {
-    const env: Record<string, string | undefined> = {
-      ...process.env,
-      PATH: loginShellPath(),
-      AGY_CLI_DISABLE_AUTO_UPDATE: "1",
-    };
-    for (const k of [...BILLING_ENV, ...GOOGLE_BILLING_ENV]) delete env[k];
-    return env;
+  cli: { binary: "agy", pathVar: "AGY_PATH" },
+  billingEnv: BILLING,
+  notes: {
+    billing: "Billed to your Google plan: bots use its Antigravity limits.",
+    terms:
+      "Terms risk: Google's Antigravity terms let another app run the unmodified CLI, but not share one person's plan between people. Whether your use is covered is your decision.",
   },
-  sessionMeta: (append) => ({ antigravity: { systemPrompt: { append } } }),
-  canonicalTool: antigravityTool,
   connect: "Install Antigravity and run `agy login` in a terminal on this computer.",
+  probe: (o) => probeAcp(profile, o),
+  open: (spec, host) => openAcpSession(profile, spec, host),
 };

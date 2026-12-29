@@ -7,12 +7,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { DEFAULT_EFFORT, DEFAULT_MODEL, type HarnessId } from "@tomte/contract/events";
 
-import {
-  antigravityProfile,
-  harnessHome,
-  openAcpSession,
-  type AcpProfile,
-} from "../harness/index.ts";
+import { HARNESSES, harnessHome, looksSignedOut, type HarnessAdapter } from "../harness/index.ts";
 import type { BotThread, ThreadEnv } from "./bot-thread.ts";
 import { claudeBinding, type ClaudeSessionOptions } from "./claude-session.ts";
 import { HarnessThread, type HarnessBinding, type SessionOptions } from "./harness-thread.ts";
@@ -42,25 +37,22 @@ export const openClaudeThread = (
     harness: claudeBinding(o),
   });
 
-const AUTH_FAILURE = /\bauth|sign.?in|log.?in|unauthenticated|credential/i;
-
-/** An ACP agent CLI; `path` is where it is, undefined while it is not installed. */
-const acpBinding = (
-  profile: AcpProfile,
+/** A harness behind an adapter; `path` is where its CLI is, undefined while it is not installed. */
+export const adapterBinding = (
+  adapter: HarnessAdapter,
   o: { cwd: string; home: string; path: () => string | undefined },
 ): HarnessBinding => {
   const installed = () => {
     const path = o.path();
-    if (!path) throw new Error(`${profile.name} is not installed. ${profile.connect}`);
+    if (!path) throw new Error(`${adapter.name} is not installed. ${adapter.connect}`);
     return path;
   };
   return {
-    name: profile.name,
-    traits: profile.traits,
+    name: adapter.name,
+    traits: adapter.traits,
     ready: async () => void installed(),
     open: ({ hostServer, integrations, lease, ...opening }, host) =>
-      openAcpSession(
-        profile,
+      adapter.open(
         {
           ...opening,
           path: installed(),
@@ -81,29 +73,30 @@ const acpBinding = (
         host,
       ),
     failed: (e) =>
-      AUTH_FAILURE.test(e.message) && !e.message.includes(profile.connect)
-        ? new Error(`${e.message}. ${profile.connect}`)
+      looksSignedOut(e.message) && !e.message.includes(adapter.connect)
+        ? new Error(`${e.message}. ${adapter.connect}`)
         : e,
   };
 };
 
-const OPENERS: Record<HarnessId, (env: ThreadEnv, o: BotThreadOptions) => BotThread> = {
-  claude: (env, o) => openClaudeThread({ ...o, cli: env.cli, claude: env.claude }),
-  antigravity: (env, o) =>
-    new HarnessThread({
-      ...o,
-      harness: acpBinding(antigravityProfile, {
-        cwd: o.cwd,
-        home: harnessHome(env.dataRoot, "antigravity"),
-        path: env.antigravity,
-      }),
-      logFile: sessionLogFile(o.sessionsDir, o.sessionId),
-      parkQuestionsAfterMs: env.parkQuestionsAfterMs,
-    }),
-};
-
-export const openHarnessThread = (harness: HarnessId, env: ThreadEnv, o: BotThreadOptions) =>
-  OPENERS[harness](env, o);
+/** Claude Code runs on the Agent SDK, every other harness on its adapter. */
+export const openHarnessThread = (
+  harness: HarnessId,
+  env: ThreadEnv,
+  o: BotThreadOptions,
+): BotThread =>
+  harness === "claude"
+    ? openClaudeThread({ ...o, cli: env.cli, claude: env.claude })
+    : new HarnessThread({
+        ...o,
+        harness: adapterBinding(HARNESSES[harness], {
+          cwd: o.cwd,
+          home: harnessHome(env.dataRoot, harness),
+          path: () => env.harnesses.path(harness),
+        }),
+        logFile: sessionLogFile(o.sessionsDir, o.sessionId),
+        parkQuestionsAfterMs: env.parkQuestionsAfterMs,
+      });
 
 /** Whether the app wrote a user message, not the user: such a message carries another origin than `human` in the session file. The field is not in the SDK's type. */
 function writtenByApp(m: SessionMessage): boolean {

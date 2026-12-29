@@ -1,5 +1,4 @@
-import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { tmpdir } from "node:os";
 
 import {
   AcpClient,
@@ -8,38 +7,39 @@ import {
   AcpPromptResult,
   AcpSession,
   acpMcpServers,
+  discoverCatalog,
   optionOf,
   type AcpProfile,
 } from "./acp.ts";
-import { bridgeMcpServers, type HostMcpServer, type McpBridge } from "./mcp-bridge.ts";
+import { looksSignedOut, type HarnessProbe, type SessionSpec } from "./adapter.ts";
+import { bridgeMcpServers, type McpBridge } from "./mcp-bridge.ts";
 import type { HarnessSession, SessionHost, TurnEnd } from "./session.ts";
 
-/** What the host gives an ACP agent to open one session. */
-export interface AcpSessionSpec {
-  path: string;
-  /** The harness's private configuration folder. */
-  home: string;
-  cwd: string;
-  /** The agent's own id of the session to resume; undefined for a new one. */
-  resume: string | undefined;
-  model: string;
-  /** Ignored while the model has no such effort. */
-  effort: string;
-  instructions: string;
-  /** The host's MCP endpoints. */
-  servers: HostMcpServer[];
-  /** The host's in-process MCP servers, which reach the agent over a loopback bridge. */
-  inProcess: Record<string, McpServer>;
-  /** The integrations' own MCP servers. */
-  integrations: Record<string, McpServerConfig>;
-  /** Added to the profile's environment. */
-  env: Record<string, string>;
+/** Asks an ACP agent for its models, on a throwaway session in the temp folder. */
+export async function probeAcp(
+  profile: AcpProfile,
+  o: { path: string; home: string; log: (line: string) => void },
+): Promise<HarnessProbe> {
+  try {
+    const { models, defaultModel } = await discoverCatalog({
+      name: profile.name,
+      path: o.path,
+      args: profile.args(o.home),
+      env: profile.env(),
+      cwd: tmpdir(),
+      log: o.log,
+    });
+    return { state: "ready", models, defaultModel };
+  } catch (e) {
+    const detail = (e as Error).message;
+    return { state: looksSignedOut(detail) ? "signed-out" : "failed", detail };
+  }
 }
 
 /** Opens a session on an ACP agent CLI, in the mode in which it asks before every command and tool call. */
 export async function openAcpSession(
   profile: AcpProfile,
-  spec: AcpSessionSpec,
+  spec: SessionSpec,
   host: SessionHost,
 ): Promise<HarnessSession> {
   const { cwd } = spec;

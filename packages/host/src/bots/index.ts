@@ -34,7 +34,9 @@ import { type HostDelegate } from "./session-kit.ts";
 export { CORE_BEHAVIOR_INSTRUCTIONS } from "./behavior.ts";
 export type { BotThread, ThreadEnv, TurnResult } from "./bot-thread.ts";
 export { permissionResult } from "./claude-session.ts";
-export { hasSession, openClaudeThread, sessionRecords } from "./harnesses.ts";
+export { adapterBinding, hasSession, openClaudeThread, sessionRecords } from "./harnesses.ts";
+export { HarnessThread } from "./harness-thread.ts";
+export { agentSessionOf, startSessionLog } from "./session-log.ts";
 export {
   TurnError,
   createUsageMeter,
