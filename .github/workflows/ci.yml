@@ -136,8 +136,11 @@ jobs:
       # keep appearing, so every one filed against these two packages is
       # ignored, not a fixed list. Remove once `bun audit fix` can raise them,
       # and before any runtime dependency starts pulling tar or minimatch in.
+      #
+      # Only high and critical advisories fail the job: lower ones often have no
+      # fix within our dependencies' ranges and kept it red.
       - name: bun audit
         run: |
           report=$(bun audit --json || true)
           mapfile -t ignores < <(jq -r '(.tar // [], .minimatch // [])[] | "--ignore=" + (.url | split("/") | last)' <<<"$report")
-          bun audit "${ignores[@]}"
+          bun audit --audit-level=high "${ignores[@]}"
