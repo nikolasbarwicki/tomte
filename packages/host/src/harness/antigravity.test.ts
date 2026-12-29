@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import { discoverCatalog } from "./acp.ts";
-import { antigravityTool } from "./antigravity.ts";
+import { antigravityTool, antigravityVersion, resolveAntigravity } from "./antigravity.ts";
 import { bridgeMcpServers, type McpBridge } from "./mcp-bridge.ts";
 
 describe("Antigravity's tool calls", () => {
@@ -50,6 +50,46 @@ describe("Antigravity's tool calls", () => {
       antigravityTool({ toolCallId: "5", name: "write_to_file", kind: "edit", rawInput: "oops" }),
     ).toEqual({ name: "write_to_file", input: {} });
   });
+});
+
+describe.skipIf(process.platform === "win32")("finding the Antigravity CLI", () => {
+  const saved = { AGY_PATH: process.env.AGY_PATH, SHELL: process.env.SHELL };
+  const dir = mkdtempSync(join(tmpdir(), "agy-path-"));
+  const script = (file: string, body: string) => {
+    writeFileSync(file, `#!/bin/sh\n${body}\n`);
+    chmodSync(file, 0o755);
+    return file;
+  };
+  afterEach(() => {
+    for (const [k, v] of Object.entries(saved))
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  test("AGY_PATH names it, and nothing else is tried when that file is missing", async () => {
+    const agy = script(join(dir, "my-agy"), "echo 1.2.3");
+    process.env.AGY_PATH = agy;
+    expect(resolveAntigravity()).toBe(agy);
+    expect(await antigravityVersion(agy)).toBe("1.2.3");
+    process.env.AGY_PATH = join(dir, "missing");
+    expect(resolveAntigravity()).toBeUndefined();
+    expect(await antigravityVersion(join(dir, "missing"))).toBeNull();
+  });
+
+  // With a terminal on stdin the host's own PATH is used, not the login shell's.
+  test.skipIf(process.stdin.isTTY)(
+    "is found on the login shell's PATH, also when installed while the host runs",
+    () => {
+      delete process.env.AGY_PATH;
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      process.env.SHELL = script(join(dir, "shell"), `printf '%s' '${join(dir, "none")}:${bin}'`);
+      expect(resolveAntigravity()).toBeUndefined();
+      const agy = script(join(bin, "agy"), "echo 1.2.3");
+      expect(resolveAntigravity()).toBe(agy);
+    },
+  );
 });
 
 describe("the Antigravity catalog", () => {

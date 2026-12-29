@@ -171,6 +171,25 @@ describe("an Antigravity bot", () => {
     });
   });
 
+  test("the agent rewrites the bot's memory, which its next session starts with", async () => {
+    const h = await start();
+    const id = await antigravityBot(h);
+    const text = "Answer in one line.";
+    h.acpScript({
+      mcp: { server: "host", tool: "rewrite_memory", args: { scope: "bot", text } },
+    });
+    await send(h, "keep it short");
+    expect(h.acpCalls().find((c) => c.type === "mcp")?.result).toEqual({
+      isError: false,
+      text: "bot memory rewritten",
+    });
+    h.acpScript();
+    expect((await h.ui("/api/session/new", {})).status).toBe(200);
+    await h.until(() => !h.server.isWorking(id));
+    await send(h, "hello");
+    expect(JSON.stringify(requests(h, "session/new").at(-1)?.params)).toContain(text);
+  });
+
   test("a Google tool runs once the owner allows the call and what Google asks about it", async () => {
     const google = fakeGoogle();
     try {
