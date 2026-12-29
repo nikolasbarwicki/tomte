@@ -32,6 +32,7 @@ export {
   type AcpProfile,
 } from "./acp.ts";
 export { antigravityProfile, antigravityVersion, resolveAntigravity } from "./antigravity.ts";
+export { harnessHome } from "./home.ts";
 export { bridgeMcpServers, type McpBridge } from "./mcp-bridge.ts";
 export { createHarnessCatalogs, type HarnessCatalogSource } from "./catalogs.ts";
 

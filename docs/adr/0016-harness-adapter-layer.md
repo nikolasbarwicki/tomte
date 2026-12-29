@@ -26,6 +26,19 @@ Google's Antigravity CLI (`agy`) runs the same kind of agent on a Google sign-in
 7. **The host logs ACP sessions.** `<dataRoot>/bots/<id>/sessions/<sessionId>.jsonl` holds the agent's session id on its first line, then the user messages, text and tool calls. Replay and resume read it. When the agent refuses to resume its session, the host opens a new one and appends its id as a new header line. The transcript keeps the earlier records, and resume uses the latest header. A Claude session keeps using Claude Code's session file. The reader is chosen by session, since a bot's history spans harnesses after a switch. Rejected: `session/load` on every read.
 8. **Switching harness starts a new session.** `/api/harness` saves the harness's default model and effort and starts a new session. It answers 409 while a turn runs, when the harness is unavailable, or when the bot is in background-tasks mode and the harness cannot run background tasks.
 
+9. **The agent gets a private configuration folder.** `agy` starts with `--gemini-dir <dataRoot>/harness/antigravity/home` and `--include-default-customizations=false`, so a bot sees none of the owner's MCP servers, rules, hooks or skills. The sign-in is in the OS keyring and still works. `AGY_CLI_DISABLE_AUTO_UPDATE=1` keeps a bot from updating the CLI. The host sets the `mode` option to `default` whenever a session opens or resumes, because an account's own default can be `auto`, in which `agy` runs tools without asking.
+10. **A denial gets a follow-up prompt.** ACP has no field for the reason of a denial, and `agy` answers one by ending the turn with `end_turn` and no text. `AcpThread` then sends one more `session/prompt` in the same turn with what was denied, why, and the owner's note, at most three times a turn. An unattended run sends none: it parks, and the owner's answer is its next message.
+11. **A question is parked before the call times out.** `agy` fails an MCP call after 180 seconds, and progress messages do not extend that. After 170 seconds `ask_user` returns that the answer arrives later. The question stays open, and the answer reaches the bot as a message.
+
+## Measured on `agy`
+
+One run each on macOS, on 1.6.3 and again on 1.6.5, with the same results: it asks before a shell command and an MCP call in `default` mode, a denial ends the turn with no text, HTTP MCP servers passed in `session/new` are contacted, and a private `--gemini-dir` hides the owner's MCP servers. The 180-second limit, and a permission request that stayed open for 200 seconds, were measured on 1.6.3 only.
+
+## Known gaps
+
+- A Gmail draft cannot be sent from an Antigravity bot. The approval adds the draft's content to the input, and ACP cannot run a changed input, so the call is denied.
+- Skills that an integration brings are not given to an Antigravity bot.
+
 ## Consequences
 
 - An Antigravity bot cannot run where shell isolation is required. `agy` reads files without asking, so `AcpThread` refuses to open when the host server lease asks for isolation, which every bot in remote mode does.

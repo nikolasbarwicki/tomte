@@ -30,8 +30,8 @@ export interface WaitPayloads {
     reason: string;
   };
   google_confirmation: GoogleConfirmation;
-  /** `eventId` is the external event the question is about; a linked question ends with its turn. */
-  question: { question: string; options?: string[]; eventId?: string };
+  /** `eventId` is the external event the question is about; a linked question ends with its turn, unless `parked`: the bot was told that the answer comes later as a message. */
+  question: { question: string; options?: string[]; eventId?: string; parked?: true };
   takeover: { reason: string };
 }
 
@@ -146,6 +146,8 @@ export interface WaitStore {
   /** Makes a used Google confirmation unused again. */
   restoreConfirmation(id: string): void;
   removeBot(botId: string): void;
+  /** Marks an open question as one whose answer the bot was promised as a message. */
+  park(id: string): void;
 }
 
 export function createWaitStore(db: Database): WaitStore {
@@ -168,6 +170,12 @@ export function createWaitStore(db: Database): WaitStore {
           w.createdAt,
           w.expiresAt,
         ),
+    park: (id) =>
+      void db
+        .query(
+          `UPDATE human_waits SET payload = json_set(payload, '$.parked', json('true')) WHERE id = ? AND kind = 'question' AND state = 'open'`,
+        )
+        .run(id),
     get(id) {
       const row = db.query<Row, [string]>(`${select} WHERE id = ?`).get(id);
       return row ? toWait(row) : undefined;

@@ -12,8 +12,14 @@ export interface ThreadHooks {
   park: Required<HostDelegate>;
   /** The external event a question is about: `claimed` when this bot's session was given it and it is still open, else undefined. */
   ownedEvent(claimed: string | undefined): string | undefined;
-  /** Shows the user a question and resolves with their answer. `eventId` links the question to the external event its answer closes. */
-  askQuestion(q: { question: string; options?: string[]; eventId?: string }): Promise<string>;
+  /**
+   * Shows the user a question and resolves with their answer, or with word that it comes later once `parked` aborts. `eventId` links
+   * the question to the external event its answer closes.
+   */
+  askQuestion(
+    q: { question: string; options?: string[]; eventId?: string },
+    parked?: AbortSignal,
+  ): Promise<string>;
   /** Shows the user a tool call to approve; an approval allows exactly the input shown. */
   askApproval(a: {
     tool: string;
@@ -27,14 +33,13 @@ export interface ThreadHooks {
 /** Decisions a bot session hands the host: a question, approval or Google confirmation becomes a card for the user, or is answered at once when no one is watching. */
 export function hostDelegate(hooks: ThreadHooks): HostDelegate {
   return {
-    askUser: (question, options, claimed) => {
+    askUser: (question, options, claimed, _toolUseId, parked) => {
       if (hooks.unattended()) return hooks.park.askUser(question, options);
       const eventId = hooks.ownedEvent(claimed);
-      return hooks.askQuestion({
-        question,
-        ...(options && { options }),
-        ...(eventId && { eventId }),
-      });
+      return hooks.askQuestion(
+        { question, ...(options && { options }), ...(eventId && { eventId }) },
+        parked,
+      );
     },
     approve: async (tool, input, reason): Promise<PermissionResult> => {
       if (hooks.unattended()) return hooks.park.approve(tool, input, reason);

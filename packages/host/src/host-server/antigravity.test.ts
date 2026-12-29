@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -56,6 +56,23 @@ const ConfigParams = z.object({ configId: z.string(), value: z.string() });
 const PromptParams = z.object({ prompt: z.array(z.object({ text: z.string() })) });
 const promptedSessions = (h: HandoffHost) =>
   requests(h, "session/prompt").map((r) => SessionParams.parse(r.params).sessionId);
+/** Posts a question event to a bot, as an outside program does, and returns the host's id for it. */
+const eventPoster = (h: HandoffHost, botId: string) => async (title: string) => {
+  const access = z
+    .object({ url: z.string(), token: z.string() })
+    .parse(await (await h.ui("/api/bots/events-token", { botId })).json());
+  const res = await fetch(access.url, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${access.token}` },
+    body: JSON.stringify({
+      kind: "question",
+      key: "q1",
+      source: { id: "auth", label: "auth" },
+      title,
+    }),
+  });
+  return z.object({ id: z.string() }).parse(await res.json()).id;
+};
 const of = (type: string) => page!.events().filter((e) => e.type === type);
 const echoed = (text: string) =>
   of("delta")
@@ -153,6 +170,140 @@ describe("an Antigravity bot", () => {
       });
     }
     expect(h.acpCalls().filter((c) => c.type === "ran")).toHaveLength(1);
+  });
+
+  test("a denied command gets a reply that knows the owner's note, in the same turn", async () => {
+    const h = await start([], { TOMTE_ASK_APPROVAL: "1" });
+    await antigravityBot(h);
+    h.acpScript({ execute: "rm -rf build", once: true });
+    expect((await h.ui("/api/send", { text: "clean up" })).status).toBe(200);
+    await h.until(() => of("approve").length === 1, 8000);
+    const card = of("approve")[0]!;
+    await h.ui("/api/answer", { id: card.id, value: "deny", note: "keep the build folder" });
+    await h.until(() => of("done").length === 1, 8000);
+
+    expect(h.acpCalls().some((c) => c.type === "ran")).toBe(false);
+    expect(requests(h, "session/prompt")).toHaveLength(2);
+    expect(echoed("clean up")).toBe(false);
+    const reply = of("delta")
+      .map((e) => e.text)
+      .join("");
+    expect(reply).toContain("Bash");
+    expect(reply).toContain("keep the build folder");
+    // What the host wrote to the agent is not something the owner said.
+    expect(of("user").map((e) => e.text)).toEqual(["clean up"]);
+  });
+
+  test("a question answered after the limit reaches the agent as a message", async () => {
+    const h = await start([], {}, { parkQuestionsAfterMs: 50 });
+    await antigravityBot(h);
+    h.acpScript({
+      mcp: { server: "host", tool: "ask_user", args: { question: "Which branch?" } },
+      once: true,
+    });
+    await send(h, "ship it");
+    expect(h.acpCalls().find((c) => c.type === "mcp")?.result).toEqual({
+      isError: false,
+      text: expect.stringContaining("will arrive later as a message"),
+    });
+    const ask = of("ask")[0]!;
+    expect(of("answered")).toEqual([]);
+
+    expect((await h.ui("/api/answer", { id: ask.id, value: "main" })).status).toBe(200);
+    await h.until(() => requests(h, "session/prompt").length === 2, 8000);
+    const later = PromptParams.parse(requests(h, "session/prompt").at(-1)?.params).prompt[0]?.text;
+    expect(later).toContain("<human-wait-result");
+    expect(later).toContain('"Which branch?": main');
+  });
+
+  test("a question about an event answered after the limit reaches the agent and closes the event", async () => {
+    const h = await start([], {}, { parkQuestionsAfterMs: 50 });
+    const id = await antigravityBot(h);
+    h.acpScript({
+      mcp: {
+        server: "host",
+        tool: "ask_user",
+        args: { question: "Which db?", event_id: "{event}" },
+      },
+      once: true,
+    });
+    const post = eventPoster(h, id);
+    const event = await post("Which database?");
+    await h.until(() => of("ask").length === 1 && !h.server.isWorking(id), 8000);
+    const ask = of("ask")[0]!;
+    expect(ask.eventId).toBe(event);
+    expect(of("ask_expired")).toEqual([]);
+
+    expect((await h.ui("/api/answer", { id: ask.id, value: "postgres" })).status).toBe(200);
+    await h.until(() => requests(h, "session/prompt").length === 2, 8000);
+    expect(JSON.stringify(requests(h, "session/prompt").at(-1)?.params)).toContain("postgres");
+    expect(page!.stateOf(event)).toBe("acted");
+  });
+
+  /** A bot whose question about an event was parked, with the event's id and the question's card. */
+  async function parkedAboutEvent() {
+    const h = await start([], {}, { parkQuestionsAfterMs: 50 });
+    const id = await antigravityBot(h);
+    h.acpScript({
+      mcp: {
+        server: "host",
+        tool: "ask_user",
+        args: { question: "Which db?", event_id: "{event}" },
+      },
+      once: true,
+    });
+    const event = await eventPoster(h, id)("Which database?");
+    await h.until(() => of("done").length === 1, 8000);
+    return { h, id, event, ask: defined(of("ask")[0]) };
+  }
+  const lastPrompt = (h: HandoffHost) =>
+    JSON.stringify(requests(h, "session/prompt").at(-1)?.params);
+
+  test("a parked question about an event outlives a restart, and its answer still reaches the agent", async () => {
+    const { h, id, event, ask } = await parkedAboutEvent();
+    page!.stop();
+    await h.restart();
+    expect((await h.ui("/api/open", { botId: id })).status).toBe(200);
+    page = await watchEvents(h, { chatOf: id });
+    await h.until(() => of("ask").length === 1);
+    expect((await h.ui("/api/answer", { id: ask.id, value: "postgres" })).status).toBe(200);
+    await h.until(() => requests(h, "session/prompt").length === 2, 8000);
+    expect(lastPrompt(h)).toContain("postgres");
+    expect(page.stateOf(event)).toBe("acted");
+  });
+
+  test("dismissing the event closes the parked question and tells the agent", async () => {
+    const { h, id, event, ask } = await parkedAboutEvent();
+    expect((await h.ui("/api/bots/events/dismiss", { botId: id, id: event })).status).toBe(200);
+    await h.until(() => requests(h, "session/prompt").length === 2, 8000);
+    expect(lastPrompt(h)).toContain("the event it was about was closed");
+    expect(of("ask_expired")).toHaveLength(1);
+    expect((await h.ui("/api/answer", { id: ask.id, value: "postgres" })).status).toBe(404);
+  });
+
+  test("the agent starts in a private folder, without the owner's customizations, and always asks", async () => {
+    const h = await start();
+    const id = await antigravityBot(h);
+    await send(h, "hello");
+    const home = join(h.dataRoot, "harness", "antigravity", "home");
+    const args = ["acp", "--gemini-dir", home, "--include-default-customizations=false"];
+    // Discovery runs under the same arguments as a session.
+    for (const c of h.acpCalls().filter((c) => c.type === "launch")) expect(c.argv).toEqual(args);
+    expect(statSync(home).mode & 0o777).toBe(0o700);
+    const modeSets = () =>
+      requests(h, "session/set_config_option").filter(
+        (r) =>
+          ConfigParams.parse(r.params).configId === "mode" &&
+          ConfigParams.parse(r.params).value === "default",
+      ).length;
+    expect(modeSets()).toBe(1);
+
+    page!.stop();
+    await h.restart();
+    expect((await h.ui("/api/open", { botId: id })).status).toBe(200);
+    page = await watchEvents(h, { chatOf: id });
+    await send(h, "again");
+    expect(modeSets()).toBe(2);
   });
 
   test("ask_user reaches the owner through the host's MCP bridge, and the answer reaches the agent", async () => {

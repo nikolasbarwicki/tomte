@@ -13,6 +13,8 @@ export interface ThreadEnv {
   claude: ClaudeAccess;
   /** Where the Antigravity CLI (`agy`) is; undefined while it is not installed. Read whenever an Antigravity session opens. */
   antigravity: () => string | undefined;
+  /** How long a question holds its tool call open before it is parked, on a harness that limits calls; the harness's own time when omitted. */
+  parkQuestionsAfterMs?: number | undefined;
   integrations: IntegrationsSource;
   hostServers: HostServersSource;
   /** Extra environment variables for the agent CLI of one bot, such as where it posts external events. Read whenever a session opens. */

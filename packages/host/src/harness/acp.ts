@@ -42,7 +42,13 @@ export type AcpPermission = "allow" | "deny";
 export interface AcpProfile {
   /** The harness's name, as error messages and the log say it. */
   name: string;
-  args: string[];
+  /** The launch arguments, given the harness's private configuration folder. */
+  args(home: string): string[];
+  /**
+   * How long a question to the owner may hold its MCP call open before it is parked: less than the time after which the agent gives
+   * up on a call.
+   */
+  parkQuestionsAfterMs: number;
   /** The environment the agent runs with, read whenever it starts. */
   env(): Record<string, string | undefined>;
   /** The `_meta` of `session/new` that appends the host's instructions to the agent's system prompt. */

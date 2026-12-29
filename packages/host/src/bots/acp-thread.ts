@@ -40,6 +40,10 @@ export interface AcpThreadOptions {
   profile: AcpProfile;
   /** Where the agent CLI is; undefined while it is not installed. Read whenever a session opens. */
   path: () => string | undefined;
+  /** The harness's private configuration folder. */
+  home: string;
+  /** The profile's own when omitted. */
+  parkQuestionsAfterMs?: number | undefined;
   cwd: string;
   /** Tomte's id of the session, a new one when omitted; the agent's own id is kept in the session's log. */
   sessionId?: string | undefined;
@@ -74,6 +78,8 @@ type Live = {
   expiresAt?: number | undefined;
   abort: AbortController;
   context?: { used: number; size: number };
+  /** Set once the session is in the mode that asks before every call. */
+  asks: boolean;
 };
 
 type Turn = {
@@ -83,7 +89,22 @@ type Turn = {
   open: boolean;
   lastBlock: string;
   toolsUsed: string[];
+  /** The calls denied since the agent last said something, with why; what it is told when it ends the turn on them. */
+  denied: string[];
 };
+
+/** How many times one turn goes on after a denial ended it; each needs another call to be denied, but a tool that is off is denied at once. */
+const DENIAL_FOLLOW_UPS = 3;
+
+/** What the agent is told after a denial ended its turn: the protocol has no field for the reason. */
+const deniedText = (denied: string[]) =>
+  [
+    "<tool-denied>",
+    "These tool calls were not allowed and did not run:",
+    ...denied.map((d) => `- ${d}`),
+    "Do not retry them and do not reach the same result another way. Go on without them, or tell the user what is blocked.",
+    "</tool-denied>",
+  ].join("\n");
 
 const AUTH_FAILURE = /\bauth|sign.?in|log.?in|unauthenticated|credential/i;
 
@@ -150,13 +171,14 @@ export class AcpThread implements BotThread {
           delegate: this.o.delegate,
           memory: this.o.memory,
           onMemory: this.o.onMemory,
+          parkQuestionsAfterMs: this.o.parkQuestionsAfterMs ?? profile.parkQuestionsAfterMs,
           log: this.log,
         }).instance,
       });
       client = new AcpClient({
         name: profile.name,
         path,
-        args: profile.args,
+        args: profile.args(this.o.home),
         env: { ...profile.env(), ...(await this.o.env?.()) },
         cwd: this.o.cwd,
         log: this.log,
@@ -211,6 +233,7 @@ export class AcpThread implements BotThread {
         lease,
         expiresAt: session?.expiresAt,
         abort: new AbortController(),
+        asks: false,
       };
       this.listen(live);
       await this.configure(live);
@@ -245,6 +268,7 @@ export class AcpThread implements BotThread {
           t.onEvent?.({ type: "text_start" });
         }
         t.text += u.text;
+        t.denied = [];
         t.onEvent?.({ type: "delta", text: u.text });
         return;
       }
@@ -257,18 +281,23 @@ export class AcpThread implements BotThread {
     client.onPermission(async (sessionId, call) => {
       if (sessionId !== live.agentSessionId) return "deny";
       const { name, input } = this.o.profile.canonicalTool(call);
+      const denied = (reason: string) => {
+        this.turn?.denied.push(`${name}: ${reason}`);
+        return "deny" as const;
+      };
       const r = await this.canUseTool(name, input, {
         signal: live.abort.signal,
         toolUseID: call.toolCallId,
         requestId: call.toolCallId,
       });
-      if (!r || r.behavior === "deny") return "deny";
+      if (!r) return "deny";
+      if (r.behavior === "deny") return denied(r.message);
       // What the owner approves is what runs: the agent runs its own input, so an approval of another one is refused.
       if (r.updatedInput && canonicalInput(r.updatedInput) !== canonicalInput(input)) {
         this.log(
           `[host] ${name} approved with a changed input, which ${this.o.profile.name} cannot run; denied`,
         );
-        return "deny";
+        return denied("approved with a changed input, which this agent cannot run");
       }
       return "allow";
     });
@@ -292,6 +321,10 @@ export class AcpThread implements BotThread {
         }),
       ).configOptions;
     };
+    // The agent asks before a command or a tool call only in this mode, and an account's own default can be one that does not.
+    const mode = optionOf(live.config, "mode");
+    if (mode && !live.asks) await set(mode.id, "default");
+    live.asks = true;
     const model = optionOf(live.config, "model");
     if (model && model.currentValue !== this.model) await set(model.id, this.model);
     const effort = optionOf(live.config, "thought_level");
@@ -328,25 +361,19 @@ export class AcpThread implements BotThread {
         open: false,
         lastBlock: "",
         toolsUsed: [],
+        denied: [],
       };
       this.turn = turn;
-      const r = AcpPromptResult.parse(
-        await live.client.request("session/prompt", {
-          sessionId: live.agentSessionId,
-          prompt: [{ type: "text", text }],
-        }),
-      );
-      this.endText(turn);
-      const usage: TurnUsage | null = r.usage
-        ? {
-            inputTokens: r.usage.inputTokens,
-            outputTokens: r.usage.outputTokens,
-            cacheReadTokens: r.usage.cachedReadTokens ?? 0,
-            cacheCreationTokens: r.usage.cachedWriteTokens ?? 0,
-            costUsd: 0,
-          }
-        : null;
-      if (r.stopReason !== "end_turn") throw new TurnError(`turn ended: ${r.stopReason}`, usage);
+      let usage = await this.prompt(live, turn, text, null);
+      // An unattended run parks on a denial instead: the owner's answer is its next message.
+      for (
+        let i = 0;
+        i < DENIAL_FOLLOW_UPS && turn.denied.length > 0 && this.o.delegate.attended?.() !== false;
+        i++
+      ) {
+        const denied = turn.denied.splice(0);
+        usage = await this.prompt(live, turn, deniedText(denied), usage);
+      }
       return { text: turn.lastBlock, toolsUsed: turn.toolsUsed, usage };
     } catch (e) {
       this.close();
@@ -360,6 +387,29 @@ export class AcpThread implements BotThread {
       if (this.live && this.o.idleMs)
         this.idleTimer = setTimeout(() => this.close("idle"), this.o.idleMs).unref();
     }
+  }
+
+  /** One `session/prompt`; resolves with `before` and what it used itself, and rejects unless the agent ended the turn normally. */
+  private async prompt(live: Live, turn: Turn, text: string, before: TurnUsage | null) {
+    const r = AcpPromptResult.parse(
+      await live.client.request("session/prompt", {
+        sessionId: live.agentSessionId,
+        prompt: [{ type: "text", text }],
+      }),
+    );
+    this.endText(turn);
+    const usage: TurnUsage | null = r.usage
+      ? {
+          inputTokens: (before?.inputTokens ?? 0) + r.usage.inputTokens,
+          outputTokens: (before?.outputTokens ?? 0) + r.usage.outputTokens,
+          cacheReadTokens: (before?.cacheReadTokens ?? 0) + (r.usage.cachedReadTokens ?? 0),
+          cacheCreationTokens:
+            (before?.cacheCreationTokens ?? 0) + (r.usage.cachedWriteTokens ?? 0),
+          costUsd: 0,
+        }
+      : before;
+    if (r.stopReason !== "end_turn") throw new TurnError(`turn ended: ${r.stopReason}`, usage);
+    return usage;
   }
 
   async setModel(model: string) {

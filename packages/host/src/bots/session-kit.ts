@@ -19,13 +19,15 @@ import { appendMemory, readMemory, writeMemory, type MemoryPaths } from "./memor
 export interface HostDelegate {
   /**
    * `eventId` is the external event the bot says the question is about; the host decides whether to believe it. `toolUseId` is
-   * the tool use that asked, when the CLI says which, so a session running several agents can tell who is asking.
+   * the tool use that asked, when the CLI says which, so a session running several agents can tell who is asking. Once `parked`
+   * aborts the call returns at once: the question stays open and its answer reaches the bot as a message.
    */
   askUser(
     question: string,
     options?: string[],
     eventId?: string,
     toolUseId?: string,
+    parked?: AbortSignal,
   ): Promise<string>;
   /** Bash, or file writes outside the thread's roots. */
   approve(
@@ -196,9 +198,11 @@ export function createHostMcpServer(o: {
   delegate?: HostDelegate | undefined;
   memory: MemoryPaths;
   onMemory?: ((scope: MemoryScope, text: string) => void) | undefined;
+  /** How long `ask_user` may stay open; without it, for as long as the user takes. */
+  parkQuestionsAfterMs?: number | undefined;
   log: (line: string) => void;
 }) {
-  const { delegate, memory, onMemory, log } = o;
+  const { delegate, memory, onMemory, log, parkQuestionsAfterMs: parkAfter } = o;
   const scope = z
     .enum(["user", "bot"])
     .describe('"user": about the user, shared by all bots; "bot": how this bot should operate');
@@ -223,7 +227,13 @@ export function createHostMcpServer(o: {
           },
           async ({ question, options, event_id }, extra) => {
             log(`[host] ask_user invoked in-process: ${JSON.stringify(question)}`);
-            const answer = await delegate.askUser(question, options, event_id, toolUseIdOf(extra));
+            const answer = await delegate.askUser(
+              question,
+              options,
+              event_id,
+              toolUseIdOf(extra),
+              parkAfter === undefined ? undefined : AbortSignal.timeout(parkAfter),
+            );
             return { content: [{ type: "text" as const, text: answer }] };
           },
         ),

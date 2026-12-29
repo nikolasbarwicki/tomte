@@ -3,10 +3,19 @@
 //   calls.jsonl    every launch (argv, cwd, env), request (method, params), permission outcome and MCP tool result, each with a `type`
 //   sessions/<id>  each session's model and effort, so a later launch can resume it
 //   script.json    what a prompt does, in this order (see `Script`): ask to run `execute`, call the MCP tool `mcp`, reply `reply`
-//                  (`echo: <message>` when left out), end on `stopReason` (`end_turn`) or fail with `error`
+//                  (`echo: <message>` when left out), end on `stopReason` (`end_turn`) or fail with `error`. `once` runs the script
+//                  for one prompt only
+// A rejected permission ends the turn with `end_turn` and no text, as agy 1.6.3 and 1.6.5 do.
 // Models: fake-flash (low, high; high by default), fake-pro (low to xhigh; medium by default) and fake-orchestrator, which has no efforts.
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -15,7 +24,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 
 const [dir = ".", ...args] = process.argv.slice(2);
 if (args[0] === "--version") {
-  console.log("1.5.32");
+  console.log("1.6.5");
   process.exit(0);
 }
 mkdirSync(join(dir, "sessions"), { recursive: true });
@@ -26,14 +35,24 @@ type Script = {
   reply?: string;
   stopReason?: string;
   error?: string;
+  once?: boolean;
 };
-type Session = { model: string; effort: string | null };
+type Session = { model: string; effort: string | null; mode: string };
 type McpEntry = { name: string; url?: string; headers?: { name: string; value: string }[] };
 
 const MODELS: Record<string, { name: string; efforts: string[]; effort: string | null }> = {
   "fake-flash": { name: "Fake Flash", efforts: ["low", "high"], effort: "high" },
   "fake-pro": { name: "Fake Pro", efforts: ["low", "medium", "high", "xhigh"], effort: "medium" },
   "fake-orchestrator": { name: "Fake Orchestrator", efforts: [], effort: null },
+};
+
+/** What every turn reports it used. */
+const USAGE = {
+  inputTokens: 10,
+  outputTokens: 5,
+  cachedReadTokens: 2,
+  cachedWriteTokens: 1,
+  totalTokens: 18,
 };
 
 const record = (entry: Record<string, unknown>) =>
@@ -67,6 +86,12 @@ const configOptions = (s: Session) => {
       category: "model",
       currentValue: s.model,
       options: Object.entries(MODELS).map(([value, m]) => ({ value, name: m.name })),
+    },
+    {
+      id: "mode",
+      category: "mode",
+      currentValue: s.mode,
+      options: ["default", "accept-edits", "auto", "plan"].map((value) => ({ value, name: value })),
     },
     ...(model.efforts.length
       ? [
@@ -128,6 +153,11 @@ async function prompt(params: { sessionId: string; prompt: { text?: string }[] }
   const text = params.prompt.map((p) => p.text ?? "").join("");
   const scriptFile = join(dir, "script.json");
   const script: Script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : {};
+  // `{event}` in a script is the id of the external event the message delivers.
+  const event = /<<<EXTERNAL_EVENT[^>]*\bid=(\S+)/.exec(text)?.[1];
+  if (event && script.mcp?.args)
+    script.mcp.args = JSON.parse(JSON.stringify(script.mcp.args).replaceAll("{event}", event));
+  if (script.once) rmSync(scriptFile);
   if (script.error) throw new Error(script.error);
   if (script.execute !== undefined) {
     const allowed = await permitted(sessionId, {
@@ -137,7 +167,8 @@ async function prompt(params: { sessionId: string; prompt: { text?: string }[] }
       kind: "execute",
       rawInput: { CommandLine: script.execute },
     });
-    if (allowed) record({ type: "ran", command: script.execute });
+    if (!allowed) return { stopReason: "end_turn", usage: USAGE };
+    record({ type: "ran", command: script.execute });
   }
   if (script.mcp) {
     const call = script.mcp;
@@ -148,7 +179,8 @@ async function prompt(params: { sessionId: string; prompt: { text?: string }[] }
       kind: "other",
       rawInput: { ServerName: call.server, ToolName: call.tool, Arguments: call.args ?? {} },
     });
-    if (allowed) record({ type: "mcp", ...call, result: await callTool(session.mcpServers, call) });
+    if (!allowed) return { stopReason: "end_turn", usage: USAGE };
+    record({ type: "mcp", ...call, result: await callTool(session.mcpServers, call) });
   }
   const reply = script.reply ?? `echo: ${text}`;
   const half = Math.ceil(reply.length / 2);
@@ -163,13 +195,7 @@ async function prompt(params: { sessionId: string; prompt: { text?: string }[] }
   update(sessionId, { sessionUpdate: "usage_update", used: 1200, size: 100_000 });
   return {
     stopReason: script.stopReason ?? "end_turn",
-    usage: {
-      inputTokens: 10,
-      outputTokens: 5,
-      cachedReadTokens: 2,
-      cachedWriteTokens: 1,
-      totalTokens: 18,
-    },
+    usage: USAGE,
   };
 }
 
@@ -193,11 +219,14 @@ const handlers: Record<string, (params: never) => unknown> = {
   initialize: () => ({
     protocolVersion: 1,
     agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, close: {} } },
-    agentInfo: { name: "fake-acp", version: "1.5.32" },
+    agentInfo: { name: "fake-acp", version: "1.6.5" },
   }),
   "session/new": (p: { mcpServers: McpEntry[] }) => {
     const id = randomUUID();
-    return { sessionId: id, ...open(id, { model: "fake-flash", effort: "high" }, p.mcpServers) };
+    return {
+      sessionId: id,
+      ...open(id, { model: "fake-flash", effort: "high", mode: "auto" }, p.mcpServers),
+    };
   },
   "session/resume": resumed,
   "session/load": resumed,
@@ -211,12 +240,13 @@ const handlers: Record<string, (params: never) => unknown> = {
     if (p.configId === "model") {
       const model = MODELS[p.value];
       if (!model) throw new Error(`unknown model ${p.value}`);
-      s.state = { model: p.value, effort: model.effort };
+      s.state = { ...s.state, model: p.value, effort: model.effort };
     } else if (p.configId === "thought_level") {
       if (!MODELS[s.state.model]!.efforts.includes(p.value))
         throw new Error(`unknown effort ${p.value}`);
       s.state = { ...s.state, effort: p.value };
-    } else throw new Error(`unknown option ${p.configId}`);
+    } else if (p.configId === "mode") s.state = { ...s.state, mode: p.value };
+    else throw new Error(`unknown option ${p.configId}`);
     save(p.sessionId, s.state);
     return { configOptions: configOptions(s.state) };
   },

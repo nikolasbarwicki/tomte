@@ -279,7 +279,7 @@ describe("providers", () => {
       name: "Antigravity",
       vendor: "Google",
       status: "connected",
-      cliVersion: "1.5.32",
+      cliVersion: "1.6.5",
       account: null,
     });
     expect(agy?.models).toEqual([

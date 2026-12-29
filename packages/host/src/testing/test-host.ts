@@ -193,6 +193,8 @@ export interface HandoffHost {
     reply?: string;
     stopReason?: string;
     error?: string;
+    /** Runs for one prompt only. */
+    once?: boolean;
   }): void;
   /** Deletes the sessions the fake Antigravity CLI saved, as clearing `agy`'s history would. */
   acpForget(): void;
@@ -218,6 +220,7 @@ export async function startHandoffHost(
     | "lockedTools"
     | "google"
     | "claudeRecheckMs"
+    | "parkQuestionsAfterMs"
     | "upkeep"
   >,
   /** The environment the host's configuration is read from, such as `TOMTE_ASK_APPROVAL`. */

@@ -87,9 +87,15 @@ export function antigravityTool(call: AcpToolCall): {
 /** Google's Antigravity CLI over ACP (`agy acp`), signed in with the user's own Google account. */
 export const antigravityProfile: AcpProfile = {
   name: "Antigravity",
-  args: ["acp"],
+  args: (home) => ["acp", "--gemini-dir", home, "--include-default-customizations=false"],
+  // agy 1.6.5 fails an MCP call after 180 s, whatever progress the server reports.
+  parkQuestionsAfterMs: 170_000,
   env() {
-    const env: Record<string, string | undefined> = { ...process.env, PATH: loginShellPath() };
+    const env: Record<string, string | undefined> = {
+      ...process.env,
+      PATH: loginShellPath(),
+      AGY_CLI_DISABLE_AUTO_UPDATE: "1",
+    };
     for (const k of [...BILLING_ENV, ...GOOGLE_BILLING_ENV]) delete env[k];
     return env;
   },

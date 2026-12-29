@@ -139,6 +139,8 @@ export interface HostServerOptions {
   google?: Partial<GoogleEndpoints>;
   /** How often the Claude sign-in is checked when nothing else asks; 10 minutes when omitted. */
   claudeRecheckMs?: number;
+  /** How long a question holds its tool call open before it is parked, on a harness that limits calls; the harness's own time when omitted. */
+  parkQuestionsAfterMs?: number;
   /** The Antigravity CLI (`agy`) bots run on; looked up on the login shell's `PATH` (or `AGY_PATH`) whenever needed when omitted. Tests point it at a fake ACP agent. */
   antigravityCli?: string;
   /** The update helper's configuration file, how often the release feed is asked and the HTTP client it uses; the real ones when omitted. Tests point them at a fake release directory. */
@@ -385,6 +387,7 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
   const harnesses = createHarnessCatalogs({
     claude,
     cli,
+    dataRoot,
     antigravity,
     log: (l) => console.error(l),
   });
@@ -408,6 +411,7 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
       (await secrets.get(claudeTokenRejectedSecretName)) ?? undefined,
     );
   const chats = createChats({
+    parkQuestionsAfterMs: o.parkQuestionsAfterMs,
     cwd,
     dataRoot,
     cli,

@@ -74,7 +74,7 @@ export interface ChatsDeps extends ThreadEnv {
   transcript: (bot: Bot) => Promise<Transcript>;
   /** The human waits: their cards are replayed into a rebuilt chat, and questions, approvals and Google confirmations of the bot's sessions are opened and answered through them. */
   waits: ParkingWaits &
-    Pick<Waits, "cards" | "list" | "find" | "answer" | "resolve" | "restoreConfirmation">;
+    Pick<Waits, "cards" | "list" | "find" | "answer" | "park" | "resolve" | "restoreConfirmation">;
   /** The name of the routine a run belongs to, for the sidebar's Needs-you sources. */
   routineName(runId: string): string | undefined;
   routinesEvent(botId: string): RoutinesEvent;
@@ -113,6 +113,10 @@ export interface OpenChat {
 
 /** What a user message carries besides its text: the bots it mentions and the files and folders attached to it. */
 export type MessageRefs = { mentions: Mention[]; attachments: Attachment[] };
+
+/** What `ask_user` returns when the owner has not answered by the time the harness would give up on the call. */
+const LATE_ANSWER =
+  "Your question was sent to the owner, who has not answered yet. The answer will arrive later as a message in this conversation. End your turn now: do not guess, do not ask again and do not wait.";
 
 /** A message that carries nothing besides its text. */
 export const NO_REFS: MessageRefs = { mentions: [], attachments: [] };
@@ -540,13 +544,14 @@ export function createChats(deps: ChatsDeps): Chats {
   }
 
   /**
-   * No tool call of the chat waits in this process any more: its turn ended or its session closed. Their waits stay open and an answer reaches the session as a message, except a question linked to an event: it can no longer reach the bot, so it ends and answering it later must not acknowledge the event.
+   * No tool call of the chat waits in this process any more: its turn ended or its session closed. Their waits stay open and an answer reaches the session as a message, except a question linked to an event that a call still waited for: the bot was never told to expect a message, so it ends and answering it later must not acknowledge the event. A question that was parked first stays open.
    */
   function dropAwaiting(chat: Chat) {
     if (!chat.awaiting.size) return;
+    const dropped = new Set(chat.awaiting.keys());
     chat.awaiting.clear();
     for (const w of deps.waits.list(chat.bot.id))
-      if (w.kind === "question" && w.payload.eventId !== undefined) {
+      if (dropped.has(w.id) && w.kind === "question" && w.payload.eventId !== undefined) {
         console.error(
           `[chat] question ${w.id} about event ${w.payload.eventId} outlived its turn; dropped`,
         );
@@ -597,12 +602,13 @@ export function createChats(deps: ChatsDeps): Chats {
   /**
    * Opens a wait for a tool call of this chat's session and resolves, with the text the bot would have been sent, once the wait
    * closes in this process. It belongs to no run: a background-tasks front can ask while a routine run of the bot is parked or working
-   * in a session of its own. Once `signal` aborts the call is gone, so the answer reaches the session as a message.
+   * in a session of its own. Once `signal` aborts the call is gone, so the answer reaches the session as a message; `onGone` is told when that happens to a wait still open.
    */
   function waitFor<K extends WaitKind>(
     chat: Chat,
     spec: WaitSpec<K>,
     signal?: AbortSignal,
+    onGone?: (id: string) => void,
   ): Promise<{ wait: Wait; text: string }> {
     const { promise, resolve } = Promise.withResolvers<{ wait: Wait; text: string }>();
     const { id } = deps.waits.open(chat.bot.id, {
@@ -611,7 +617,9 @@ export function createChats(deps: ChatsDeps): Chats {
       sessionId: currentSession(chat.bot),
     });
     chat.awaiting.set(id, (wait, text) => resolve({ wait, text }));
-    const gone = () => void chat.awaiting.delete(id);
+    const gone = () => {
+      if (chat.awaiting.delete(id)) onGone?.(id);
+    };
     if (signal?.aborted) gone();
     else signal?.addEventListener("abort", gone, { once: true });
     return promise;
@@ -634,9 +642,20 @@ export function createChats(deps: ChatsDeps): Chats {
       );
       return undefined;
     },
-    askQuestion: async (q) => {
-      const { wait, text } = await waitFor(chat(), { kind: "question", payload: q, actions: [] });
-      return wait.state === "answered" ? (wait.outcome ?? "") : text;
+    askQuestion: async (q, parked) => {
+      const late = Promise.withResolvers<undefined>();
+      const answer = waitFor(
+        chat(),
+        { kind: "question", payload: q, actions: [] },
+        parked,
+        (id) => {
+          deps.waits.park(id);
+          late.resolve(undefined);
+        },
+      );
+      const closed = await Promise.race([answer, late.promise]);
+      if (!closed) return LATE_ANSWER;
+      return closed.wait.state === "answered" ? (closed.wait.outcome ?? "") : closed.text;
     },
     askApproval: async ({ tool, input, reason }) => {
       const c = chat();
@@ -976,6 +995,12 @@ export function createChats(deps: ChatsDeps): Chats {
       if (chat) emit(chat, e);
     },
     updateExternal(botId, rows) {
+      // The bot was promised an answer that cannot come any more. A question a call still waits for ends with its turn.
+      for (const row of rows)
+        if (row.state !== "open")
+          for (const w of deps.waits.list(botId))
+            if (w.kind === "question" && w.payload.parked && w.payload.eventId === row.id)
+              deps.waits.resolve(w.id, "cancelled", "the event it was about was closed");
       const chat = chats.get(botId);
       if (!chat) return;
       for (const row of rows) {

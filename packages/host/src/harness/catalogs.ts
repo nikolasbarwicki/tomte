@@ -13,6 +13,7 @@ import { discoverCatalog } from "./acp.ts";
 import { antigravityProfile } from "./antigravity.ts";
 import type { ClaudeAccess } from "./claude-access.ts";
 import type { ResolvedCli } from "./cli.ts";
+import { harnessHome } from "./home.ts";
 
 /** What each harness offers a bot, as `/api/harnesses` and the model, effort and harness pickers read it. */
 export interface HarnessCatalogSource {
@@ -51,6 +52,7 @@ const CLAUDE_MODELS: HarnessModel[] = ClaudeModel.options.map((id) => ({
 export function createHarnessCatalogs(o: {
   claude: ClaudeAccess;
   cli: ResolvedCli;
+  dataRoot: string;
   /** Where `agy` is; undefined while it is not installed. */
   antigravity: () => string | undefined;
   log: (line: string) => void;
@@ -74,7 +76,7 @@ export function createHarnessCatalogs(o: {
       const { models, defaultModel } = await discoverCatalog({
         name: antigravityProfile.name,
         path,
-        args: antigravityProfile.args,
+        args: antigravityProfile.args(harnessHome(o.dataRoot, "antigravity")),
         env: antigravityProfile.env(),
         cwd: tmpdir(),
         log: o.log,

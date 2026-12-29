@@ -7,7 +7,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { EffortLevel, type HarnessId, type MemoryScope } from "@tomte/contract/events";
 
-import { antigravityProfile, type HostServerLease } from "../harness/index.ts";
+import { antigravityProfile, harnessHome, type HostServerLease } from "../harness/index.ts";
 import type { IntegrationsSource } from "../integrations/index.ts";
 import { AcpThread } from "./acp-thread.ts";
 import type { BotThread, ThreadEnv } from "./bot-thread.ts";
@@ -45,7 +45,13 @@ const OPENERS: Record<HarnessId, (env: ThreadEnv, o: BotThreadOptions) => BotThr
   claude: (env, o) =>
     new Thread({ ...o, cli: env.cli, claude: env.claude, effort: EffortLevel.parse(o.effort) }),
   antigravity: (env, o) =>
-    new AcpThread({ ...o, profile: antigravityProfile, path: env.antigravity }),
+    new AcpThread({
+      ...o,
+      profile: antigravityProfile,
+      path: env.antigravity,
+      home: harnessHome(env.dataRoot, "antigravity"),
+      parkQuestionsAfterMs: env.parkQuestionsAfterMs,
+    }),
 };
 
 export const openHarnessThread = (harness: HarnessId, env: ThreadEnv, o: BotThreadOptions) =>

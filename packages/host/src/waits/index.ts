@@ -100,6 +100,8 @@ export interface Waits {
   open<K extends WaitKind>(botId: string, spec: WaitSpec<K>): WaitingForUser;
   /** The user's answer: a button's id, or any text for a question, with an optional note for the bot. False when the wait is gone, overdue, or `value` is not one of its buttons. */
   answer(id: string, value: string, note?: string): boolean;
+  /** Marks an open question as one the bot was told will be answered later by a message, so from now on it hears however the question ends. */
+  park(id: string): void;
   /** Ends an open wait for a reason that is not an answer; `reason` tells the bot why. False when the wait is gone. */
   resolve(id: string, outcome: WaitOutcome, reason?: string): boolean;
   /** Cancels every open wait of a bot and tells it why. Returns how many were open. */
@@ -289,7 +291,7 @@ const question: WaitHandler<"question"> = {
       : { type: "ask_expired", id: w.id },
   subject: (w) => `question ${quote(w.payload.question)}`,
   answered: (w) => `The user answered your question ${quote(w.payload.question)}: ${w.outcome}`,
-  silent: (w) => w.state !== "answered" && w.payload.eventId !== undefined,
+  silent: (w) => w.state !== "answered" && w.payload.eventId !== undefined && !w.payload.parked,
 };
 
 export function createWaits(o: WaitsOptions): Waits {
@@ -397,6 +399,7 @@ export function createWaits(o: WaitsOptions): Waits {
       if (w.kind !== "question" && !w.actions.some((a) => a.id === value)) return false;
       return finish(id, "answered", value, note);
     },
+    park: (id) => store.park(id),
     resolve(id, outcome, reason) {
       // A takeover's `timeout` counts as the user's Skip: the run goes on, so it is an answer, not the 24-hour expiry that fails a run.
       const state =
@@ -464,7 +467,7 @@ export function createWaits(o: WaitsOptions): Waits {
             "cancelled",
             "the host restarted and the browser session is gone; request the takeover again if you still need it",
           );
-        else if (w.kind === "question" && w.payload.eventId !== undefined)
+        else if (w.kind === "question" && w.payload.eventId !== undefined && !w.payload.parked)
           finish(w.id, "cancelled", "cancelled", "its turn ended when the host restarted");
       }
       sweep();
