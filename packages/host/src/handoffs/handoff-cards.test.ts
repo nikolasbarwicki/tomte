@@ -157,6 +157,7 @@ describe("handoff cards", () => {
       await (await host.actAs(a)).call("hand_off", { to: b, title: "Flights", brief: "find one" }),
     );
     await host.until(() => host.messagesOf(b).length === 1);
+    await host.until(() => !host.server.isWorking(b));
     await open(a); // closes Bob's idle chat so reopening it reads its session file
     writeSession(b, [
       {
@@ -261,6 +262,7 @@ describe("handoff cards", () => {
       await (await host.actAs(a)).call("hand_off", { to: b, title: "Flights", brief: "find one" }),
     );
     await host.until(() => host.messagesOf(b).length === 1); // the brief starts Bob's turn: status working
+    await host.until(() => !host.server.isWorking(b)); // an idle chat closes, so reopening it reads its session file
     await open(a);
     writeSession(b, [
       {

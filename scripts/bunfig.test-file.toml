@@ -1,0 +1,3 @@
+# `bun run test:file <paths>`: the root bunfig.toml without coverage. A few files cannot meet the per-file coverage threshold the
+# whole suite meets, and the repo-wide coverage table buries their results.
+[test]

@@ -18,6 +18,7 @@ Module layering rules live in `.dependency-cruiser.cjs` and `docs/adr/0003-featu
 - `claude.startGate()` serializes CLI startups and sign-in probes host-wide. Always read `spawnSpec()` inside the gate, and never call `startGate()` from inside a start (deadlocks).
 - `claude auth status` reports signed in for any string on `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`, so the host enforces the `sk-ant-oat01-` shape (`ClaudeLongLivedToken`) and persists rejected token SHA-256 digests (`claude-long-lived-token-rejected`).
 - Bot sessions launch isolated: `settingSources: []` and `ENABLE_CLAUDEAI_MCP_SERVERS=false`.
+- Adding a harness: decision 3 of `docs/adr/0016-harness-adapter-layer.md`. Test it against `src/testing/fake-acp.ts`, never the real CLI.
 - Antigravity bots run `agy acp` signed in with the user's Google account; its child gets `BILLING_ENV` stripped too, plus Google's API-key variables (`src/harness/antigravity.ts`). It cannot confine a bot's shell, so a bot that needs shell isolation (remote mode) fails its turn on Antigravity rather than run unconfined.
 - Re-run `bun run probe:credential-fd` (real CLI) and `bun run eval:loop-routing` (ask first—uses the user's real Claude sign-in) whenever bumping the managed CLI version in `src/harness/cli.ts`.
 
