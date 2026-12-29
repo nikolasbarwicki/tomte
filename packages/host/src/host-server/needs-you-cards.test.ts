@@ -302,9 +302,9 @@ describe("a button", () => {
     expect(await t.press(c, "SQLite")).toContain("already handled");
     expect(await t.press(c, "Postgres")).toContain("already handled");
     await t.host.until(() => t.edits(c).length === 1);
-    expect(t.host.messagesOf(botId).filter((m) => m.startsWith("auth-sso · Which"))).toEqual([
-      OPTION,
-    ]);
+    const answers = () => t.host.messagesOf(botId).filter((m) => m.startsWith("auth-sso · Which"));
+    await t.host.until(() => answers().length > 0);
+    expect(answers()).toEqual([OPTION]);
     expect(t.edits(c)).toHaveLength(1);
   });
 
