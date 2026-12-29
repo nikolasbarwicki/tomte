@@ -292,12 +292,13 @@ try {
   const googleCard = page.locator('[id^="card-"]', { hasText: question }).last();
   await googleCard.getByRole("button", { name: "Allow once", exact: true }).waitFor();
   await settled(1);
+  // A new row has no `innerText` until the browser renders it, so the checks read `textContent`.
   check(
-    (await googleCard.innerText()).includes("Google asks for your approval"),
+    (await googleCard.textContent())?.includes("Google asks for your approval") === true,
     "the card says the request comes from Google",
   );
   check(
-    (await googleCard.locator('[data-streamdown="strong"]').innerText()) === "Team lunch",
+    (await googleCard.locator('[data-streamdown="strong"]').textContent()) === "Team lunch",
     "Google's message is shown as Markdown",
   );
   check(
@@ -305,7 +306,7 @@ try {
     "its image is not loaded",
   );
   check(
-    (await googleCard.innerText()).includes('"summary": "Team lunch"'),
+    (await googleCard.textContent())?.includes('"summary": "Team lunch"') === true,
     "the call's input is shown without a click",
   );
   await smoke.shot("google-confirmation");
@@ -314,7 +315,10 @@ try {
   await host.until(() => host.loopCalls().length === calls + 1);
   await settled(0);
   check(created() === 1, "Allow once ran the call");
-  check((await googleCard.innerText()).includes("Allowed"), "the card says it was allowed");
+  check(
+    (await googleCard.textContent())?.includes("Allowed") === true,
+    "the card says it was allowed",
+  );
   await turnsOver();
   await box.fill("plan it again");
   await box.press("Enter");
