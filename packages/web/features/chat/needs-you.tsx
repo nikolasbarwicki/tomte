@@ -37,7 +37,7 @@ const REQUEST_ICONS: Record<string, Icon> = {
 };
 
 const showCard = (request: RequestRow) =>
-  document.getElementById(cardElementId(request.id))?.scrollIntoView({ block: "center" });
+  document.getElementById(cardElementId(request.id))?.scrollIntoView({ block: "start" });
 
 /** Typing, or a control that owns the key: a shortcut there would steal a keystroke or fire twice. */
 function ownsKeys(target: EventTarget | null, key: string): boolean {
