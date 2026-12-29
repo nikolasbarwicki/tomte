@@ -1,14 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import {
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,6 +11,7 @@ import { z } from "zod";
 
 import { adapterEnv } from "./adapter-env.ts";
 import type { HarnessAdapter, HarnessProbe, SessionSpec } from "./adapter.ts";
+import { writeAtomic } from "./home.ts";
 import { JsonLinesChild } from "./json-rpc-child.ts";
 import type { HostMcpServer } from "./mcp-gateway.ts";
 import { PI_GATE_ENV, PI_GATE_SOURCE, type PiGateConfig } from "./pi-gate.ts";
@@ -100,13 +93,6 @@ function refuseCommands(home: string) {
         `${file} holds a value that starts with "!", which Pi would run as a shell command. Remove it; write the key itself or $NAME.`,
       );
   }
-}
-
-// Another session of this home may be reading the file.
-function writeAtomic(path: string, content: string) {
-  const part = `${path}.${randomUUID()}`;
-  writeFileSync(part, content, { mode: 0o600 });
-  renameSync(part, path);
 }
 
 const Model = z.object({
@@ -238,6 +224,10 @@ class PiRpc {
     this.pending.set(id, { resolve, reject });
     this.child.send({ id, type, ...args });
     return promise;
+  }
+
+  get ended() {
+    return this.child.ended !== undefined;
   }
 
   answer(id: string, response: { value: string } | { cancelled: true }) {
@@ -470,6 +460,10 @@ class LivePi implements HarnessSession {
     return this.o.resumed;
   }
 
+  get ended() {
+    return this.rpc.ended;
+  }
+
   private receive(m: Notice) {
     const { host } = this.o;
     switch (m.type) {
@@ -658,7 +652,10 @@ async function open(spec: SessionSpec, host: SessionHost): Promise<HarnessSessio
     mcpJson: join(home, "mcp.json"),
   };
   let rpc: PiRpc | undefined;
+  const stop = () => rpc?.close();
+  spec.signal.addEventListener("abort", stop);
   try {
+    spec.signal.throwIfAborted();
     writeFileSync(handover, JSON.stringify(config), { mode: 0o600, flag: "wx" });
     rpc = new PiRpc({
       path: spec.path,
@@ -699,6 +696,7 @@ async function open(spec: SessionSpec, host: SessionHost): Promise<HarnessSessio
     rpc?.close();
     throw e;
   } finally {
+    spec.signal.removeEventListener("abort", stop);
     // Pi has read both by the time it answers; the gate deletes its own, unless it never ran.
     rmSync(instructions, { force: true });
     rmSync(handover, { force: true });
@@ -712,6 +710,8 @@ export const pi: HarnessAdapter & { id: "pi" } = {
   vendor: "Earendil Works",
   traits: {
     confinesShell: false,
+    searchesWeb: false,
+    reportsPlanLimits: false,
     mcpCallLimitMs: null,
     denial: "continues",
   },
@@ -735,8 +735,11 @@ export const pi: HarnessAdapter & { id: "pi" } = {
     terms:
       "Each provider's own terms apply. Do not connect a Claude plan here: Anthropic does not let other apps use it.",
   },
-  connect:
-    "Install Pi, then run the command shown here with your provider's name at the end, such as `openai`.",
+  connect: "Install Pi, then sign in to a provider with the command shown here.",
+  providers: {
+    example: "openai",
+    hint: "Put your provider's name in place of `openai`. Run it again for another provider.",
+  },
   probe,
   open,
 };

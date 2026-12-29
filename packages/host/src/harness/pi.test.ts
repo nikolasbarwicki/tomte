@@ -78,6 +78,7 @@ async function session(
       instructions: "Be brief.",
       servers: o.servers ?? [],
       env: {},
+      signal: new AbortController().signal,
     },
     {
       emit: (e) => events.push(e),

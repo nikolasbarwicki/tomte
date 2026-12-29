@@ -279,10 +279,13 @@ async function claudeAuth(sub: "status" | "login") {
 }
 
 /** A harness's own sign-in with the caller's terminal, pointed at its private home (`loginEnv`); exits with its code. */
-async function loginHarness(name: string | undefined) {
+async function loginHarness(name: string | undefined, provider: string | undefined) {
   const id = namedHarness(name);
   if (id === "claude") return claudeAuth("login");
   const harness = HARNESSES[id];
+  const example = harness.providers?.example;
+  if (example && !provider)
+    throw new Error(`name the provider to sign in to, such as \`login ${id} ${example}\``);
   const cli = resolveCli(config.dataRoot, harness);
   if (!cli) {
     log(
@@ -292,10 +295,14 @@ async function loginHarness(name: string | undefined) {
     );
     process.exit(1);
   }
-  const child = spawnSync(cli.path, harness.loginArgs, {
-    stdio: "inherit",
-    env: harnessEnv(config.dataRoot, harness),
-  });
+  const child = spawnSync(
+    cli.path,
+    [...harness.loginArgs, ...(example && provider ? [provider] : [])],
+    {
+      stdio: "inherit",
+      env: harnessEnv(config.dataRoot, harness),
+    },
+  );
   if (child.error) throw child.error;
   process.exit(child.status ?? 1);
 }
@@ -318,7 +325,7 @@ try {
       await installHarness(a1);
       break;
     case "login":
-      await loginHarness(a1);
+      await loginHarness(a1, a2);
       break;
     case "install-browser":
       console.log(`installed ${await installManagedEngine(config.dataRoot, a1)}`);

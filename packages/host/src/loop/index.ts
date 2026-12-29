@@ -6,7 +6,7 @@ import {
   type HostDelegate,
   type ThreadEnv,
 } from "../bots/index.ts";
-import type { HarnessDirectory, HostServersSource } from "../harness/index.ts";
+import { HARNESSES, type HarnessDirectory, type HostServersSource } from "../harness/index.ts";
 import { frontRole, taskRole } from "./agents.ts";
 import { Front, type FrontDeps } from "./front.ts";
 import type { LoopStore } from "./store.ts";
@@ -86,7 +86,7 @@ export function openFront(
     tasks,
     thread: openHarnessThread(bot.harness, env, {
       ...shared,
-      role: frontRole(tasks),
+      role: frontRole(tasks, HARNESSES[bot.harness].traits.searchesWeb),
       sessionId,
       sessionsDir,
       resume: opts.resume,

@@ -224,7 +224,7 @@ function RunRow({ run }: { run: RoutineRun }) {
           {used.length > 0 && (
             <span
               className="text-muted-foreground/80 text-[11px]"
-              title="Estimated at API prices; not money spent on a Claude plan"
+              title="Estimated at API prices. On a subscription plan this is not money spent."
             >
               {used.join(" · ")}
             </span>

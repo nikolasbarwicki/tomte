@@ -43,7 +43,8 @@ export interface ToolCall {
 /** An allowed call runs with `input`, which the owner's approval can have changed; `byOwner` when the owner approved this very call. */
 export type CallDecision =
   | { allow: true; input: Record<string, unknown>; byOwner?: true }
-  | { allow: false; message: string };
+  /** `parked`: the owner was asked and can still allow it later. */
+  | { allow: false; message: string; parked?: true };
 
 /** What a running session asks of the host. */
 export interface SessionHost {
@@ -64,6 +65,8 @@ export interface HarnessSession {
   readonly nativeId: string;
   /** False for a new session, also when the one to resume was gone. */
   readonly resumed: boolean;
+  /** Whether its CLI is gone, so that the next message needs a new session. */
+  readonly ended: boolean;
   /** Runs one turn; rejects when the harness went away under it. */
   prompt(text: string): Promise<TurnEnd>;
   configure(o: { model: string; effort: string }): Promise<void>;
@@ -76,6 +79,10 @@ export interface HarnessSession {
 export interface HarnessTraits {
   /** False: the host refuses to open a bot that must run isolated. */
   confinesShell: boolean;
+  /** Whether it has a tool to search the web with that the host decides on. */
+  searchesWeb: boolean;
+  /** Whether it says how much of the owner's plan is used. */
+  reportsPlanLimits: boolean;
   /** How long the CLI waits for an MCP call before it gives up; null when it has no limit. */
   mcpCallLimitMs: number | null;
   /** `ends-turn`: a denied call ends the turn with no reply, so the host sends the reason as the next prompt. */

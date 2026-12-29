@@ -1,9 +1,13 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
 import { z } from "zod";
 
 import { openAcpSession, probeAcp } from "./acp-session.ts";
 import { acpMcpServers, type AcpProfile, type AcpToolCall } from "./acp.ts";
 import { adapterEnv } from "./adapter-env.ts";
 import type { HarnessAdapter } from "./adapter.ts";
+import { writeAtomic } from "./home.ts";
 import type { ToolCall } from "./session.ts";
 
 const BILLING = [
@@ -32,6 +36,7 @@ export function antigravityTool(call: AcpToolCall): ToolCall {
       name: `mcp__${input.ServerName}__${input.ToolName}`,
       input: ToolInput.parse(input.Arguments),
     };
+  if (call.name === "search_web") return { name: "WebSearch", input };
   // With several, the rules would see only the first.
   const path = call.locations?.length === 1 ? call.locations[0]?.path : undefined;
   switch (call.kind) {
@@ -55,11 +60,49 @@ export function antigravityTool(call: AcpToolCall): ToolCall {
   return { name: call.name ?? call.kind ?? "tool", input };
 }
 
+const windows = process.platform === "win32";
+/** A shell command that prints `answer`, as a hook does; `cmd.exe` prints what it is given, quotes included. */
+const print = (answer: object) =>
+  windows ? `echo ${JSON.stringify(answer)}` : `echo '${JSON.stringify(answer)}'`;
+const TYPED = { decision: "deny", reason: "Typing into a running command is not allowed." };
+
+/**
+ * `agy` runs these two without asking, whatever its permission rules say (measured on 1.6.5): a web search, which it is made to ask
+ * about, and typing into a running command, which could be a shell, so that what is typed would be one more command.
+ */
+const HOOKS = {
+  tomte: {
+    PreToolUse: [
+      {
+        matcher: "search_web",
+        hooks: [{ type: "command", command: print({ decision: "force_ask" }) }],
+      },
+      {
+        matcher: "manage_task",
+        hooks: [
+          {
+            type: "command",
+            // `agy` gives the call as JSON together with the user's message, in which a quote is escaped.
+            command: windows
+              ? `findstr send_input >nul && (${print(TYPED)}) || (${print({})})`
+              : `if grep -qi '"Action":"send_input"'; then ${print(TYPED)}; else ${print({})}; fi`,
+          },
+        ],
+      },
+    ],
+  },
+};
+
 const profile: AcpProfile = {
   name: "Antigravity",
   args: (home) => ["acp", "--gemini-dir", home, "--include-default-customizations=false"],
   env: () => adapterEnv(BILLING, { AGY_CLI_DISABLE_AUTO_UPDATE: "1" }),
   askMode: "default",
+  tidy(home) {
+    const config = join(home, "config");
+    mkdirSync(config, { recursive: true, mode: 0o700 });
+    writeAtomic(join(config, "hooks.json"), JSON.stringify(HOOKS));
+  },
   setup: ({ servers, instructions }) => ({
     mcpServers: acpMcpServers(servers),
     meta: { antigravity: { systemPrompt: { append: instructions } } },
@@ -74,6 +117,8 @@ export const antigravity: HarnessAdapter & { id: "antigravity" } = {
   vendor: "Google",
   traits: {
     confinesShell: false,
+    searchesWeb: true,
+    reportsPlanLimits: false,
     // agy fails an MCP call after 180 s, whatever progress the server reports.
     mcpCallLimitMs: 180_000,
     denial: "ends-turn",

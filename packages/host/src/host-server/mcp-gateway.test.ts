@@ -214,6 +214,33 @@ test("a tool of an unknown server is asked about under a name of its own, withou
   await ended();
 });
 
+test("a routine in the open chat asks about such a tool without a lasting Allow too", async () => {
+  await start();
+  const botId = await bot();
+  const created = await host.ui("/api/routines/create", {
+    botId,
+    name: "nightly",
+    instruction: "go",
+    schedule: { kind: "cron", expr: "0 3 * * *", tz: "UTC" },
+  });
+  const { id } = z.object({ id: z.string() }).parse(await created.json());
+  host.acpScript({ mcp: { server: "linear", tool: "create_issue" }, once: true });
+  expect((await host.ui("/api/routines/run", { id })).status).toBe(200);
+  await host.until(() => of("approve").length === 1, 8000);
+  expect(of("approve")[0]?.actions.map((a) => a.id)).not.toContain("allow_always");
+});
+
+test("an integration kept under a name Tomte uses itself says to add it again", async () => {
+  await start();
+  const id = await notesIntegration();
+  await bot();
+  host.db.run("UPDATE integrations SET name = 'loop' WHERE id = ?", [id]);
+  page.stop();
+  await host.restart();
+  const cards = await (await host.ui("/api/integrations/list", {})).text();
+  expect(cards).toContain("add it again under another name");
+});
+
 test("one Allow runs one of two equal calls", async () => {
   await start();
   await notesIntegration();

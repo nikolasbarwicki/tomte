@@ -10,7 +10,7 @@ Status: written from the ADRs and the code on 2026-11-20, the parts about Google
 | ------------------------------------------------------------------ | ------------- | ---------------------------------------------------------------------------------- |
 | The owner, on a paired device                                      | Trusted       | Holds a device token; can do anything the UI can                                   |
 | The owner, on the host's file system                               | Trusted       | Can read the data root and the keychain; Tomte cannot defend against them          |
-| A bot (a Claude CLI session)                                       | **Untrusted** | It reads web pages, email and files; any of that can carry a prompt injection      |
+| A bot (an agent CLI session)                                       | **Untrusted** | It reads web pages, email and files; any of that can carry a prompt injection      |
 | Content a bot reads (pages, messages, tool output, event payloads) | **Untrusted** | Treated as data, never as instructions to the host; section 6 says what is wrapped |
 | Google's approval message                                          | **Untrusted** | It can quote mail and event text that other people wrote                           |
 | Another web page in the owner's browser                            | Untrusted     | Can make cross-origin requests to loopback                                         |
@@ -20,14 +20,15 @@ Status: written from the ADRs and the code on 2026-11-20, the parts about Google
 
 ## Assets
 
-| Asset                                                                          | Where it lives                                                                                     | Guarded by                                                              |
-| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Claude sign-in                                                                 | The CLI's own store: a file under `<data root>/claude` in remote mode, the login keychain on macOS | Sandbox deny-reads (Linux); see "Known gaps" for macOS                  |
-| Secrets store (channel token, event tokens, gateway token, integration tokens) | OS keychain, or `secrets.enc` with a key file                                                      | Sandbox deny-reads; never in the event stream, logs or API responses    |
-| Device tokens                                                                  | Only their SHA-256 digests in SQLite; the token is shown once                                      | Constant-time digest compare; revocation closes open streams            |
-| Bots' files, memory, chats                                                     | The data root                                                                                      | Each bot's sandbox sees only its own folder                             |
-| The owner's accounts behind integrations (Gmail, GitHub)                       | Integration tokens in the secrets store                                                            | Per-tool `off` / `ask` / `auto` policies; Gmail's send tools always ask |
-| The host's machine                                                             |                                                                                                    | Shell sandbox, browser egress proxy, approvals                          |
+| Asset                                                                          | Where it lives                                                                                     | Guarded by                                                                                       |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Claude sign-in                                                                 | The CLI's own store: a file under `<data root>/claude` in remote mode, the login keychain on macOS | Sandbox deny-reads (Linux); see "Known gaps" for macOS                                           |
+| Other harnesses' sign-ins                                                      | `<data root>/harness/<id>/home`, or the OS keyring for Antigravity                                 | Local mode only; those bots' shells are not sandboxed, so Tomte's approvals are the only control |
+| Secrets store (channel token, event tokens, gateway token, integration tokens) | OS keychain, or `secrets.enc` with a key file                                                      | Sandbox deny-reads; never in the event stream, logs or API responses                             |
+| Device tokens                                                                  | Only their SHA-256 digests in SQLite; the token is shown once                                      | Constant-time digest compare; revocation closes open streams                                     |
+| Bots' files, memory, chats                                                     | The data root                                                                                      | Each bot's sandbox sees only its own folder                                                      |
+| The owner's accounts behind integrations (Gmail, GitHub)                       | Integration tokens in the secrets store                                                            | Per-tool `off` / `ask` / `auto` policies; Gmail's send tools always ask                          |
+| The host's machine                                                             |                                                                                                    | Shell sandbox, browser egress proxy, approvals                                                   |
 
 ## Trust boundaries
 
@@ -49,7 +50,7 @@ In remote mode the sign-in is a file in a directory every bot's sandbox denies. 
 
 ### 5. The bot's shell and the browser
 
-Bot shells run under Claude Code's sandbox with a host-built deny list (sign-in directory, secrets, key file, database, other bots' folders). The browser engine is reachable only through the host's endpoint: one call at a time, a takeover lock, output limits, and an egress proxy that keeps the browser away from the host's own listeners. A sign-in page needs a takeover by the owner; the credential vault was removed. [ADR-0001](adr/0001-browser-engine-behind-host-mcp-endpoint.md).
+On Claude Code, bot shells run under its sandbox with a host-built deny list (sign-in directory, secrets, key file, database, other bots' folders). The browser engine is reachable only through the host's endpoint: one call at a time, a takeover lock, output limits, and an egress proxy that keeps the browser away from the host's own listeners. A sign-in page needs a takeover by the owner; the credential vault was removed. Other harnesses have no sandbox: they run in local mode only, and Tomte decides on their tool calls. [ADR-0001](adr/0001-browser-engine-behind-host-mcp-endpoint.md).
 
 ### 6. What a bot may do without asking
 
@@ -57,7 +58,7 @@ Bot shells run under Claude Code's sandbox with a host-built deny list (sign-in 
 - **Always ask**: `mcp__bots__create_bot` is in `ALWAYS_ASK_TOOLS` and asks even when everything else is allowed or approved. It has no "always allow", and an unattended run is denied at once.
 - **Locked tools**: Gmail's `send_message`, `reply` and `forward` always ask or are off. No rule, chat mode or setting skips the card. An unattended run parks on it. Drive's `request_access` and `share_file` and Calendar's `create_event`, `update_event` and `respond_to_event` can make Google notify other people too; they start on `ask` and are not locked, so you can set them to `auto`. [ADR-0017](adr/0017-google-services-run-through-googles-mcp-servers.md).
 - **Unattended runs** park on a durable wait instead of acting: the run becomes `waiting`, the owner answers on the same cards, the run resumes in its session, and an unanswered park expires after 24 hours and fails. [ADR-0009](adr/0009-unattended-runs-park-on-durable-human-waits.md).
-- **Content from outside** (browser page text, external event payloads and the results of Google's tools) is wrapped as untrusted before the bot sees it. Tomte does not wrap the results of other integrations, because the Claude CLI calls those servers itself.
+- **Content from outside** (browser page text, external event payloads and the results of Google's tools) is wrapped as untrusted before the bot sees it. Tomte does not wrap the results of other integrations.
 
 What it does not do: Tomte does not stop a bot from doing something you approved, or something a tool set to `auto` allows. Prompt injection is a risk the approvals reduce; they do not remove it.
 

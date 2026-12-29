@@ -6,7 +6,8 @@ Module layering rules live in `.dependency-cruiser.cjs` and `docs/adr/0003-featu
 
 - Prefer whole-host tests via `startHandoffHost` over mocking internals.
 - **Fake Claude CLI** (`src/testing/fake-claude.ts`): reads `loop.json` (`host.loopScript(...)`), `plan-usage.json`, `invalid-token`, and `oauth.json` (see file header for all steps). A `loop.json` `match` is a substring of the entire message including the appended `<work_state>` block—use distinctive match strings.
-- **Fake Antigravity CLI** (`src/testing/fake-acp.ts`): an ACP agent every `startHandoffHost` host runs Antigravity bots on (`HostServerOptions.harnessPaths`). Script a prompt with `host.acpScript(...)` and read what it saw with `host.acpCalls()` (see file header).
+- **Fake ACP CLI** (`src/testing/fake-acp.ts`): the agent every `startHandoffHost` host runs Antigravity and OpenCode bots on (`HostServerOptions.harnessPaths`). Script a prompt with `host.acpScript(...)` and read what it saw with `host.acpCalls()` (see file header).
+- **Fake Codex and Pi** (`src/testing/fake-codex.ts`, `src/testing/fake-pi.ts`): a host has them when it is started with `{ installed: ["codex"] }`. Script them with `host.harnessScript(id, …)` and read what they saw with `host.harnessCalls(id)`.
 - **Fake Telegram** (`src/testing/fake-telegram.ts`): loopback Bot API with real long-polling. Never pass a real-looking token; use `123:fake-token`.
 - **Fake Google** (`src/testing/fake-google.ts`): point `HostServerOptions.google` at it; never aim tests at real Google endpoints. Its hosted MCP servers are in `src/testing/fake-google-mcp.ts`: script answers with `google.mcp.answer(...)`, seed Gmail's drafts and messages with `google.mcp.gmail`.
 - **Update helper tests** (`src/testing/update-world.ts`): run in temp roots with faked `systemctl`/`runuser`; nothing runs as real root in unit tests.
@@ -18,10 +19,19 @@ Module layering rules live in `.dependency-cruiser.cjs` and `docs/adr/0003-featu
 - `claude.startGate()` serializes CLI startups and sign-in probes host-wide. Always read `spawnSpec()` inside the gate, and never call `startGate()` from inside a start (deadlocks).
 - `claude auth status` reports signed in for any string on `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`, so the host enforces the `sk-ant-oat01-` shape (`ClaudeLongLivedToken`) and persists rejected token SHA-256 digests (`claude-long-lived-token-rejected`).
 - Bot sessions launch isolated: `settingSources: []` and `ENABLE_CLAUDEAI_MCP_SERVERS=false`.
-- Adding a harness: decision 3 of `docs/adr/0016-harness-adapter-layer.md`. Its fake must pass `src/testing/harness-conformance.ts`; tests never run the real CLI.
 - Before moving an adapter to a new CLI version, run `bun run probe:harness <id>` (real CLI and model turns; prints the count and needs `--yes`).
-- Antigravity bots run `agy acp` signed in with the user's Google account; its child gets `BILLING_ENV` stripped too, plus Google's API-key variables (`src/harness/antigravity.ts`). It cannot confine a bot's shell, so a bot that needs shell isolation (remote mode) fails its turn on Antigravity rather than run unconfined.
+- Antigravity bots run `agy acp` signed in with the user's Google account; its child gets `BILLING_ENV` stripped too, plus Google's API-key variables (`src/harness/antigravity.ts`). `agy` searches the web and types into running commands without asking, so the adapter writes hooks into its private home. No harness but Claude Code can confine a bot's shell, so a bot that needs isolation (remote mode, or the browser on) fails its turn there rather than run unconfined.
 - Re-run `bun run probe:credential-fd` (real CLI) and `bun run eval:loop-routing` (ask first—uses the user's real Claude sign-in) when a new Claude CLI release may change what they check (the managed copy follows npm's `latest`, `src/harness/claude.ts`).
+
+## Adding a harness
+
+Background: ADRs 0016, 0018 and 0019. Tests never run the real CLI.
+
+1. Add its id to `HarnessId` in `@tomte/contract` and its adapter to `src/harness/registry.ts`. An ACP agent is an `AcpProfile`; any other CLI implements `probe` and `open` of `HarnessAdapter` (`src/harness/adapter.ts`).
+2. Find out, on the real CLI, which tools it runs without asking the host: file reads, web search, typing into a running command, subagents, the project's own configuration. Each must ask, be off, or be refused in the adapter. If one can run without Tomte's rules, do not offer the harness.
+3. Map its tool calls to the names in `ToolCall`; leave a call it cannot map under its own name, so that it is asked about.
+4. Declare `traits`, `projectFiles`, `billingEnv`, `loginArgs`, `loginEnv`, `cli` and, if it has a fast model, `frontModel` for the front of a background-tasks chat.
+5. Write its fake in `src/testing/`, let it pass `src/testing/harness-conformance.ts`, and run `bun run probe:harness <id>`.
 
 ## Installing and signing in to harnesses
 

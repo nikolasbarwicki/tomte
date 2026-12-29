@@ -1,6 +1,6 @@
 # Browser smokes
 
-Unit and host-seam tests passed while the real answer workflows were broken, so the answer path (ADR-0007 events, ADR-0008 relay), the background-tasks chat mode (ADR-0011) and the transcript's scrolling also have smokes that drive the built web UI in a real browser. They are scripts, not part of `bun run check`: they need Chrome and a web build.
+Unit and host-seam tests passed while the real answer workflows were broken, so the answer path (ADR-0007 events, ADR-0008 relay), the background-tasks chat mode (ADR-0011), the transcript's scrolling and bots on the five harnesses also have smokes that drive the built web UI in a real browser. They are scripts, not part of `bun run check`: they need Chrome and a web build.
 
 | Command                      | What it runs                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -129,11 +129,11 @@ The harness shared by the smokes is `scripts/smoke-kit.ts`; add a new browser sm
 ## What they do not cover
 
 - No Electron shell, tray, desktop notification, login item or OS dialog: the page is served by the host's client listener and driven in plain headless Chrome.
-- No real `herdr`, OMP, coordinator or model: the relay runs a fake program, the bot is the fake Claude CLI. That an actual agent receives and understands the prompt is not proven. That the real front routes a message to the right action is what the manual `eval:loop-routing` measures; the real CLI's message shapes and timings are checked by hand (AGENTS.md, "Background-tasks chat mode").
+- No real `herdr`, OMP, coordinator or model: the relay runs a fake program, the bots are fake agent CLIs. That an actual agent receives and understands the prompt is not proven. That the real front routes a message to the right action is what the manual `eval:loop-routing` measures; the real CLI's message shapes and timings are checked by hand (ADR-0011 and ADR-0019).
 - No real Google: Google's approvals come from the loopback fake. `bun run smoke:google-mcp` is a separate script without a browser. It compiles the integrations module with the host's options and makes one Calendar call against the same fake.
 - Remote mode and the Origin/token boundaries are covered by the host tests, not here. Timeouts and a host that dies mid-relay (delivery unknown) are covered by `packages/host/src/events/relay*.test.ts`.
 - The sender is run as a Bun subprocess by path with the route in its environment. Its config-file and project-routing modes are covered by `packages/notify` tests.
-- Only desktop Chrome at 1400×900; no mobile layout.
+- Only desktop Chrome at 1400×900; `smoke:harness-ui` also takes pictures at 390×844 when `SMOKE_SHOTS_DIR` is set.
 
 ## File uploads (`smoke:files-ui`)
 

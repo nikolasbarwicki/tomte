@@ -277,3 +277,24 @@ describe("the rules of a front and of a background task", () => {
     asked.length = 0;
   });
 });
+
+test("a session with rules of its own runs only its own and its free tools, and asks about nothing", async () => {
+  const rules = createToolRules({
+    cwd: "/work",
+    roots: ["/work"],
+    approveAll: true,
+    only: "You research the web here.",
+    own: "mcp__loop__",
+    free: ["WebSearch"],
+    delegate,
+  });
+  const refused = { allow: false as const, message: "You research the web here." };
+  expect(await rules({ name: "WebSearch", input: {} })).toMatchObject({ allow: true });
+  expect(await rules({ name: "mcp__loop__record_progress", input: {} })).toMatchObject({
+    allow: true,
+  });
+  expect(await rules({ name: "Bash", input: { command: "ls" } })).toEqual(refused);
+  expect(await rules({ name: "Write", input: { file_path: "a" } })).toEqual(refused);
+  expect(await rules({ name: "WebSearch", input: {}, foreign: true })).toEqual(refused);
+  expect(asked).toEqual([]);
+});

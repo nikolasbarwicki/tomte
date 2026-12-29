@@ -514,8 +514,11 @@ export function createIntegrations(deps: {
   for (const r of store.list(db)) {
     syncSkills(r);
     // Names were not checked for this before.
-    if (AMBIGUOUS.test(r.name) && r.state === "connected")
-      store.setState(db, r.id, "failed", `${AMBIGUOUS_NAME}; add it again under another`, now());
+    const wrong = AMBIGUOUS.test(r.name)
+      ? AMBIGUOUS_NAME
+      : r.name === "loop" && "it is Tomte's own";
+    if (wrong && r.state === "connected")
+      store.setState(db, r.id, "failed", `${wrong}; add it again under another name`, now());
   }
 
   /** A catalog entry's auth is catalog data, so rows made by an earlier release follow it. */

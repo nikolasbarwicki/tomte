@@ -31,7 +31,13 @@ import {
 } from "../bots/index.ts";
 import type { Events, ExternalRow } from "../events/index.ts";
 import type { Handoffs, Mention } from "../handoffs/index.ts";
-import { type HarnessDirectory, type HostServersSource, type TurnEvent } from "../harness/index.ts";
+import {
+  HARNESSES,
+  noBrowser,
+  type HarnessDirectory,
+  type HostServersSource,
+  type TurnEvent,
+} from "../harness/index.ts";
 import { openFront, type Front, type LoopStore } from "../loop/index.ts";
 import { canonicalInput } from "../platform/canonical.ts";
 import { parkingDelegate, type Executor, type ParkingWaits } from "../routines/index.ts";
@@ -742,7 +748,7 @@ export function createChats(deps: ChatsDeps): Chats {
         ? [
             ...chat.front.tasks.statusEvents(),
             { type: "presence" as const, state: chat.presence },
-            ...rateLimits.values(),
+            ...(HARNESSES[chat.bot.harness].traits.reportsPlanLimits ? rateLimits.values() : []),
           ]
         : []),
     ],
@@ -931,6 +937,10 @@ export function createChats(deps: ChatsDeps): Chats {
         if (!catalog.available) return `${catalog.name} is not available: ${catalog.detail}`;
         const model = catalog.models.find((m) => m.id === catalog.defaultModel);
         if (!model) return `${catalog.name} offers no default model`;
+        // Read after the wait for the catalog.
+        if (chat.bot.browser.enabled && !HARNESSES[harness].traits.confinesShell)
+          return noBrowser(catalog.name);
+        if (deps.loop.hasActive(chat.bot.id)) return "stop the running tasks first";
         if (!canStartSession(chat)) return "a turn is running; wait for it to finish";
         const settings = {
           harness,

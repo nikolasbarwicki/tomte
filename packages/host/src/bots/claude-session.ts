@@ -76,7 +76,7 @@ async function openClaudeSession(
   opening: SessionOpening,
   host: SessionHost,
 ): Promise<HarnessSession> {
-  const { lease, resume, ownServers, builtins } = opening;
+  const { lease, resume, ownServers, builtins, signal } = opening;
   const integrations = opening.integrations && {
     ...opening.integrations,
     // A server of the owner's that is named like one of the session's own would shadow it.
@@ -95,6 +95,7 @@ async function openClaudeSession(
   });
   try {
     const q = await o.claude.startGate(async () => {
+      signal.throwIfAborted();
       // Taken inside the gate, so the credential handed over is the one set when this start begins.
       const spec = o.claude.spawnSpec();
       const cli = o.claude.requireCli();
@@ -120,11 +121,16 @@ async function openClaudeSession(
           stderr: (d) => host.log(`[cli stderr] ${d.trimEnd()}`),
         },
       });
+      const stop = () => started.close();
+      signal.addEventListener("abort", stop);
       try {
         await started.initializationResult();
+        signal.throwIfAborted();
       } catch (e) {
         started.close();
         throw e;
+      } finally {
+        signal.removeEventListener("abort", stop);
       }
       return started;
     });
@@ -162,6 +168,8 @@ function showMessage(m: SDKMessage, emit: (e: SessionEvent) => void) {
 class ClaudeSession implements HarnessSession {
   readonly nativeId: string;
   readonly resumed: boolean;
+  /** Set when a turn finds the CLI gone, after which the thread closes the session by itself. */
+  readonly ended = false;
   private readonly messages: AsyncIterator<SDKMessage>;
   private model: string;
   private effort: string;

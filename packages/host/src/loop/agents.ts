@@ -7,7 +7,7 @@ import {
   memorySections,
   type SessionRole,
 } from "../bots/index.ts";
-import { FRONT_PROMPT } from "./prompt.ts";
+import { frontPrompt } from "./prompt.ts";
 import type { Progress } from "./store.ts";
 import type { TaskAnswer, TaskRequest } from "./tasks.ts";
 
@@ -86,7 +86,11 @@ export function taskRole(
     remembers: false,
     builtins: worker ? WORKER_TOOLS : WEB_TOOLS,
     thinks: true,
-    rules: { free: WEB_TOOLS, confined: true },
+    rules: {
+      free: WEB_TOOLS,
+      confined: true,
+      ...(!worker && { only: "You research the web here: search it, read pages, and answer." }),
+    },
     server: () => createSdkMcpServer({ name: "loop", tools: [recordProgress(onProgress)] }),
   };
 }
@@ -123,10 +127,13 @@ export interface TaskControl {
   stop(id: string): TaskAnswer;
 }
 
-/** What the front of a background-tasks chat is: it talks, and starts, steers, queues and stops tasks. */
-export const frontRole = (tasks: TaskControl): SessionRole => ({
+/**
+ * What the front of a background-tasks chat is: it talks, and starts, steers, queues and stops tasks. `searches`: whether the harness
+ * has web tools, without which there is no researcher.
+ */
+export const frontRole = (tasks: TaskControl, searches: boolean): SessionRole => ({
   prompt: (p) =>
-    joined(FRONT_PROMPT, MEMORY_INSTRUCTIONS, p.leaseInstructions, p.persona) +
+    joined(frontPrompt(searches), MEMORY_INSTRUCTIONS, p.leaseInstructions, p.persona) +
     memorySections(p.memory),
   asks: false,
   remembers: true,
@@ -135,10 +142,10 @@ export const frontRole = (tasks: TaskControl): SessionRole => ({
   rules: {
     only: "You only talk with the user here. Start a background task for this with mcp__loop__start_task.",
   },
-  server: () => createSdkMcpServer({ name: "loop", tools: taskTools(tasks) }),
+  server: () => createSdkMcpServer({ name: "loop", tools: taskTools(tasks, searches) }),
 });
 
-const request = {
+const requestFor = (searches: boolean) => ({
   goal: z.string().describe("What the task is to do, in one line. Shown to the user."),
   brief: z
     .string()
@@ -146,54 +153,57 @@ const request = {
       "Everything the task needs to know, as it sees nothing of this chat: the goal, the scope, the shape of the result, and the user's language when it is not English.",
     ),
   agent: z
-    .enum(AGENT_TYPES)
+    .enum(searches ? AGENT_TYPES : ["worker"])
     .describe(
-      "researcher: web research that ends in a sourced answer. worker: hands-on work in the bot's workspace, files folder and connected services; it may ask the user a question.",
+      `${searches ? "researcher: web research that ends in a sourced answer. " : ""}worker: hands-on work in the bot's workspace, files folder and connected services; it may ask the user a question.`,
     ),
   model: z.string().optional().describe("Only when the user asked for one for this task."),
   effort: z.string().optional().describe("Only when the user asked for one for this task."),
-};
+});
 
 const taskId = z.string().describe("Id of the task, from the latest <work_state>.");
 
-const taskTools = (tasks: TaskControl) => [
-  tool(
-    "start_task",
-    "Start a background task now. Its result is posted in this chat when it is done.",
-    request,
-    async (args) => answer(await tasks.start(args)),
-    { alwaysLoad: true },
-  ),
-  tool(
-    "queue_task",
-    "Queue a background task to start on its own later: after another task ends, or when a slot frees.",
-    {
-      ...request,
-      after: z
-        .string()
-        .nullable()
-        .describe(
-          "Id of the running or queued task to wait for, from <work_state>; null to start as soon as a slot is free.",
-        ),
-    },
-    async ({ after, ...args }) => answer(await tasks.queue(args, after)),
-    { alwaysLoad: true },
-  ),
-  tool(
-    "steer_task",
-    "Give a running task an instruction, or continue one that was interrupted or has ended.",
-    {
-      id: taskId,
-      instruction: z.string().describe("A self-contained instruction for the task."),
-    },
-    async ({ id, instruction }) => answer(tasks.steer(id, instruction)),
-    { alwaysLoad: true },
-  ),
-  tool(
-    "stop_task",
-    "Stop a running or interrupted task, or drop a queued one.",
-    { id: taskId },
-    async ({ id }) => answer(tasks.stop(id)),
-    { alwaysLoad: true },
-  ),
-];
+const taskTools = (tasks: TaskControl, searches: boolean) => {
+  const request = requestFor(searches);
+  return [
+    tool(
+      "start_task",
+      "Start a background task now. Its result is posted in this chat when it is done.",
+      request,
+      async (args) => answer(await tasks.start(args)),
+      { alwaysLoad: true },
+    ),
+    tool(
+      "queue_task",
+      "Queue a background task to start on its own later: after another task ends, or when a slot frees.",
+      {
+        ...request,
+        after: z
+          .string()
+          .nullable()
+          .describe(
+            "Id of the running or queued task to wait for, from <work_state>; null to start as soon as a slot is free.",
+          ),
+      },
+      async ({ after, ...args }) => answer(await tasks.queue(args, after)),
+      { alwaysLoad: true },
+    ),
+    tool(
+      "steer_task",
+      "Give a running task an instruction, or continue one that was interrupted or has ended.",
+      {
+        id: taskId,
+        instruction: z.string().describe("A self-contained instruction for the task."),
+      },
+      async ({ id, instruction }) => answer(tasks.steer(id, instruction)),
+      { alwaysLoad: true },
+    ),
+    tool(
+      "stop_task",
+      "Stop a running or interrupted task, or drop a queued one.",
+      { id: taskId },
+      async ({ id }) => answer(tasks.stop(id)),
+      { alwaysLoad: true },
+    ),
+  ];
+};

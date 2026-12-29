@@ -175,6 +175,10 @@ export class JsonRpcChild {
     return promise;
   }
 
+  get ended() {
+    return this.child.ended !== undefined;
+  }
+
   notify(method: string, params?: unknown) {
     this.child.send({ jsonrpc: "2.0", method, params });
   }

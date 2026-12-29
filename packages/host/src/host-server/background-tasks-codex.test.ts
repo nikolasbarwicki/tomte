@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { getBot } from "../bots/index.ts";
+import { getBot, setBrowserEnabled } from "../bots/index.ts";
 import { say, tasksOf } from "../testing/background-tasks.ts";
 import { defined } from "../testing/defined.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
@@ -62,7 +62,7 @@ const turns = () =>
 const frontHeard = () => turns().filter((t) => t.text.includes("<work_state>"));
 const tasksHeard = () => turns().filter((t) => !t.text.includes("<work_state>"));
 
-const starts = (goal: string, agent = "researcher") => ({
+const starts = (goal: string, agent = "worker") => ({
   match: goal,
   call: {
     server: "loop",
@@ -128,7 +128,7 @@ test("a running task is steered in its own thread, a queued one starts by itself
       call: {
         server: "loop",
         tool: "queue_task",
-        args: { goal: "compare", brief: "BRIEF(compare)", agent: "researcher", after: "{task}" },
+        args: { goal: "compare", brief: "BRIEF(compare)", agent: "worker", after: "{task}" },
       },
     },
     { match: "Only EU.", say: "In the EU it costs 20 euros." },
@@ -202,4 +202,30 @@ test("a task a restart cut off goes on in its own thread when the front resumes 
   await host.until(() => tasks().status("research X") === "done");
   expect(tasks().log.events("report")).toMatchObject([{ taskId: id, text: "X costs $20." }]);
   expect(turns().find((t) => t.text.includes("Go on."))?.threadId).toBe(thread);
+});
+
+test("offers no research task, as Codex has no web tools", async () => {
+  host.harnessScript("codex", [{ ...starts("research X", "researcher"), say: "Hm." }]);
+  await say(host, "research X");
+  await host.until(() => of("report").length + of("delta").length > 0);
+  expect(tasks().status("research X")).toBeUndefined();
+  expect(tasksHeard()).toEqual([]);
+});
+
+test("a bot with the browser on, or with a queued task, does not change its harness", async () => {
+  expect((await host.ui("/api/bots/browser", { botId: bot, enabled: true })).status).toBe(409);
+  const other = host.createBot("Eve");
+  setBrowserEnabled(host.dataRoot, other, true);
+  await host.ui("/api/open", { botId: other });
+  const refused = await host.ui("/api/harness", { harness: "codex" });
+  expect(refused.status).toBe(409);
+  expect(await refused.text()).toContain("web browser");
+  await host.ui("/api/open", { botId: bot });
+  host.db.run(
+    "INSERT INTO loop_tasks (task_id, bot_id, session_id, goal, brief, agent_type, status, started_at, updated_at) VALUES ('q', ?, ?, 'g', 'b', 'worker', 'queued', 0, 0)",
+    [bot, session],
+  );
+  const busy = await host.ui("/api/harness", { harness: "claude" });
+  expect(busy.status).toBe(409);
+  expect(await busy.text()).toContain("running tasks");
 });

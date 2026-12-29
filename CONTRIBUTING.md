@@ -35,7 +35,7 @@ bun run host pair  # in a second terminal: prints a one-time code to enter in th
 
 The host keeps its data (bots, database, workspace) in your user data folder (`~/Library/Application Support/tomte` on macOS, `$XDG_DATA_HOME/tomte` or `~/.local/share/tomte` on Linux, `%APPDATA%\tomte` on Windows). To keep development apart from a Tomte you use, set `TOMTE_DATA_ROOT` to another folder for both commands. [`.env.example`](.env.example) lists every variable the host reads.
 
-Bots run on the Claude Code CLI with your own Claude sign-in. `bun run host install-cli` installs the CLI into the data root, and `bun run host auth-login` signs it in (or sign in from the Models page of the web UI).
+Bots run on an agent CLI with your own sign-in. For Claude Code, `bun run host install-cli` installs the CLI into the data root, and `bun run host auth-login` signs it in (or sign in from the Models page of the web UI). For another harness use `bun run host install-cli <harness>` and `bun run host login <harness>`.
 
 ### Without a Claude subscription
 

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { promisify } from "node:util";
@@ -126,8 +126,6 @@ async function extract(archive: string, dir: string): Promise<void> {
   else await run("tar", ["-xf", archive, "-C", dir], options);
 }
 
-const isFile = (path: string) => existsSync(path) && lstatSync(path).isFile();
-
 async function findFile(dir: string, name: string): Promise<string | undefined> {
   for (const e of await readdir(dir, { withFileTypes: true })) {
     const p = join(dir, e.name);
@@ -145,7 +143,7 @@ async function findFile(dir: string, name: string): Promise<string | undefined> 
  * its place, renamed into it, and only then named by the `current` marker.
  */
 export async function installCli(
-  cli: { binary: string; source: CliSource; packageBin?: string | undefined },
+  cli: { binary: string; source: CliSource },
   root: string,
   o: { fetch?: Fetch | undefined; platform?: CliPlatform } = {},
 ): Promise<string> {
@@ -166,12 +164,8 @@ export async function installCli(
       await extract(archive, out);
     } else await writeFile(join(out, exe), release.bytes);
 
-    let found: string | undefined;
-    if (cli.packageBin) {
-      const named = join(out, cli.source.kind === "npm" ? "package" : "", cli.packageBin);
-      found = [named, ...(platform.os === "win32" ? [`${named}.exe`] : [])].find(isFile);
-    } else found = await findFile(out, exe);
-    if (!found) throw new Error(`no ${cli.packageBin ?? exe} inside ${release.file}`);
+    const found = await findFile(out, exe);
+    if (!found) throw new Error(`no ${exe} inside ${release.file}`);
     await chmod(found, 0o755);
 
     const dest = join(root, release.version.replace(/[^\w.+-]/g, "_"));

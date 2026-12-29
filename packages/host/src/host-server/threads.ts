@@ -48,7 +48,7 @@ export function hostDelegate(hooks: ThreadHooks): HostDelegate {
       );
     },
     approve: async (tool, input, reason, once): Promise<CallDecision> => {
-      if (hooks.unattended()) return hooks.park.approve(tool, input, reason);
+      if (hooks.unattended()) return hooks.park.approve(tool, input, reason, once);
       return hooks.askApproval({ tool, input, reason, once: once === true, parked: servedCall() });
     },
     attended: () => !hooks.unattended(),

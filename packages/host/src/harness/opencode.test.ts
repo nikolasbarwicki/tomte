@@ -81,6 +81,7 @@ describe("what the host decides on", () => {
       name: "Write",
       input: { file_path: "a.ts", content: "x" },
     });
+    expect(call("write", { path: "/etc/x", file_path: "a.ts" }).input.file_path).toBe("/etc/x");
     expect(call("patch", { patchText: "…" }, "/work/a.ts", "/etc/hosts").name).toBe("patch");
     expect(call("write", { content: "x" }).name).toBe("write");
   });
@@ -117,6 +118,7 @@ describe("a session", () => {
         instructions: "You are Ada.",
         servers: [],
         env: {},
+        signal: new AbortController().signal,
       },
       {
         emit: (e) => void events.push(e),

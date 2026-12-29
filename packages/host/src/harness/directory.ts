@@ -12,6 +12,7 @@ import { harnessEnv } from "./adapter-env.ts";
 import type { HarnessProbe } from "./adapter.ts";
 import type { ClaudeAccess } from "./claude-access.ts";
 import { cliVersion, forgetCliVersions, resolveCli } from "./cli.ts";
+import { fixStep } from "./fix-step.ts";
 import { harnessHome } from "./home.ts";
 import { cliRoot, installCli } from "./install.ts";
 import { HARNESSES, type AdapterId, type Harnesses } from "./registry.ts";
@@ -72,6 +73,8 @@ export const CLAUDE_MODELS: HarnessModel[] = ClaudeModel.options.map((id) => ({
   defaultEffort: DEFAULT_EFFORT,
 }));
 
+const SETTINGS = "Its card in Settings, under Models, has the details.";
+
 const LOCAL_ONLY =
   "Remote mode runs bots on Claude Code only: no other harness can confine a bot's shell";
 
@@ -114,15 +117,15 @@ export function createHarnessDirectory(o: {
   const claudeCatalog = async (): Promise<HarnessCatalog> => {
     const cli = o.claude.cli();
     const state = cli && (await o.claude.checked()).state;
-    const { name, frontModel = null, connect } = harnesses.claude;
+    const { name, frontModel = null } = harnesses.claude;
     return {
       id: "claude",
       name,
       available: cli !== undefined && state !== "signed-out",
       detail: !cli
-        ? `claude is not installed. ${connect}`
+        ? `claude is not installed. ${fixStep(name, "install it")}`
         : state === "signed-out"
-          ? `Claude is not signed in. ${connect}`
+          ? `Claude is not signed in. ${fixStep(name, "sign in")}`
           : `${cli.path} (${cli.source})`,
       models: CLAUDE_MODELS,
       defaultModel: DEFAULT_MODEL,
@@ -151,7 +154,6 @@ export function createHarnessDirectory(o: {
 
   async function probe(id: AdapterId, file: string): Promise<Answer> {
     const adapter = harnesses[id];
-    const { connect } = adapter;
     // A home that cannot be created makes this harness unavailable, not the whole list.
     const [line, found] = await (async () =>
       Promise.all([
@@ -172,7 +174,12 @@ export function createHarnessDirectory(o: {
       return answer(
         found.state === "failed" ? "failed" : "disconnected",
         found.detail,
-        unavailable(id, `${found.detail}. ${connect}`),
+        unavailable(
+          id,
+          `${found.detail.replace(/\.$/, "")}. ${
+            found.state === "failed" ? SETTINGS : fixStep(adapter.name, "sign in")
+          }`,
+        ),
       );
     const { models, defaultModel } = found;
     if (models.length === 0) {
@@ -214,8 +221,10 @@ export function createHarnessDirectory(o: {
     const kept = answers.get(id);
     if (kept?.path === file && kept?.catalog.available) return Promise.resolve(kept.catalog);
     if (file) return ask(id, file);
-    const { cli, connect } = harnesses[id];
-    return Promise.resolve(unavailable(id, `${cli.binary} is not installed. ${connect}`));
+    const { cli, name } = harnesses[id];
+    return Promise.resolve(
+      unavailable(id, `${cli.binary} is not installed. ${fixStep(name, "install it")}`),
+    );
   };
 
   /** A path variable names the CLI, so a managed copy would never be used. */

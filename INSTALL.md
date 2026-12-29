@@ -58,13 +58,13 @@ Undo: deploy/README.md, "Uninstall". The installer has no uninstall mode; the da
 
 ## Other agent CLIs (harnesses)
 
-Settings → Models has a card per harness: whether its CLI is missing, signed out or ready, who pays and what the vendor's terms say. For any harness the person wants (none is required; Claude is only needed for background tasks, and by a server to start):
+Settings → Models has a card per harness: whether its CLI is missing, signed out or ready, who pays and what the vendor's terms say. For any harness the person wants (none is required on a desktop; a server needs Claude Code, the only harness it runs):
 
 1. **From the page.** Press Install on the card, where it has one: Tomte downloads the version it is tested with, checks it against the published checksum and keeps it in the data root. Without the button, the card says how to install the CLI yourself (Antigravity: install it from Google, so that `agy` is on `PATH`, or set `AGY_PATH`).
-2. **Sign in.** **ASK** the person to run the command the card shows, in a terminal on the host, and follow the vendor's prompts. Then press Refresh on the page.
-3. **From a terminal instead.** `bun run host install-cli <harness>` then `bun run host login <harness>` (on a server or installed binary: `tomte-host install-cli <harness>` and `tomte-host login <harness>`), with the same `--data-root` as the host, run as the host's user. An unknown name lists the valid ones; `install-cli` with no name installs the Claude CLI, and refuses a CLI Tomte does not download (Antigravity). On a server, sign Claude in with the `auth-login` command its card shows instead, which carries the server's own flags.
+2. **Sign in.** **ASK** the person to run the command the card shows, in a terminal on the host, and follow the vendor's prompts. For Pi, put the provider's name in place of `openai`. Then press Refresh on the page.
+3. **From a terminal instead.** `bun run host install-cli <harness>` then `bun run host login <harness>` (for Pi, `login pi <provider>`; with an installed binary: `tomte-host install-cli <harness>` and `tomte-host login <harness>`), with the same `--data-root` as the host, run as the host's user. An unknown name lists the valid ones; `install-cli` with no name installs the Claude CLI, and refuses a CLI Tomte does not download (Antigravity). On a server, sign Claude in with the `auth-login` command its card shows instead, which carries the server's own flags.
 
-A harness's CLI is looked up in this order: its path variable (such as `AGY_PATH`), Tomte's own copy, then the `PATH` of your login shell. A version other than the tested one works, and its card says so.
+A harness's CLI is looked up in this order: its path variable (such as `AGY_PATH`), Tomte's own copy, then the `PATH` of your login shell. Antigravity and Pi also run in a version other than the tested one, and the card says so; Codex and OpenCode run only in the tested version.
 
 ## Verify
 
@@ -74,7 +74,7 @@ The host answers without a token at `/api/host-info`. Use it for a server (its p
 curl -fsS <url>/api/host-info
 ```
 
-Expect JSON with `version`, `apiVersion` and `mode` (`local` for the desktop and source paths, `remote` for a server). Anything else is a failure: report it. Then confirm in the UI that Settings → Models shows the chosen agent's card as ready.
+Expect JSON with `version`, `shellApi` and `mode` (`local` for the desktop and source paths, `remote` for a server). Anything else is a failure: report it. Then confirm in the UI that Settings → Models shows the chosen agent's card as ready.
 
 ## Optional: Telegram
 

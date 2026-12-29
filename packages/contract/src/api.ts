@@ -387,6 +387,8 @@ export const ModelProvider = z.object({
   untested: z.boolean(),
   /** The command that signs the CLI in from a terminal on the host; null when there is none to run. */
   loginCommand: z.string().nullable(),
+  /** For a harness that signs in to several providers: what to know about the command, which then also shows when connected. */
+  loginHint: z.string().nullable(),
   /** The CLI has not answered yet; ask again. */
   checking: z.boolean(),
 });

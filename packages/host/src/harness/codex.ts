@@ -29,7 +29,14 @@ import {
   TurnStarted,
 } from "./codex-protocol.ts";
 import { JsonRpcChild, RpcError } from "./json-rpc-child.ts";
-import type { HarnessSession, SessionHost, ToolCall, TurnEnd, TurnUsage } from "./session.ts";
+import type {
+  CallDecision,
+  HarnessSession,
+  SessionHost,
+  ToolCall,
+  TurnEnd,
+  TurnUsage,
+} from "./session.ts";
 
 const VERSION = "0.180.0";
 const PROBE_MS = 15_000;
@@ -332,6 +339,9 @@ interface Turn {
 class CodexSession implements HarnessSession {
   nativeId = "";
   resumed = false;
+  get ended() {
+    return this.failed !== undefined;
+  }
   private rpc: JsonRpcChild;
   /** The workspace as given and as the file system resolves it. */
   private readonly workspace: readonly string[];
@@ -631,18 +641,23 @@ class CodexSession implements HarnessSession {
   }
 
   /**
-   * Allows one call, this once, when the host allows every part of it. Codex's answer has no place for a reason, so the reason of a
+   * Allows one call, this once, when the host allows every part of it. After a part that is parked the others are still asked about:
+   * the owner then answers all at once, where a part at a time would use up each answer on a call that is declined. Codex's answer has no place for a reason, so the reason of a
    * denial is added to the running turn, ahead of the model's next request.
    */
   private async decide(turnId: string, calls: ToolCall[]) {
+    let refused: Extract<CallDecision, { allow: false }> | undefined;
     for (const call of calls) {
       const d = await this.host.decide(call);
-      if (d.allow) continue;
+      if (!d.allow) refused = d;
+      if (refused && !refused.parked) break;
+    }
+    if (refused) {
       await this.rpc
         .request("turn/steer", {
           threadId: this.nativeId,
           expectedTurnId: turnId,
-          input: [{ type: "text", text: `Your tool call was denied. ${d.message}` }],
+          input: [{ type: "text", text: `Your tool call was denied. ${refused.message}` }],
         })
         .catch((e: Error) => this.host.log(`[host] Codex did not take the reason: ${e.message}`));
       return { decision: "decline" };
@@ -715,6 +730,8 @@ export const codex: HarnessAdapter & { id: "codex" } = {
   vendor: "OpenAI",
   traits: {
     confinesShell: false,
+    searchesWeb: false,
+    reportsPlanLimits: false,
     mcpCallLimitMs: null,
     denial: "continues",
   },
@@ -743,14 +760,18 @@ export const codex: HarnessAdapter & { id: "codex" } = {
   connect: "Install Codex, then sign in with the command shown here.",
   probe,
   async open(spec, host) {
-    let session: CodexSession | undefined;
+    spec.signal.throwIfAborted();
+    const session = new CodexSession(spec, host);
+    const stop = () => session.close();
+    spec.signal.addEventListener("abort", stop);
     try {
-      session = new CodexSession(spec, host);
       await session.start();
       return session;
     } catch (e) {
-      session?.close();
+      session.close();
       throw e;
+    } finally {
+      spec.signal.removeEventListener("abort", stop);
     }
   },
 };

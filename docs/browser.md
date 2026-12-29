@@ -40,7 +40,7 @@ Open the bot's side panel (the panel button at the top right of the chat) and go
 | No `agent-browser` build for this OS/CPU | Not supported on this machine.                                                                                                                                                                                                                |
 | The shell sandbox is unavailable         | macOS needs `/usr/bin/sandbox-exec`. Linux needs `bwrap` and `socat` installed (on Ubuntu, an AppArmor user-namespace restriction can also stop `bwrap`; fix the restriction, do not run unsandboxed). Windows has no sandbox, so no browser. |
 
-The sandbox is required because a browser-enabled bot runs its shell commands inside Claude Code's sandbox (see [Safety](#safety)). The browser never runs a bot unprotected.
+The sandbox is required because a browser-enabled bot runs its shell commands inside Claude Code's sandbox (see [Safety](#safety)). No other harness has such a sandbox, so only a bot on Claude can have the browser on. The browser never runs a bot unprotected.
 
 Enabling the switch shows the browser's live view and controls in the Browser tab. The browser itself starts on the bot's first browser call, not when you enable the switch.
 

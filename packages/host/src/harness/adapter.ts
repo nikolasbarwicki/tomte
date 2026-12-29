@@ -22,8 +22,6 @@ export interface HarnessInfo {
     version: string;
     /** Absent when the vendor's terms or packaging leave the install to the user. */
     source?: CliSource;
-    /** The binary's path inside the release, when it is not the one file named `binary`. */
-    packageBin?: string;
   };
   /**
    * Project files that make the CLI run something by itself (an MCP server, a hook, a plugin) and that no option of it switches off.
@@ -38,6 +36,13 @@ export interface HarnessInfo {
   readonly notes: { billing: string; terms: string };
   /** How the user gets the harness ready, also appended to an error that looks like a failed sign-in. */
   readonly connect: string;
+  /** For a harness that signs in to providers of the owner's choice, one at a time. */
+  readonly providers?: {
+    /** A provider the sign-in needs named after `loginArgs`; without it the sign-in asks. */
+    example?: string;
+    /** Shown under the sign-in's command. */
+    hint: string;
+  };
 }
 
 /** What an adapter gets to open one session. */
@@ -56,6 +61,8 @@ export interface SessionSpec {
   servers: HostMcpServer[];
   /** Added to the adapter's environment. */
   env: Record<string, string>;
+  /** Aborts when the session is no longer wanted before it is open; the adapter then ends what it started. */
+  signal: AbortSignal;
 }
 
 /** What a harness's CLI answers when asked what it can run now. */
@@ -75,4 +82,6 @@ export interface HarnessAdapter extends HarnessInfo {
 
 /** Whether a harness's error reads like a missing or expired sign-in; the protocols have no code for it that every CLI uses. */
 export const looksSignedOut = (message: string) =>
-  /\bauth|sign.?in|log.?in|unauthenticated|credential/i.test(message);
+  /(?<![\w./-])(?:un)?auth(?!ors?\b|ored\b|oring\b|\.json)|\b(?:sign|log)(?:ed|ged|ing|ging)?[ -]?(?:in|out)\b|credential/i.test(
+    message,
+  );

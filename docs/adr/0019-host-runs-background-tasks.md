@@ -24,6 +24,7 @@ A background task was a subagent of the front's Claude Code session. The host fo
 8. **Going on with a task** (`steer_task` on one that was interrupted or has ended) resumes its native session. The message repeats the brief, the findings and the last report, so it also works in a new session: for a task from before this change, whose subagent cannot be continued, and when the harness no longer has the session.
 9. **A card belongs to the task** (`taskId` on the wait). A task whose card is still open when its turn ends waits for the answer before it reports. An answer after a restart resumes the task with it; the front is not asked to resume that one. The answer never goes to the front or to a later session: a task that fails, is stopped or loses its session takes its cards with it.
 10. **The path rule is one of the shared rules** (`confined`): a task's file tools are refused outside the working directory and the bot's files folder, whatever the approval settings say. Web research runs without a card (`free`).
+11. **A researcher has the web tools and nothing else** (`only`), on every harness. Codex and Pi have no web tool that the host decides on (`HarnessTraits.searchesWeb`), so their front offers only the worker.
 
 ## Consequences
 

@@ -8,6 +8,8 @@ export const claude: HarnessInfo & { cli: { source: CliSource } } = {
   vendor: "Anthropic",
   traits: {
     confinesShell: true,
+    searchesWeb: true,
+    reportsPlanLimits: true,
     mcpCallLimitMs: null,
     denial: "continues",
   },

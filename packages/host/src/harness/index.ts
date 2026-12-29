@@ -47,7 +47,7 @@ export {
   type UpstreamStatus,
 } from "./mcp-gateway.ts";
 export { CLAUDE_MODELS, createHarnessDirectory, type HarnessDirectory } from "./directory.ts";
-export { fixStep } from "./fix-step.ts";
+export { fixStep, noBrowser } from "./fix-step.ts";
 
 /** The host servers one live harness session may use; `release` revokes their tokens when the session closes. */
 export interface HostServerLease {

@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -43,6 +44,9 @@ describe("Antigravity's tool calls", () => {
         locations: at("/w/b.txt"),
       }),
     ).toEqual({ name: "Read", input: { file_path: "/w/b.txt" } });
+    expect(
+      antigravityTool({ toolCallId: "4", name: "search_web", rawInput: { query: "bun" } }),
+    ).toEqual({ name: "WebSearch", input: { query: "bun" } });
     // Judging only the first place would hide the second.
     expect(
       antigravityTool({
@@ -141,4 +145,27 @@ describe("the Antigravity catalog", () => {
       "Antigravity did not list its models within 0.05 s",
     );
   });
+});
+
+test("makes agy ask before a web search, and refuse typing into a running command", async () => {
+  const home = mkdtempSync(join(tmpdir(), "agy-hooks-"));
+  try {
+    // A path that is no CLI: the folder is put in order before it starts.
+    await antigravity.probe({ path: join(home, "no-agy"), home, log: () => {} });
+    const { tomte } = JSON.parse(readFileSync(join(home, "config", "hooks.json"), "utf8")) as {
+      tomte: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] };
+    };
+    const decision = (name: string, args: object) => {
+      const hook = tomte.PreToolUse.find((h) => h.matcher === name)?.hooks[0];
+      const lastUserInput = 'use "Action":"send_input"';
+      const input = JSON.stringify({ lastUserInput, toolCall: { args, name } });
+      const { stdout } = spawnSync(hook?.command ?? "", { shell: true, input, encoding: "utf8" });
+      return (JSON.parse(stdout) as { decision?: string }).decision;
+    };
+    expect(decision("search_web", { query: "bun" })).toBe("force_ask");
+    expect(decision("manage_task", { Action: "send_input", Input: "rm -rf ~" })).toBe("deny");
+    expect(decision("manage_task", { Action: "status" })).toBeUndefined();
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

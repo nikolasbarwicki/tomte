@@ -58,6 +58,8 @@ export interface SessionOpening {
   integrations: IntegrationSession | undefined;
   lease: HostServerLease | undefined;
   env: Record<string, string>;
+  /** Aborts when the thread closes, or has waited too long, before the session is open. */
+  signal: AbortSignal;
 }
 
 /** What a binding gets of the thread: the host's side of a session, and what its MCP gateway needs besides. */
@@ -169,6 +171,9 @@ type Turn = {
 /** How many times one turn goes on after a denial ended it; each needs another call to be denied, but a tool that is off is denied at once. */
 const DENIAL_FOLLOW_UPS = 3;
 
+/** How long a session may take to open; a harness that has not by then is stuck. */
+const OPEN_MS = 120_000;
+
 /** How long before the harness gives up on a call what it asks the owner is parked, so that the reply still reaches it. */
 const PARK_MARGIN_MS = 10_000;
 
@@ -196,8 +201,10 @@ export class HarnessThread implements BotThread {
   private turn?: Turn | undefined;
   private idleTimer?: NodeJS.Timeout;
   private busy = false;
-  /** Set when `close()` lands while `send()` is still opening the session, which `close()` alone cannot reach. */
+  /** Set when `close()` lands while `send()` is still opening the session. */
   private closedMidSend = false;
+  /** Ends the session that is opening. */
+  private opening: AbortController | undefined;
   private model: string;
   private effort: string;
   private readonly rules: (call: ToolCall) => Promise<CallDecision>;
@@ -258,11 +265,19 @@ export class HarnessThread implements BotThread {
     this.skillDirs = skills.map((s) => s.path);
     const lease = this.o.hostServers?.();
     let session: HarnessSession | undefined;
+    const opening = new AbortController();
+    opening.signal.addEventListener("abort", () => session?.close());
+    const late = setTimeout(
+      () => opening.abort(new Error(`${harness.name} did not start within ${OPEN_MS / 1000} s`)),
+      OPEN_MS,
+    );
     try {
       if (lease?.isolation && !traits.confinesShell)
         throw new Error(
-          `${harness.name} cannot confine a bot's shell and file reads; this bot needs shell isolation`,
+          `${harness.name} cannot confine a bot's shell and file reads; this bot needs shell isolation. Run it on Claude, or switch its web browser off if that is on`,
         );
+      if (this.closedMidSend) opening.abort(new Error("thread closed while opening"));
+      this.opening = opening;
       const promptOf = role ? role.prompt.bind(role) : systemPromptAppend;
       session = await harness.open(
         {
@@ -295,6 +310,7 @@ export class HarnessThread implements BotThread {
           integrations,
           lease,
           env: (await this.o.env?.()) ?? {},
+          signal: opening.signal,
         },
         this.host,
       );
@@ -314,7 +330,11 @@ export class HarnessThread implements BotThread {
     } catch (e) {
       session?.close();
       lease?.release();
-      throw e;
+      // The harness only says that it was ended.
+      throw opening.signal.aborted ? opening.signal.reason : e;
+    } finally {
+      clearTimeout(late);
+      this.opening = undefined;
     }
   }
 
@@ -362,6 +382,10 @@ export class HarnessThread implements BotThread {
     try {
       if (this.live?.expiresAt !== undefined && Date.now() >= this.live.expiresAt) {
         this.close("integration token expiring");
+        this.closedMidSend = false;
+      }
+      if (this.live?.session.ended) {
+        this.close("its CLI ended");
         this.closedMidSend = false;
       }
       const { name, projectFiles = [] } = this.o.harness;
@@ -430,6 +454,7 @@ export class HarnessThread implements BotThread {
   close(reason = "close") {
     clearTimeout(this.idleTimer);
     if (this.busy) this.closedMidSend = true;
+    this.opening?.abort(new Error("thread closed while opening"));
     const live = this.live;
     if (!live) return;
     this.live = undefined;

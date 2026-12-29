@@ -73,6 +73,7 @@ describe.skipIf(process.platform === "win32")("a Codex session", () => {
       instructions: "Be brief.",
       servers: [],
       env: {},
+      signal: new AbortController().signal,
     };
     events = [];
     asked = [];
@@ -211,6 +212,22 @@ describe.skipIf(process.platform === "win32")("a Codex session", () => {
     expect(JSON.stringify(after[steer]?.params)).toContain("not b");
     expect(steer).toBeLessThan(answer);
     expect(after[answer]?.result).toEqual({ decision: "decline" });
+  });
+
+  test("asks about every part of a change though the first is parked, so that one round of answers covers it", async () => {
+    const s = await session();
+    decide = () => ({ allow: false, message: "sent to the owner", parked: true });
+    next({ patch: ["a.txt", "b.txt"] });
+    await s.prompt("write them");
+    expect(asked).toHaveLength(2);
+
+    asked = [];
+    decide = () => ({ allow: false, message: "no" });
+    next({ patch: ["c.txt", "d.txt"] });
+    await s.prompt("write them");
+    expect(asked).toHaveLength(1);
+    for (const f of ["a.txt", "b.txt", "c.txt", "d.txt"])
+      expect(existsSync(join(cwd, f))).toBe(false);
   });
 
   test("asks about both ends of a move, and names a deletion as one", async () => {
@@ -375,6 +392,22 @@ describe.skipIf(process.platform === "win32")("a Codex session", () => {
     const said = end.end === "failed" ? end.reason : "";
     expect(said).toMatch(reason);
     expect(looksSignedOut(said)).toBe(signIn);
+  });
+
+  test.each([
+    ["Codex is not signed in", true],
+    ["authentication required", true],
+    ["Unauthorized", true],
+    ["Please log in again", true],
+    ["Not logged in", true],
+    ["invalid credentials", true],
+    ["git: author identity unknown", false],
+    ["ENOENT: /Users/a/.codex/auth.json", false],
+    ["cannot read src/auth/index.ts", false],
+    ["blogging is slow", false],
+    ["assigning a model failed", false],
+  ])("reads %j as signed out: %p", (message, signIn) => {
+    expect(looksSignedOut(message)).toBe(signIn);
   });
 
   test("fails a resume that failed for another reason than a lost session", async () => {

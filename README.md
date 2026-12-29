@@ -140,7 +140,7 @@ flowchart LR
     Relay[Answer relay]
     Browser[Browser engine]
   end
-  CLI[Claude CLI sessions]
+  CLI[Agent CLI sessions]
   Anthropic[(Anthropic)]
 
   Web <--> Server
@@ -148,7 +148,7 @@ flowchart LR
   Phone <--> Server
   Server --> Store
   Server <--> CLI
-  CLI <--> Anthropic
+  CLI <--> Model provider
   CLI -- MCP --> Server
   Server --> Browser
   Server --> Relay
@@ -166,7 +166,7 @@ Tomte is built with AI coding agents. [AGENTS.md](AGENTS.md) is their entry poin
 
 ## Your data
 
-Local-first, not offline-only. Everything Tomte stores (bots, memory, chats, routines, secrets) stays in its data root on your machine; there is no Tomte server, and Tomte itself sends no telemetry (the Claude CLI and Chrome make their own calls, see [privacy.md](docs/privacy.md)). Data leaves your machine only to:
+Local-first, not offline-only. Everything Tomte stores (bots, memory, chats, routines, secrets) stays in its data root on your machine; there is no Tomte server, and Tomte itself sends no telemetry (the agent CLIs and Chrome make their own calls, see [privacy.md](docs/privacy.md)). Data leaves your machine only to:
 
 | To                                                                                                                                                  | What                                                       | When                                           |
 | --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------- |
@@ -175,7 +175,7 @@ Local-first, not offline-only. Everything Tomte stores (bots, memory, chats, rou
 | Integration providers                                                                                                                               | Whatever the bot's tool call sends (e.g. Gmail, GitHub)    | Only for integrations you connect              |
 | Websites                                                                                                                                            | Page requests                                              | When a browser bot browses                     |
 | GitHub                                                                                                                                              | An update check                                            | Desktop app and server installs, every 6 hours |
-| npm and GitHub                                                                                                                                      | The Claude CLI and the browser engine                      | When Tomte installs them                       |
+| npm and GitHub                                                                                                                                      | The agent CLIs you install and the browser engine          | When Tomte installs them                       |
 | A custom provider you configure                                                                                                                     | The same as Anthropic                                      | Only if you set one instead                    |
 
 Every connection, the code that makes it and where each kind of data is stored on each platform: [docs/privacy.md](docs/privacy.md).
@@ -207,7 +207,7 @@ Every answer, with links to the docs behind it, and a troubleshooting list: [doc
 
 **Can I use other models?** Yes, and Claude is not required. Each bot runs on one of five harnesses: Claude Code, Codex, Antigravity, OpenCode or Pi, with a model and effort from it, picked in the model chip. A server runs Claude Code only.
 
-**How is this different from Claude Code?** Claude Code is the engine each bot runs on. Tomte adds what a bot needs to work without you watching: schedules, a needs-you inbox, approvals that wait for you, a browser, phone delivery and a desktop app.
+**How is this different from Claude Code?** Claude Code is one of the engines a bot can run on. Tomte adds what a bot needs to work without you watching: schedules, a needs-you inbox, approvals that wait for you, a browser, phone delivery and a desktop app.
 
 ## Uninstall
 

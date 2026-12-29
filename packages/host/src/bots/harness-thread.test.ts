@@ -22,6 +22,7 @@ function thread(logFile?: string) {
     return {
       nativeId: "native",
       resumed: false,
+      ended: false,
       prompt: async () => ({ end: "done", usage: null }),
       configure: async (c) => void (state.configured = c),
       contextUsage: async () => undefined,
@@ -33,6 +34,8 @@ function thread(logFile?: string) {
       name: "Stub",
       traits: {
         confinesShell: false,
+        searchesWeb: false,
+        reportsPlanLimits: false,
         mcpCallLimitMs: null,
         denial: "continues",
       },

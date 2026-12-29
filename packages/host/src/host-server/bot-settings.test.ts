@@ -279,6 +279,7 @@ describe("providers", () => {
       install: { state: "installed", canInstall: false, version: null, error: null },
       untested: false,
       loginCommand: null,
+      loginHint: null,
       checking: false,
     });
   });

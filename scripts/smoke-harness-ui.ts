@@ -11,6 +11,7 @@ import { join } from "node:path";
 
 import type { Locator } from "playwright-core";
 
+import { frontCalls } from "../packages/host/src/testing/background-tasks.ts";
 import { sendWithEnter, startSmoke } from "./smoke-kit.ts";
 
 const OUT = process.env.SMOKE_SHOTS_DIR;
@@ -313,10 +314,16 @@ try {
     await page.keyboard.press("Escape");
   }
 
+  // The fake Claude counts the scripts it has used by their place, so what comes later is added at the end.
+  const claudeScripts: Parameters<typeof host.loopScript> = [];
+  const scriptClaude = (...more: typeof claudeScripts) => {
+    claudeScripts.push(...more);
+    host.loopScript(...claudeScripts);
+  };
   // The fake Claude takes one script per message that contains its `match`. As the real CLI does, it ends a turn on the text it
   // streamed last, which the sidebar then shows.
   const says = (text: string) => [{ text }, { result: text }];
-  host.loopScript(
+  scriptClaude(
     { match: "hello", steps: says("Hello! I can help with your build folder.") },
     { match: "plan it", steps: [...claudeStream(), { result: STREAM }] },
     {
@@ -432,6 +439,109 @@ try {
       await seen(QUESTION.question);
       await seen(LATE);
     });
+  }
+
+  console.log("background tasks");
+  const RELEASE = { goal: "Tidy the release folder", report: "The release folder is tidy." };
+  const NOTES = { goal: "Draft the release notes", report: "The notes are in notes.md." };
+  const COMMAND = "rm -rf release/old";
+  const startRelease = {
+    ...RELEASE,
+    brief: "Remove what is stale in release/.",
+    agent: "worker",
+  };
+  const queueNotes = {
+    goal: NOTES.goal,
+    brief: "Write notes.md from the changes.",
+    agent: "worker",
+    after: "{task}",
+  };
+  const taskScripts = {
+    claude: [
+      frontCalls("tidy the release", "start_task", startRelease),
+      {
+        match: startRelease.brief,
+        steps: [
+          { waitFor: "release-go" },
+          { canUseTool: { tool_name: "Bash", input: { command: COMMAND } } },
+          { result: RELEASE.report },
+        ],
+      },
+      frontCalls("then the notes", "queue_task", queueNotes),
+      { match: queueNotes.brief, steps: [{ result: NOTES.report }] },
+      { match: "<task-ended", steps: says("The old release files are gone.") },
+      { match: "<task-ended", steps: says("Read notes.md before you publish.") },
+    ],
+    codex: [
+      {
+        match: "tidy the release",
+        call: { server: "loop", tool: "start_task", args: startRelease },
+        say: "On it.",
+      },
+      {
+        match: startRelease.brief,
+        waitFor: "release-go",
+        run: COMMAND,
+        say: RELEASE.report,
+      },
+      {
+        match: "then the notes",
+        call: { server: "loop", tool: "queue_task", args: queueNotes },
+        say: "On it.",
+      },
+      { match: queueNotes.brief, say: NOTES.report },
+      { match: "<task-ended", say: "The old release files are gone." },
+      { match: "<task-ended", say: "Read notes.md before you publish." },
+    ],
+  };
+  for (const id of ["claude", "codex"] as const) {
+    const mode = { botId: bots[id], chatMode: "background_tasks" };
+    expect200(await host.ui("/api/bots/chat-mode", mode), "background tasks mode");
+    if (id === "claude") scriptClaude(...taskScripts.claude);
+    else host.harnessScript("codex", taskScripts.codex);
+    const tasks = page.locator('[data-panel-section="tasks"]');
+    /** The chat, with the Tasks section beside it, or in a narrow window one of the two. */
+    const show = async (narrow: boolean, over: "chat" | "tasks") => {
+      const panelOpen = !narrow || over === "tasks";
+      await goto(`/bots/${bots[id]}${panelOpen ? "?panel=tasks" : ""}`);
+      await (panelOpen ? tasks : box(id)).waitFor();
+    };
+    await chat(id);
+    await send(id, "tidy the release");
+    await seen("On it.");
+    await state(`tasks-${id}-running`, async (narrow) => {
+      await show(narrow, "tasks");
+      await tasks.getByText(RELEASE.goal).first().waitFor();
+      await tasks.getByText("Starting").first().waitFor();
+    });
+    await chat(id);
+    await send(id, "then the notes");
+    await state(`tasks-${id}-queued`, async (narrow) => {
+      await show(narrow, "tasks");
+      await tasks.getByText(NOTES.goal).first().waitFor();
+      await tasks
+        .getByText(/queued|waits for/i)
+        .first()
+        .waitFor();
+    });
+    if (id === "claude") host.allow("release-go");
+    else host.harnessAllow("codex", "release-go");
+    await state(`tasks-${id}-approval`, async (narrow) => {
+      await show(narrow, "chat");
+      await main.getByRole("button", { name: "Allow", exact: true }).waitFor();
+      await seen(new RegExp(`for the task .${RELEASE.goal}`));
+    });
+    await main.getByRole("button", { name: "Allow", exact: true }).click();
+    await state(`tasks-${id}-reported`, async (narrow) => {
+      await show(narrow, "chat");
+      for (const { report: text } of [RELEASE, NOTES]) {
+        await seen(text);
+        check((await main.getByText(text).count()) === 1, `"${text}" is reported once`);
+      }
+      await seen("Read notes.md before you publish.");
+    });
+    await idle();
+    expect200(await host.ui("/api/bots/chat-mode", { ...mode, chatMode: "standard" }), "standard");
   }
 
   console.log("the context meter");

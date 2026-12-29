@@ -122,6 +122,9 @@ const behindGateway = (
 ): HarnessSession => ({
   nativeId: session.nativeId,
   resumed: session.resumed,
+  get ended() {
+    return session.ended;
+  },
   prompt: async (text) => {
     turn.runs = true;
     try {
@@ -173,7 +176,7 @@ export const adapterBinding = (
           turn.runs ? host.decide(call) : { allow: false, message: "no turn is running" },
       });
       try {
-        const { resume, model, effort, instructions, env } = opening;
+        const { resume, model, effort, instructions, env, signal } = opening;
         const session = await adapter.open(
           {
             path: installed(),
@@ -185,6 +188,7 @@ export const adapterBinding = (
             instructions,
             servers: gateway.servers,
             env,
+            signal,
           },
           {
             emit: host.emit,

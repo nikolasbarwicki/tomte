@@ -212,7 +212,8 @@ export function createToolRules(o: {
         };
       if (!foreign) return ask(name, input, "creates a bot");
     }
-    if (o.only !== undefined && (foreign || !isOwn(name))) return { allow: false, message: o.only };
+    if (o.only !== undefined && (foreign || !(isOwn(name) || o.free?.includes(name))))
+      return { allow: false, message: o.only };
     // Asked about under a name of its own, so that neither a lasting rule nor an Allow for a real tool of that name covers it.
     if (foreign)
       return ask(

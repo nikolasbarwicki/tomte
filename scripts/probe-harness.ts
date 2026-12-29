@@ -144,6 +144,7 @@ await step("what a denial does", () =>
         instructions: "",
         servers: [],
         env: {},
+        signal: new AbortController().signal,
       },
       {
         emit: (e) => void (denied && e.type === "delta" && (after += e.text)),

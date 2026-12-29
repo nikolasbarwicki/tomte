@@ -72,6 +72,19 @@ function must(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(what);
 }
 
+/** Waits until a process is gone. */
+async function gone(pid: number) {
+  for (let i = 0; i < 200; i++) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return;
+    }
+    await Bun.sleep(25);
+  }
+  throw new Error(`process ${pid} is still running`);
+}
+
 const ALLOW = (call: ToolCall): CallDecision => ({ allow: true, input: call.input });
 const DENY = (): CallDecision => ({ allow: false, message: "The user said no." });
 
@@ -466,6 +479,39 @@ export const CONFORMANCE: ConformanceCheck[] = [
         must(!t.isLive, "the thread still counts as live");
         if (rig.fake)
           must(failure.includes("the disk is on fire"), `the failure only says: ${failure}`);
+      }),
+  },
+  {
+    name: "a CLI that exits between turns is started again for the next message",
+    turns: 2,
+    run: (rig) =>
+      withBot(rig, async ({ chat, pid }) => {
+        const t = chat();
+        const ok = () => t.send(prompt(rig, { say: "ok" }, "Reply with exactly one word: ok"));
+        await ok();
+        const first = pid();
+        process.kill(first, "SIGKILL");
+        await gone(first);
+        must((await ok()).text.trim(), "the reply is empty");
+        must(pid() !== first, "no new CLI was started");
+      }),
+  },
+  {
+    name: "a thread closed while its session opens ends the CLI",
+    turns: 0,
+    // On a CLI that never answers.
+    run: (rig) =>
+      withBot({ ...rig, path: join(import.meta.dir, "silent-cli.sh") }, async ({ chat, pid }) => {
+        const t = chat();
+        const turn = t.send("hello").then(
+          () => "went through",
+          (e: Error) => e.message,
+        );
+        for (let i = 0; i < 500 && !(pid() > 0); i++) await Bun.sleep(2);
+        t.close();
+        const end = await turn;
+        must(end === "thread closed while opening", `the turn ended with: ${end}`);
+        await gone(pid());
       }),
   },
   {

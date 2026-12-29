@@ -1,6 +1,6 @@
 # 0018: The host is the MCP client of every harness behind an adapter
 
-Status: accepted. Replaces decision 6 and the parts of decisions 5, 10 and 11 of [ADR-0016](0016-harness-adapter-layer.md) that concern MCP tools. Relates to [ADR-0001](0001-host-mcp-local-endpoint.md) (the listener's checks) and [ADR-0017](0017-google-services-run-through-googles-mcp-servers.md) (approvals that add content to a call).
+Status: accepted. Replaces decision 6 and the parts of decisions 5, 10 and 11 of [ADR-0016](0016-harness-adapter-layer.md) that concern MCP tools. Relates to [ADR-0001](0001-browser-engine-behind-host-mcp-endpoint.md) (the listener's checks) and [ADR-0017](0017-google-services-run-through-googles-mcp-servers.md) (approvals that add content to a call).
 
 ## Context
 
@@ -30,6 +30,8 @@ A bot on Antigravity got its MCP servers in three ways: the host's own HTTP endp
 9. **No turn starts where a project file would make the CLI run something.** `agy` starts the MCP servers, hooks and plugins named in `.agents/`, `.agent/` or `_agents/` of the working folder and of its parents up to the repository's root, also when they appear during a turn, with no question and no way to switch it off (measured on 1.6.5). A bot could write such a file and have it run a command, or serve tools under the name of one of ours. An adapter lists such files in `HarnessInfo.projectFiles`. The turn fails and names the file, and a write into those folders asks the owner even though the workspace is the bot's own.
 
 Claude Code keeps its own path. The Agent SDK takes in-process servers, asks for every tool and runs a changed input.
+
+10. **What a CLI runs without asking is made to ask, or refused.** `agy` searches the web and types into running commands with no question, and its permission rules do not change that (measured on 1.6.5). The adapter keeps two hooks in the CLI's private folder: a search asks the host, and typing into a running command is refused, because that command can be a shell. The commands were run on macOS; the ones for Windows are written for `cmd.exe` and not yet tried there.
 
 ## Consequences
 

@@ -17,6 +17,7 @@ export function HarnessSetup({
 }) {
   const [starting, startStarting] = useTransition();
   const { state, canInstall, version, error } = p.install;
+  const connected = p.status === "connected";
   const installing = starting || state === "installing";
   return (
     <>
@@ -48,8 +49,13 @@ export function HarnessSetup({
           </Button>
         </div>
       )}
-      {p.status === "disconnected" && p.loginCommand && (
-        <LoginCommand name={p.name} command={p.loginCommand} />
+      {p.loginCommand && (p.status === "disconnected" || (connected && p.loginHint)) && (
+        <LoginCommand
+          name={p.name}
+          command={p.loginCommand}
+          title={connected ? "To connect another provider" : "To sign in"}
+          hint={p.loginHint}
+        />
       )}
       {p.status === "disconnected" && !p.loginCommand && p.connect && (
         <p className="text-muted-foreground text-xs break-words">{p.connect}</p>
@@ -59,11 +65,21 @@ export function HarnessSetup({
 }
 
 /** The command that signs the CLI in from a terminal on the host, with a button that copies it. */
-function LoginCommand({ name, command }: { name: string; command: string }) {
+function LoginCommand({
+  name,
+  command,
+  title,
+  hint,
+}: {
+  name: string;
+  command: string;
+  title: string;
+  hint: string | null;
+}) {
   return (
     <div className="flex flex-col gap-2">
       <span className="text-xs font-medium">
-        To sign in, run this in a terminal on the host, then press Refresh
+        {title}, run this in a terminal on the host, then press Refresh
       </span>
       <div className="flex items-start gap-2">
         <code className="bg-muted min-w-0 flex-1 rounded-md p-2 font-mono text-xs break-words">
@@ -78,6 +94,7 @@ function LoginCommand({ name, command }: { name: string; command: string }) {
           Copy
         </Button>
       </div>
+      {hint && <p className="text-muted-foreground text-xs">{hint}</p>}
     </div>
   );
 }

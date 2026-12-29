@@ -323,7 +323,7 @@ async function runCase(c: Case, n: number, env: Env): Promise<Outcome> {
       meter: createUsageMeter(db),
     },
     {
-      role: frontRole(control),
+      role: frontRole(control, true),
       cwd,
       sessionId,
       sessionsDir,

@@ -52,8 +52,8 @@ export function settingsRoutes({
   secrets,
 }: ApiContext): ApiRoutes {
   const card = (id: HarnessId) => {
-    const { name, vendor, notes, connect } = HARNESSES[id];
-    return { id, name, vendor, notes, connect };
+    const { name, vendor, notes, connect, providers } = HARNESSES[id];
+    return { id, name, vendor, notes, connect, loginHint: providers?.hint ?? null };
   };
 
   let checkingClaude = false;
@@ -74,7 +74,7 @@ export function settingsRoutes({
         connect: `Sign in on this page, or run \`${remoteLogin}\` in a terminal on the host.`,
       }),
       ...(!cli && {
-        connect: "Install it here, or put `claude` on the host's PATH and press Refresh.",
+        connect: "Install it here, or put claude on the host's PATH and press Refresh.",
       }),
       access: gateway ? "api_key" : "subscription",
       status: cli ? PROVIDER_STATUS[state] : "disconnected",
@@ -94,6 +94,7 @@ export function settingsRoutes({
 
   const provider = async (id: HarnessId): Promise<ModelProvider> => {
     if (id === "claude") return claudeProvider();
+    const example = HARNESSES[id].providers?.example;
     const { found, ...state } = harnesses.card(id);
     return {
       ...card(id),
@@ -106,7 +107,7 @@ export function settingsRoutes({
       // Null when signing in would not help: the CLI is missing or does not work.
       loginCommand:
         found && state.status !== "failed"
-          ? hostCommand("login", id, "--data-root", dataRoot)
+          ? hostCommand("login", id, ...(example ? [example] : []), "--data-root", dataRoot)
           : null,
     };
   };

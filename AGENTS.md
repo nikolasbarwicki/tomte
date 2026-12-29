@@ -16,7 +16,7 @@ Definition of done: `bun run check` passes, plus relevant smokes when touching U
 - **Coverage floors never drop.** `bun test` always runs with coverage. Never lower `coverageThreshold` in `bunfig.toml` (Bun reads plural keys `lines`/`functions` only; singular keys are silently ignored) or `BASELINE` in `scripts/check-coverage.ts`. Add tests when coverage drops; raise the floors when coverage rises.
 - **Git hooks are the real merge gate.** The private repo has no server-side branch protection. Never pass `--no-verify`. Pre-commit runs `oxfmt`, `oxlint`, and `gitleaks` (requires `brew install gitleaks` on macOS); `commit-msg` enforces Conventional Commits (`commitlint`, body lines ≤ 100 characters); pre-push runs `bun run check` unless it already passed on the files of every pushed commit.
 - **Stale docs.** When documentation and code disagree, follow the code and report or update every mismatch.
-- **Real CLIs spend the user's sign-in.** Use the fakes (`packages/host/src/testing/`) by default. Ask before running real `claude` or `agy`, or a script that does (`bun run eval:loop-routing` runs ~31 sessions; `--dry-run` is free).
+- **Real CLIs spend the user's sign-in.** Use the fakes (`packages/host/src/testing/`) by default. Ask before running real `claude`, `codex`, `agy`, `opencode` or `pi`, or a script that does (`bun run eval:loop-routing` runs ~31 sessions; `--dry-run` is free).
 - **Licensing.** AGPL-3.0-only (ADR-0013). Any new bundled non-npm component needs its license text in `licenses/<name>.txt` and an entry in `NOTICE`.
 - **Deploy kit.** Keep `deploy/README.md` in sync with `deploy/install.sh`, `deploy/tomte.service`, and `packages/host/src/platform/config.ts`. Check changes with `shellcheck deploy/install.sh`, `caddy validate --config deploy/Caddyfile --adapter caddyfile`, and (Linux) `systemd-analyze verify deploy/tomte.service`.
 
@@ -24,7 +24,7 @@ Definition of done: `bun run check` passes, plus relevant smokes when touching U
 
 Read only the file matching the area you touch:
 
-- **Host server, Claude CLI, fakes, Gmail, uploads, update helper, binary**: [`packages/host/AGENTS.md`](packages/host/AGENTS.md)
+- **Host server, agent CLIs, fakes, Gmail, uploads, update helper, binary**: [`packages/host/AGENTS.md`](packages/host/AGENTS.md)
 - **Electron desktop app, WCO title bar, packaging, desktop smokes**: [`packages/desktop/AGENTS.md`](packages/desktop/AGENTS.md)
 - **Web UI, feature slots, WCO CSS, smoke selectors**: [`packages/web/AGENTS.md`](packages/web/AGENTS.md)
 - **Domain terms and architectural decisions**: [`GLOSSARY.md`](GLOSSARY.md) and [`docs/adr/`](docs/adr/) (conventions in [`docs/agents/domain.md`](docs/agents/domain.md))

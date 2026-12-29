@@ -105,6 +105,7 @@ describe("an ACP agent", () => {
         instructions: "",
         servers: [],
         env: {},
+        signal: new AbortController().signal,
       },
       { emit() {}, log() {}, decide: async ({ input }) => ({ allow: true, input }) },
     );

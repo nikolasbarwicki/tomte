@@ -19,7 +19,7 @@ Tomte has no server of its own, no account and no telemetry. Everything it store
 | Hosted MCP servers of the other integrations you connect                                                              | Whatever a bot's tool call sends, plus the provider's OAuth sign-in                                                                                                                                                        | Only for integrations you connect; each tool has an `off`, `ask` or `auto` policy | `integrations/catalog.ts` lists each server's URL      |
 | Websites                                                                                                              | Page requests from the bot's browser                                                                                                                                                                                       | When a bot browses                                                                | `packages/host/src/browser/`                           |
 
-Web search and web fetch tools run inside the Claude CLI, so those requests are the CLI's and Anthropic's, not Tomte's.
+Web search and web fetch tools run inside the agent CLI, so those requests are the CLI's and its provider's, not Tomte's.
 
 ### Installing agent CLIs and the browser
 
@@ -54,30 +54,31 @@ None of these requests carries anything about you or your bots beyond what any H
 - The web UI loads nothing from other sites: its Content Security Policy allows only its own origin (`packages/host/src/ui/serve.ts`).
 - Bots get no claude.ai connectors (`ENABLE_CLAUDEAI_MCP_SERVERS=false`) and none of your own Claude Code settings, hooks or plugins.
 
-### Traffic the Claude CLI and Chrome make on their own
+### Traffic the agent CLIs and Chrome make on their own
 
-Each bot turn is a Claude Code CLI process, and the CLI talks to Anthropic as Anthropic designed it, including any usage reporting Anthropic's defaults enable. Tomte turns off the CLI's self-update for the copy it manages and does not change its other defaults. Anthropic's [data usage documentation](https://docs.anthropic.com/en/docs/claude-code/data-usage) describes what the CLI sends.
+On Claude, each bot turn is a Claude Code CLI process, and the CLI talks to Anthropic as Anthropic designed it, including any usage reporting Anthropic's defaults enable. Tomte turns off the CLI's self-update for the copy it manages and does not change its other defaults. Anthropic's [data usage documentation](https://docs.anthropic.com/en/docs/claude-code/data-usage) describes what the CLI sends. Other harnesses talk to their own provider in the same way, under their CLI's defaults.
 
 Chrome for Testing, the browser bots use, may make background requests of its own to Google. Tomte has not checked or turned these off.
 
 ## Where your data lives
 
-| Data                                                                                     | macOS                                          | Windows                   | Linux desktop                                   | Linux server                                                                            |
-| ---------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Data root: the database (`tomte.db`), each bot's folder, files, memory and browser state | `~/Library/Application Support/tomte`          | `%APPDATA%\tomte`         | `$XDG_DATA_HOME/tomte` (`~/.local/share/tomte`) | `/var/lib/tomte`                                                                        |
-| Secrets: integration tokens, the Telegram token, event tokens                            | The login keychain                             | The OS credential store   | The OS secret service                           | `secrets.enc` in the data root, its key in `/etc/credstore.encrypted/tomte.secrets-key` |
-| Claude sign-in                                                                           | Managed by the Claude CLI (the login keychain) | Managed by the Claude CLI | Managed by the Claude CLI                       | `claude/` in the data root                                                              |
-| Desktop app settings, connection profiles and logs                                       | `~/Library/Application Support/Tomte Desktop`  | `%APPDATA%\Tomte Desktop` | `~/.config/Tomte Desktop`                       | Not used                                                                                |
+| Data                                                                                     | macOS                                          | Windows                              | Linux desktop                                   | Linux server                                                                            |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------ | ----------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Data root: the database (`tomte.db`), each bot's folder, files, memory and browser state | `~/Library/Application Support/tomte`          | `%APPDATA%\tomte`                    | `$XDG_DATA_HOME/tomte` (`~/.local/share/tomte`) | `/var/lib/tomte`                                                                        |
+| Secrets: integration tokens, the Telegram token, event tokens                            | The login keychain                             | The OS credential store              | The OS secret service                           | `secrets.enc` in the data root, its key in `/etc/credstore.encrypted/tomte.secrets-key` |
+| Claude sign-in                                                                           | Managed by the Claude CLI (the login keychain) | Managed by the Claude CLI            | Managed by the Claude CLI                       | `claude/` in the data root                                                              |
+| Other harnesses' sign-ins (Antigravity's is in the OS keyring)                           | `harness/<id>/home` in the data root           | `harness/<id>/home` in the data root | `harness/<id>/home` in the data root            | Not used                                                                                |
+| Desktop app settings, connection profiles and logs                                       | `~/Library/Application Support/Tomte Desktop`  | `%APPDATA%\Tomte Desktop`            | `~/.config/Tomte Desktop`                       | Not used                                                                                |
 
 `--data-root` (or `TOMTE_DATA_ROOT`) moves the data root. The server paths come from the [deploy kit](../deploy/README.md).
 
 ### Data from Google
 
-The host calls Google's servers itself. The Google sign-in stays in the secrets store and never reaches the Claude CLI. What a tool returns goes to the bot, and so to Anthropic or your custom provider.
+The host calls Google's servers itself. The Google sign-in stays in the secrets store and never reaches the agent CLI. What a tool returns goes to the bot, and so to the provider behind the bot's harness.
 
 Tomte keeps this data on your machine:
 
-- **Tool results**, such as the text of a mail, are part of the bot's session history, which the Claude CLI writes. On a server that is `claude/` in the data root. Elsewhere it is the CLI's own folder, `~/.claude` unless `CLAUDE_CONFIG_DIR` names another.
+- **Tool results**, such as the text of a mail, are part of the bot's session history, which the Claude CLI writes. On a server that is `claude/` in the data root. Elsewhere it is the CLI's own folder, `~/.claude` unless `CLAUDE_CONFIG_DIR` names another. For a bot on another harness it is `bots/<id>/sessions/` and the CLI's private folder `harness/<id>/home`, both in the data root.
 - **Approvals** are rows in the database. A row holds the input you were shown. For a draft that is its whole content. For a reply it includes the original message's sender, recipients, subject, date and attachment names, and for a forward also its text and HTML. For Google's own approval it also holds Google's message and the `requestState` that Google wants back. The rows stay after you answer and are deleted with the bot.
 - **Memory and files** hold whatever a bot writes there.
 
@@ -87,4 +88,4 @@ The host's log holds the service, the tool and the outcome of each Google call, 
 
 ## Removing it
 
-Deleting the folders above removes everything Tomte stored. The bots' session history on a computer that is not a server is in the Claude CLI's folder (see [Data from Google](#data-from-google)), together with your own Claude Code sessions. The [README](../README.md#uninstall) lists the steps for each platform.
+Deleting the folders above removes everything Tomte stored. The session history of Claude bots on a computer that is not a server is in the Claude CLI's folder (see [Data from Google](#data-from-google)), together with your own Claude Code sessions. Antigravity's sign-in stays in the operating system's keyring. The [README](../README.md#uninstall) lists the steps for each platform.

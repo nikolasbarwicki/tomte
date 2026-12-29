@@ -16,6 +16,7 @@ import {
   setProfile,
   writeBotOrder,
 } from "../../bots/index.ts";
+import { HARNESSES, noBrowser } from "../../harness/index.ts";
 import { json } from "../http.ts";
 import { NoHarness } from "../new-bot.ts";
 import type { ApiContext, ApiRoutes } from "./context.ts";
@@ -104,6 +105,8 @@ export function botRoutes({
       const { botId, enabled } = parse(BrowserEnabled);
       const bot = getBot(dataRoot, botId);
       if (!bot) return json(res, { error: "no such bot" }, 404);
+      const { name, traits } = HARNESSES[bot.harness];
+      if (enabled && !traits.confinesShell) return json(res, { error: noBrowser(name) }, 409);
       const engine = browser.status();
       if (enabled && engine.status === "unavailable")
         return json(res, { error: engine.reason }, 409);

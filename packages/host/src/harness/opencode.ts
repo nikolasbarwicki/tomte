@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { basename, join, resolve } from "node:path";
 
@@ -10,6 +10,7 @@ import { openAcpSession, probeAcp } from "./acp-session.ts";
 import { acpMcpServers, type AcpProfile, type AcpToolCall } from "./acp.ts";
 import { adapterEnv } from "./adapter-env.ts";
 import type { HarnessAdapter, SessionSpec } from "./adapter.ts";
+import { writeAtomic } from "./home.ts";
 import { OPENCODE_PROVIDER_ENV, PROVIDER_ENV } from "./provider-env.ts";
 import type { ToolCall } from "./session.ts";
 
@@ -66,7 +67,8 @@ export function opencodeTool(call: AcpToolCall, cwd: string): ToolCall {
     case "write":
     case "edit": {
       const { path: _, ...change } = input;
-      if (path !== undefined) return { name: "Write", input: { file_path: path, ...change } };
+      // Last, as the model could send a `file_path` of its own.
+      if (path !== undefined) return { name: "Write", input: { ...change, file_path: path } };
       break;
     }
     case "websearch":
@@ -140,11 +142,7 @@ function shell(home: string): string | undefined {
     "",
   ].join("\n");
   // Every session runs its commands through this one, and a bot's shell can change it.
-  if (contentOf(file) !== script) {
-    const part = `${file}.${randomUUID()}`;
-    writeFileSync(part, script, { mode: 0o755 });
-    renameSync(part, file);
-  }
+  if (contentOf(file) !== script) writeAtomic(file, script, 0o755);
   return file;
 }
 
@@ -232,6 +230,8 @@ export const opencode: HarnessAdapter & { id: "opencode" } = {
   vendor: "Anomaly",
   traits: {
     confinesShell: false,
+    searchesWeb: true,
+    reportsPlanLimits: false,
     mcpCallLimitMs: null,
     denial: "ends-turn",
   },
@@ -260,8 +260,8 @@ export const opencode: HarnessAdapter & { id: "opencode" } = {
     terms:
       "Each provider's own terms apply. A Claude plan cannot be used here: Anthropic does not let other apps offer it.",
   },
-  connect:
-    "Install OpenCode. Its free models work at once; run `opencode auth login` with the command shown here to connect a provider.",
+  connect: "Install OpenCode. Its free models work at once.",
+  providers: { hint: "It asks which provider to connect. Run it again for another." },
   probe: (o) => probeAcp(profile, o),
   open: (spec, host) => openAcpSession(profile, spec, host),
 };

@@ -34,7 +34,7 @@ export interface AcpProfile {
   name: string;
   /** The launch arguments, given the harness's private configuration folder. */
   args(home: string): string[];
-  /** Removes what someone but Tomte left in the private folder that would change a session; called before each prompt too. */
+  /** Puts the private folder in order: what someone but Tomte left there could change a session. Called before each prompt too. */
   tidy?(home: string): void;
   /** The only version whose way of asking the adapter was written for; any other is refused. */
   onlyVersion?: string;
@@ -221,6 +221,10 @@ export class AcpClient {
   /** Who decides the agent's permission requests; every request is rejected until one is set. */
   onPermission(decide: (sessionId: string, call: AcpToolCall) => Promise<AcpPermission>) {
     this.permission = decide;
+  }
+
+  get ended() {
+    return this.rpc.ended;
   }
 
   /** Stops the agent; pending requests reject. */

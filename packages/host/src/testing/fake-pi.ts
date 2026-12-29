@@ -59,6 +59,11 @@ const MODELS = [
     : []),
 ];
 
+if (argv[0] === "auth" && argv[1] === "login") {
+  if (argv[2]) console.log(`signed in to ${argv[2]}`);
+  else console.error("Usage: pi auth login <provider> [--api-key] [--no-browser]");
+  process.exit(argv[2] ? 0 : 1);
+}
 if (argv[0] === "auth") {
   const type = accounts.anthropic;
   console.log(
