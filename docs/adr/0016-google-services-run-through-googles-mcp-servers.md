@@ -54,10 +54,10 @@ Gmail, Google Calendar, Drive, Docs and Sheets run on Google's hosted MCP server
 
 ## Evaluation
 
-Every automated test uses the loopback fake in `testing/fake-google.ts` and `testing/fake-google-mcp.ts`. On 2026-12-29 the live servers answered `tools/list`, which needs no sign-in. No call has been made with a signed-in Google account. These checks are pending (owner):
+Every automated test uses the loopback fake in `testing/fake-google.ts` and `testing/fake-google-mcp.ts`. On 2026-12-29 the live servers answered `tools/list`, which needs no sign-in. On the same day the owner connected Gmail and Calendar with a real account: `list_labels`, `search_threads` and `list_calendars` answered, and one `send_message` ran after Tomte's approval, without a request from Google. Google's own approval has not been seen live, and Drive, Docs and Sheets have not been connected. These checks are pending (owner):
 
 - A Personal mode client gets a refresh token, and the token still works after eight days.
-- A send to a second address asks for Google's approval and arrives once after Allow once. A send to the owner's own address shows whether Google skips its card.
+- A send to a second address asks for Google's approval and arrives once after Allow once. Sending with a known recipient shows when Google skips its request.
 - `get_draft` refuses `RAW` for a draft with an attachment and answers it for one without. If it does not, sends by draft id must go.
 - `read_doc` and `get_spreadsheet` with an id that does not exist answer with something other than 401, 403, 408, 429, a 5xx or a JSON-RPC error that refuses the caller. If they do not, Docs and Sheets cannot connect, and their check must change.
 - Drive's `trash_file`, `share_file` and `update_file` with the scopes Tomte asks for, `drive.readonly` and `drive.file`. They probably work only on files that Tomte created.

@@ -1,6 +1,6 @@
 # Google group: Gmail, Calendar, Drive, Docs, Sheets
 
-Checked on 2026-12-29 against Google's guides and an unauthenticated `tools/list` answer from each server. No call was made with a signed-in Google account. **[V]** marks a fact read in a source, **[I]** an inference.
+Checked on 2026-12-29 against Google's guides and an unauthenticated `tools/list` answer from each server. No fact here comes from a call with a signed-in Google account. **[V]** marks a fact read in a source, **[I]** an inference.
 
 All five services run on Google's hosted MCP servers. The host is the MCP client and gives the Claude CLI an in-process server for each (`packages/host/src/integrations/google/`, [ADR 0016](../../adr/0016-google-services-run-through-googles-mcp-servers.md)). The earlier sign-in research is in [google-oauth-research.md](../google-oauth-research.md).
 

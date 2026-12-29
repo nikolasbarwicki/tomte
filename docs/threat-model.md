@@ -101,7 +101,7 @@ What this does not stop:
 - What a bot has read can leave through any other tool you set to `auto`, or in a request you approve without reading it.
 - A write tool that you set to `auto` or always allow runs without Tomte's card. Google may still ask, but it lets most changes that affect only you run.
 
-None of this has been tried against a signed-in Google account or with a real injection attempt.
+With a real Google account, only a mail search, one approved send and the list of calendars have been tried. Google's own approval request has not been seen live, and no real injection attempt has been made.
 
 ## Known gaps
 
