@@ -50,7 +50,7 @@ import { BOT_COLUMN, HandoffLine, MessageMeta, Steps } from "./activity.tsx";
 import { answer, answerWait, cancelSend } from "./api.ts";
 import { EXTERNAL_ICONS } from "./external-icons.ts";
 import { bindMentions } from "./mentions.ts";
-import { approvalAnswerLabel, approvalButtons, cardElementId } from "./model.ts";
+import { approvalAnswerLabel, approvalButtons, cardElementId, recipientsLine } from "./model.ts";
 import { Scroller, ScrollerItem } from "./scroller.tsx";
 import type { ToolItem } from "./tool-view.ts";
 import { UntrustedMarkdown } from "./untrusted-markdown.tsx";
@@ -634,6 +634,12 @@ function AskCard({ item }: { item: Extract<Item, { kind: "ask" }> }) {
 const requestContent = (open: boolean, cap: string) =>
   cn("bg-muted/60 w-full overflow-auto rounded-md p-3", !open && cap);
 
+/** Who gets what an open card would send, right above its buttons: a long card opens at its end, with the recipients in its input off screen. */
+function Recipients({ input }: { input: string }) {
+  const line = recipientsLine(input);
+  return line === undefined ? null : <p className="text-xs">{line}</p>;
+}
+
 /** Google's own approval request for a call: its question and message, then the call as Google would run it. */
 export function GoogleConfirmationCard({
   item,
@@ -678,6 +684,7 @@ export function GoogleConfirmationCard({
           {item.input}
         </pre>
       </details>
+      {item.answer === undefined && <Recipients input={item.input} />}
     </Request>
   );
 }
@@ -726,6 +733,7 @@ function ApproveCard({ item }: { item: Extract<Item, { kind: "approve" }> }) {
           onChange={(e) => setNote(e.target.value)}
         />
       )}
+      {open && <Recipients input={item.input} />}
     </Request>
   );
 }

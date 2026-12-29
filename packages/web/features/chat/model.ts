@@ -164,6 +164,40 @@ export function approvalAnswerLabel(answer: string): string {
   }
 }
 
+const RECIPIENT_FIELDS = [
+  ["to", "To"],
+  ["cc", "Cc"],
+  ["bcc", "Bcc"],
+] as const;
+
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
+const fieldsOf = (v: unknown): Record<string, unknown> =>
+  typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
+
+/**
+ * Who gets what a call sends, in one line, such as `To: a@example.test · Bcc: b@example.test`: from the card's input, a call's arguments
+ * as JSON, and from the content of a saved draft, which the host puts under `expected`. The people of the message a reply is about
+ * (`original`) are not among them. Undefined when the input names nobody.
+ */
+export function recipientsLine(input: string): string | undefined {
+  const call = fieldsOf(parseJson(input));
+  const sources = [call, fieldsOf(call.expected)];
+  const parts = RECIPIENT_FIELDS.flatMap(([field, label]) => {
+    const names = sources
+      .flatMap((s) => s[field] ?? [])
+      .filter((v): v is string => typeof v === "string" && v.trim() !== "");
+    return names.length ? [`${label}: ${names.join(", ")}`] : [];
+  });
+  return parts.length ? parts.join(" · ") : undefined;
+}
+
 export type ApprovalButton = WaitAction & {
   /** The card's main button, the one the host listed first. */
   main: boolean;

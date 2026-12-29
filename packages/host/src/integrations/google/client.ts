@@ -62,7 +62,13 @@ const MISSING_SCOPE = new Set([
   "insufficientPermissions",
 ]);
 
-/** A failure of a Google call. `message` and `detail` are safe to show a bot; `status` is 0 when no answer came. */
+/** The codes of a JSON-RPC error that refuse the caller: HTTP's 401 and 403, and gRPC's PERMISSION_DENIED and UNAUTHENTICATED. */
+const RPC_CALLER_REFUSED = new Set([401, 403, 7, 16]);
+
+/**
+ * A failure of a Google call. `message` and `detail` are safe to show a bot. `status` is 0 when no answer came; for a JSON-RPC error over
+ * HTTP 200 it is the client's own, 400 when nothing can have run and else 500.
+ */
 export class GoogleError extends Error {
   /** The call failed before it was sent, so Google never saw it or the approval it carried. */
   readonly unsent: boolean = false;
@@ -76,8 +82,20 @@ export class GoogleError extends Error {
     readonly detail?: string,
     /** Google answered this call itself with INVALID_ARGUMENT. Other failures can have status 400 too. */
     readonly invalidArgument = false,
+    /** The code of a JSON-RPC error that came over HTTP 200. Undefined for a failure of HTTP, of the network or of the tool. */
+    readonly rpcCode?: number,
   ) {
     super(message);
+  }
+
+  /** Google refused the caller: the token, its scopes or the client. */
+  get callerRefused(): boolean {
+    return (
+      this.status === 401 ||
+      this.status === 403 ||
+      (this.rpcCode !== undefined && RPC_CALLER_REFUSED.has(this.rpcCode)) ||
+      (this.reason !== undefined && MISSING_SCOPE.has(this.reason))
+    );
   }
 
   /** The sign-in itself is the problem: the token was rejected, or the grant lacks a scope a tool needs. Only a new sign-in helps. */
@@ -227,6 +245,7 @@ async function readExchange(service: GoogleService, res: Response): Promise<Exch
       reason,
       body?.message ? safeGoogleText(body.message) : undefined,
       body?.code === ProtocolErrorCode.InvalidParams || (body?.code ?? status) === 400,
+      res.ok ? answer?.error?.code : undefined,
     ),
   };
 }
@@ -241,6 +260,8 @@ class NotRun extends GoogleError {
         : `${cause.message}; nothing was run`,
       cause.reason,
       cause.detail,
+      undefined,
+      cause.rpcCode,
     );
   }
 }
@@ -312,6 +333,8 @@ const unsure = (e: GoogleError) =>
         `${e.message}. The action may have happened; check before trying again`,
         e.reason,
         e.detail,
+        undefined,
+        e.rpcCode,
       );
 
 /**

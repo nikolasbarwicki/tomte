@@ -50,6 +50,26 @@ test("what Markdown would hide is shown as it was written", () => {
     expect(html).toContain(shown);
 });
 
+test("the card of a Google confirmation names the recipients between the input and the buttons, only while it is open", () => {
+  const card = (answer?: string) =>
+    renderToStaticMarkup(
+      <GoogleConfirmationCard
+        item={{
+          kind: "google_confirmation",
+          id: "w1",
+          tool: "mcp__gmail__send_message",
+          question: "Send this mail?",
+          message: "Send it?",
+          input: JSON.stringify({ draftId: "r1", expected: { to: ["a@example.test"] } }),
+          actions: [{ id: "allow", label: "Allow once" }],
+          ...(answer !== undefined && { answer }),
+        }}
+      />,
+    );
+  expect(card()).toMatch(/<\/details>.*To: a@example\.test.*Allow once/s);
+  expect(card("allow")).not.toContain("To: a@example.test");
+});
+
 test("the card of a Google confirmation shows the call's input without a click", () => {
   const html = renderToStaticMarkup(
     <GoogleConfirmationCard

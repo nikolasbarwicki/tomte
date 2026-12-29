@@ -548,7 +548,7 @@ export const IntegrationTool = z.object({
   readOnly: z.boolean(),
   destructive: z.boolean(),
   policy: ToolPolicy,
-  /** Computed from the built-in integration's definition, never stored: a locked tool always asks, so its policy is Ask or Off. */
+  /** Computed from the Google service's tool table, never stored: a locked tool always asks, so its policy is Ask or Off. */
   locked: z.boolean(),
   lastSeen: z.number(),
 });

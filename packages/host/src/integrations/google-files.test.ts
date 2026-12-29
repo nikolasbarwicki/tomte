@@ -174,6 +174,10 @@ describe.each([
       ["a tool error without a code", toolError()],
       ["HTTP 404", { status: 404, body: { error: { code: 404, message: NOT_FOUND } } }],
       ["an invalid argument", { rpcError: { code: -32602, message: "Invalid id" } }],
+      ...[404, 5, -32000, -32603, -32002].map((code): [string, FakeMcpAnswer] => [
+        `JSON-RPC error ${code}`,
+        { rpcError: { code, message: NOT_FOUND } },
+      ]),
     ])("%s proves the sign-in", async (_name, answer) => {
       google.mcp.answer(tool, answer);
       expect(await signIn(service)).toMatchObject({ state: "connected", error: null });
@@ -192,6 +196,24 @@ describe.each([
       ["HTTP 401", tool, { status: 401 }, "rejected the sign-in"],
       ["HTTP 403", tool, { status: 403, body: { error: denied } }, denied.message],
       ["a tool error with code 403", tool, toolError(denied), "(403)"],
+      ...[401, 403, 7, 16].map((code): [string, string, FakeMcpAnswer, string] => [
+        `JSON-RPC error ${code}`,
+        tool,
+        { rpcError: { ...denied, code } },
+        denied.message,
+      ]),
+      [
+        "a JSON-RPC error about a missing scope",
+        tool,
+        {
+          rpcError: {
+            code: -32603,
+            message: "Request had insufficient authentication scopes.",
+            details: [{ reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT" }],
+          },
+        },
+        "insufficient authentication scopes",
+      ],
       [
         "a block by the administrator",
         tool,

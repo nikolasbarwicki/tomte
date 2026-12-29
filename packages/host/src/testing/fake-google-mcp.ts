@@ -22,7 +22,7 @@ const PROTOCOL_VERSION = "2026-07-28";
 export type FakeMcpAnswer =
   /** A plain HTTP answer. */
   | { status: number; body?: unknown; headers?: Record<string, string> }
-  | { rpcError: { code: number; message: string } }
+  | { rpcError: { code: number; message: string; details?: object[] } }
   /** The tool result, over an event stream when `stream` is set. */
   | { result: object; stream?: boolean }
   /** The tool runs, and then its answer never comes: the stream ends, the connection breaks, or nothing happens at all. */

@@ -9,6 +9,7 @@ import {
   approvalButtons,
   needsYouItems,
   needsYouRows,
+  recipientsLine,
   rowLabels,
 } from "./model.ts";
 
@@ -164,6 +165,35 @@ test("an approval card's buttons come from the host's actions, the first is the 
     { id: "allow_always", label: "Always allow for this bot", main: false, takesNote: false },
     { id: "deny", label: "Deny", main: false, takesNote: true },
   ]);
+});
+
+test.each<[string, unknown, string | undefined]>([
+  [
+    "a new mail, Bcc included",
+    { to: ["a@example.test", "d@example.test"], cc: ["b@example.test"], bcc: ["c@example.test"] },
+    "To: a@example.test, d@example.test · Cc: b@example.test · Bcc: c@example.test",
+  ],
+  ["only a Bcc", { bcc: ["c@example.test"], body: "Hi" }, "Bcc: c@example.test"],
+  ["an address that is no list", { to: "a@example.test" }, "To: a@example.test"],
+  [
+    "a saved draft",
+    { draftId: "r1", expected: { to: ["a@example.test"], bcc: ["c@example.test"] } },
+    "To: a@example.test · Bcc: c@example.test",
+  ],
+  [
+    "a reply, without the people of the message it is about",
+    { to: ["a@example.test"], original: { to: ["me@example.test"], cc: ["x@example.test"] } },
+    "To: a@example.test",
+  ],
+  ["empty fields", { to: [], cc: "", bcc: [" "] }, undefined],
+  ["a call without recipients", { summary: "Lunch", expected: "text" }, undefined],
+  ["an input that is no object", null, undefined],
+])("the recipients of %s", (_name, input, line) => {
+  expect(recipientsLine(JSON.stringify(input, null, 2))).toBe(line);
+});
+
+test("an input that is not JSON has no recipients line", () => {
+  expect(recipientsLine('{"to": ["a@example.test"')).toBeUndefined();
 });
 
 test("an answered approval card reads Allowed, Always allowed or Denied, and the host's words otherwise", () => {
