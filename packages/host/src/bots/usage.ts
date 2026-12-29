@@ -2,14 +2,7 @@ import type { Database } from "bun:sqlite";
 
 import type { SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 
-/** What one turn used: the difference between the session's cumulative totals before and after it. `costUsd` is an estimate at API prices. */
-export interface TurnUsage {
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheCreationTokens: number;
-  costUsd: number;
-}
+import type { TurnUsage } from "../harness/index.ts";
 
 /**
  * Sees every result message of every thread; returns the turn's usage, or null when the turn's own share cannot be known. `botId` is
@@ -71,7 +64,7 @@ export function createUsageMeter(db: Database, now: () => number = Date.now): Us
       const models = Object.values(result.modelUsage ?? {});
       const sum = (pick: (m: (typeof models)[number]) => number | undefined) =>
         models.reduce((n, m) => n + (pick(m) ?? 0), 0);
-      const total: TurnUsage = {
+      const total = {
         inputTokens: sum((m) => m.inputTokens),
         outputTokens: sum((m) => m.outputTokens),
         cacheReadTokens: sum((m) => m.cacheReadInputTokens),

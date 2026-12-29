@@ -29,12 +29,11 @@ import {
   watchFiles,
   type BotThread,
   type ThreadEnv,
-  type TurnEvent,
   type TurnResult,
 } from "../bots/index.ts";
 import type { Events, ExternalRow } from "../events/index.ts";
 import type { Handoffs, Mention } from "../handoffs/index.ts";
-import type { HarnessCatalogSource, HostServersSource } from "../harness/index.ts";
+import type { HarnessCatalogSource, HostServersSource, TurnEvent } from "../harness/index.ts";
 import { openFront, type FrontSession, type LoopStore } from "../loop/index.ts";
 import { parkingDelegate, type Executor, type ParkingWaits } from "../routines/index.ts";
 import type { RunGate } from "../upkeep/index.ts";
@@ -665,17 +664,17 @@ export function createChats(deps: ChatsDeps): Chats {
         deps.waits.consumeApproval(c.bot.id, tool, input) ||
         deps.waits.admitConfirmed(c.bot.id, tool, input)
       )
-        return { behavior: "allow", updatedInput: input };
+        return { allow: true, input };
       const { wait, text } = await waitFor(c, {
         kind: "tool_approval",
         payload: { tool, input, canonical: canonicalInput(input), reason },
         actions: approvalActions(tool, deps.integrations.locked(tool)),
       });
-      if (isApproved(wait.outcome)) return { behavior: "allow", updatedInput: input };
+      if (isApproved(wait.outcome)) return { allow: true, input };
       // A denial the user made keeps its short wording; a cancelled or expired wait says why.
       const declined = wait.state === "answered";
       return {
-        behavior: "deny",
+        allow: false,
         message: declined ? `user declined${wait.note ? `: ${wait.note}` : ""}` : text,
       };
     },

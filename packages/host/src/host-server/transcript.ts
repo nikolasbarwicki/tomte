@@ -1,6 +1,5 @@
 import type { Database } from "bun:sqlite";
 
-import { getSessionInfo } from "@anthropic-ai/claude-agent-sdk";
 import { RunTrigger, type Bot, type LastMessage, type ServerEvent } from "@tomte/contract/events";
 import { z } from "zod";
 
@@ -170,12 +169,12 @@ export function createTranscripts({
       for (const bot of listBots(dataRoot)) {
         if (getActivity(db, bot.id)) continue;
         for (const id of [...bot.sessions].reverse()) {
-          const info = await getSessionInfo(id, { dir: cwd });
-          if (!info) continue;
           let last: LastMessage | undefined;
+          let at = bot.lastActive;
           for (const e of await replay(id, bot.id)) {
-            if (e.type === "user") last = { from: "user", text: e.text, at: info.lastModified };
-            if (e.type === "delta") last = { from: "bot", text: e.text, at: info.lastModified };
+            if ("at" in e && typeof e.at === "number") ({ at } = e);
+            if (e.type === "user") last = { from: "user", text: e.text, at };
+            if (e.type === "delta") last = { from: "bot", text: e.text, at };
           }
           if (!last) continue;
           recordMessage(db, bot.id, last);

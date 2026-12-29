@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 
 import { Schedule, type RoutineRun, type RunStatus, type RunTrigger } from "@tomte/contract/events";
 
-import type { TurnUsage } from "../bots/index.ts";
+import type { TurnUsage } from "../harness/index.ts";
 
 /** A routine as stored; `Routine` adds the fields derived at read time. */
 export type RoutineRecord = {
@@ -237,16 +237,16 @@ export function finishRun(
   );
 }
 
-/** Adds one turn's usage to the run's: a run that parks and resumes has several turns. Unknown (null) turns add nothing. */
+/** Adds one turn's usage to the run's: a run that parks and resumes has several turns. Unknown (null) turns add nothing, and neither does an unknown price. */
 export function addRunUsage(db: Database, id: string, u: TurnUsage) {
   db.query(
     `UPDATE routine_runs SET
-       input_tokens = COALESCE(input_tokens, 0) + ?,
-       output_tokens = COALESCE(output_tokens, 0) + ?,
-       cache_read_tokens = COALESCE(cache_read_tokens, 0) + ?,
-       cache_creation_tokens = COALESCE(cache_creation_tokens, 0) + ?,
-       total_cost_usd = COALESCE(total_cost_usd, 0) + ?
-     WHERE id = ?`,
+       input_tokens = COALESCE(input_tokens, 0) + ?1,
+       output_tokens = COALESCE(output_tokens, 0) + ?2,
+       cache_read_tokens = COALESCE(cache_read_tokens, 0) + ?3,
+       cache_creation_tokens = COALESCE(cache_creation_tokens, 0) + ?4,
+       total_cost_usd = COALESCE(total_cost_usd + ?5, total_cost_usd, ?5)
+     WHERE id = ?6`,
   ).run(u.inputTokens, u.outputTokens, u.cacheReadTokens, u.cacheCreationTokens, u.costUsd, id);
 }
 

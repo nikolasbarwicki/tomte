@@ -1,6 +1,12 @@
-import type { ClaudeAccess, HostServersSource, ResolvedCli } from "../harness/index.ts";
+import type {
+  ClaudeAccess,
+  HostServersSource,
+  ResolvedCli,
+  TurnEvent,
+  TurnUsage,
+} from "../harness/index.ts";
 import type { IntegrationsSource } from "../integrations/index.ts";
-import type { TurnUsage, UsageMeter } from "./usage.ts";
+import type { UsageMeter } from "./usage.ts";
 
 /** What every bot thread the host opens shares, whether in a chat or in a headless routine run. */
 export interface ThreadEnv {
@@ -26,14 +32,6 @@ export interface ThreadEnv {
   /** Sees every result of every thread, to tell each turn's usage from the session's running totals. */
   meter: UsageMeter;
 }
-
-/** What a turn shows while it runs: a new block of text and its pieces, a tool call, a compaction of the context. */
-export type TurnEvent =
-  | { type: "text_start" }
-  | { type: "delta"; text: string }
-  /** `input` is the call's input as JSON. */
-  | { type: "tool"; name: string; input: string }
-  | { type: "compacted"; trigger: "manual" | "auto"; preTokens: number };
 
 export interface TurnResult {
   text: string;

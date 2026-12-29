@@ -20,20 +20,21 @@ export {
 } from "./claude-access.ts";
 export { authCommand, installManagedCli, isMusl, resolveCli, type ResolvedCli } from "./cli.ts";
 export { spawnOptions } from "./spawn.ts";
-export {
-  AcpClient,
-  AcpConfigResult,
-  AcpError,
-  AcpPromptResult,
-  AcpSession,
-  acpMcpServers,
-  optionOf,
-  type AcpConfigOption,
-  type AcpProfile,
-} from "./acp.ts";
+export type { AcpProfile } from "./acp.ts";
+export { openAcpSession } from "./acp-session.ts";
 export { antigravityProfile, antigravityVersion, resolveAntigravity } from "./antigravity.ts";
 export { harnessHome } from "./home.ts";
-export { bridgeMcpServers, type McpBridge } from "./mcp-bridge.ts";
+export {
+  addUsage,
+  type CallDecision,
+  type HarnessSession,
+  type HarnessTraits,
+  type SessionHost,
+  type ToolCall,
+  type TurnEnd,
+  type TurnEvent,
+  type TurnUsage,
+} from "./session.ts";
 export { createHarnessCatalogs, type HarnessCatalogSource } from "./catalogs.ts";
 
 /** The host servers one live harness session may use; `release` revokes their tokens when the session closes. */

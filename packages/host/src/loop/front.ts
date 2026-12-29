@@ -14,9 +14,10 @@ import type { MemoryScope } from "@tomte/contract/events";
 import {
   Inbox,
   MEMORY_INSTRUCTIONS,
-  createCanUseTool,
+  createToolRules,
   createHostMcpServer,
   memorySections,
+  permissionResult,
   type HostDelegate,
   type MemoryPaths,
   type UsageMeter,
@@ -74,7 +75,7 @@ export interface FrontOptions {
   env?: () => Promise<Record<string, string>>;
   idleMs?: number;
   approveAll?: boolean;
-  /** Whether the owner always allows the bot a tool; see `createCanUseTool`. */
+  /** Whether the owner always allows the bot a tool; see `createToolRules`. */
   allows?: (tool: string) => boolean;
   delegate: HostDelegate;
   log?: (line: string) => void;
@@ -121,7 +122,7 @@ type Live = {
 };
 
 /**
- * One long-lived Claude Code session per background-tasks bot. Shaped like `Thread`, but a pump consumes the query's messages for
+ * One long-lived Claude Code session per background-tasks bot. Like a bot thread, but a pump consumes the query's messages for
  * the session's whole life instead of one turn at a time, and messages are pushed as they come: `priority: "next"` makes the
  * CLI take a message mid-turn instead of waiting for the turn to end.
  */
@@ -155,7 +156,7 @@ export class FrontSession {
     this.log = o.log ?? ((l) => console.error(l));
     const roots = [resolve(o.cwd), resolve(o.files)];
     const rules = (delegate: HostDelegate) =>
-      createCanUseTool({
+      createToolRules({
         cwd: o.cwd,
         roots,
         integrations: o.integrations,
@@ -166,10 +167,12 @@ export class FrontSession {
     const own = rules(o.delegate);
     // Nobody answers a permission prompt for an agent's web research or for the front's own agent calls, so those never ask. Every
     // other call follows Tomte's rules, and an agent's card says which task it is for.
-    this.canUseTool = (name, input, options) =>
-      PRE_APPROVED.includes(name)
-        ? Promise.resolve({ behavior: "allow", updatedInput: input })
-        : (options.agentID ? rules(this.delegateFor(options.agentID)) : own)(name, input, options);
+    this.canUseTool = async (name, input, { agentID }) =>
+      permissionResult(
+        PRE_APPROVED.includes(name)
+          ? { allow: true, input }
+          : await (agentID ? rules(this.delegateFor(agentID)) : own)({ name, input }),
+      );
   }
 
   /** The user's delegate, worded for the task an agent works on, so a card that waits on its answer says whose it is. */

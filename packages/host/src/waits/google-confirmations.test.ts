@@ -50,7 +50,7 @@ test("of two identical calls made before either ran, one passes and the other ge
   allow("a");
   const { approve } = parkingDelegate(waits, BOT, () => false);
   const both = await Promise.all([approve(TOOL, INPUT, "r"), approve(TOOL, INPUT, "r")]);
-  expect(both.map((r) => r?.behavior)).toEqual(["allow", "deny"]);
+  expect(both.map((r) => r.allow)).toEqual([true, false]);
   expect(waits.list(BOT).map((w) => w.kind)).toEqual(["tool_approval"]);
   expect(take()?.requestState).toBe("a");
 });

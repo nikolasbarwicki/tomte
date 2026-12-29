@@ -1,24 +1,18 @@
 import { describe, expect, test } from "bun:test";
 
-import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
-
-import { createCanUseTool, type HostDelegate } from "./session-kit.ts";
+import { createToolRules, type HostDelegate } from "./session-kit.ts";
 
 const asked: string[] = [];
 const delegate: HostDelegate = {
   askUser: () => Promise.reject(new Error("not asked")),
   approve: async (name) => {
     asked.push(name);
-    return { behavior: "deny", message: "asked" };
+    return { allow: false, message: "asked" };
   },
 };
 
 const decide = (name: string) =>
-  createCanUseTool({ cwd: "/work", roots: ["/work"], delegate })(name, {}, {
-    signal: new AbortController().signal,
-    toolUseID: "tu",
-    requestId: "r",
-  } satisfies Parameters<CanUseTool>[2]);
+  createToolRules({ cwd: "/work", roots: ["/work"], delegate })({ name, input: {} });
 
 describe("host servers", () => {
   test.each([
@@ -27,21 +21,16 @@ describe("host servers", () => {
     "mcp__bots__list_bots",
     "mcp__routines__list_routines",
   ])("%s runs without an approval card", async (name) => {
-    expect(await decide(name)).toMatchObject({ behavior: "allow" });
+    expect(await decide(name)).toMatchObject({ allow: true });
     expect(asked).toEqual([]);
   });
 });
 
 describe("create_bot", () => {
-  const opts = {
-    signal: new AbortController().signal,
-    toolUseID: "tu",
-    requestId: "r",
-  } satisfies Parameters<CanUseTool>[2];
   const TOOL = "mcp__bots__create_bot";
   const decideWith = (o: { approveAll?: boolean; allows?: boolean; attended?: boolean }) => {
     const answers: string[] = [];
-    const canUse = createCanUseTool({
+    const rules = createToolRules({
       cwd: "/work",
       roots: ["/work"],
       approveAll: o.approveAll,
@@ -50,24 +39,24 @@ describe("create_bot", () => {
         askUser: () => Promise.reject(new Error("not asked")),
         approve: async (name, _input, reason) => {
           answers.push(`${name}: ${reason}`);
-          return { behavior: "deny", message: "asked" };
+          return { allow: false, message: "asked" };
         },
         ...(o.attended !== undefined && { attended: () => o.attended! }),
       },
     });
-    return { answers, decide: () => canUse(TOOL, { name: "Invoices" }, opts) };
+    return { answers, decide: () => rules({ name: TOOL, input: { name: "Invoices" } }) };
   };
 
   test("asks on every call, whatever the host's approval setting or an always-allow rule says", async () => {
     const { answers, decide } = decideWith({ approveAll: true, allows: true });
-    expect(await decide()).toMatchObject({ behavior: "deny", message: "asked" });
+    expect(await decide()).toMatchObject({ allow: false, message: "asked" });
     expect(answers).toEqual([`${TOOL}: creates a bot`]);
   });
 
   test("is refused where nobody watches, with no approval asked", async () => {
     const { answers, decide } = decideWith({ attended: false });
     expect(await decide()).toMatchObject({
-      behavior: "deny",
+      allow: false,
       message: "scheduled runs cannot create bots; ask the user in chat",
     });
     expect(answers).toEqual([]);
@@ -75,11 +64,6 @@ describe("create_bot", () => {
 });
 
 describe("a locked integration tool", () => {
-  const opts = {
-    signal: new AbortController().signal,
-    toolUseID: "tu",
-    requestId: "r",
-  } satisfies Parameters<CanUseTool>[2];
   const LOCKED = "mcp__mail__send";
   const decideWith = (o: {
     decision: "allow" | "ask" | "deny";
@@ -88,7 +72,7 @@ describe("a locked integration tool", () => {
     tool?: string;
   }) => {
     const answers: string[] = [];
-    const canUse = createCanUseTool({
+    const rules = createToolRules({
       cwd: "/work",
       roots: ["/work"],
       approveAll: o.approveAll,
@@ -104,22 +88,25 @@ describe("a locked integration tool", () => {
         askUser: () => Promise.reject(new Error("not asked")),
         approve: async (name, _input, reason) => {
           answers.push(`${name}: ${reason}`);
-          return { behavior: "deny", message: "asked" };
+          return { allow: false, message: "asked" };
         },
       },
     });
-    return { answers, decide: () => canUse(o.tool ?? LOCKED, { to: "ana@example.com" }, opts) };
+    return {
+      answers,
+      decide: () => rules({ name: o.tool ?? LOCKED, input: { to: "ana@example.com" } }),
+    };
   };
 
   test("asks though the host approves everything and the bot always allows it", async () => {
     const { answers, decide } = decideWith({ decision: "ask", approveAll: true, allows: true });
-    expect(await decide()).toMatchObject({ behavior: "deny", message: "asked" });
+    expect(await decide()).toMatchObject({ allow: false, message: "asked" });
     expect(answers).toEqual([`${LOCKED}: integration tool`]);
   });
 
   test("that is switched off is denied without asking, whatever the bot always allows", async () => {
     const { answers, decide } = decideWith({ decision: "deny", approveAll: true, allows: true });
-    expect(await decide()).toMatchObject({ behavior: "deny" });
+    expect(await decide()).toMatchObject({ allow: false });
     expect(answers).toEqual([]);
   });
 
@@ -129,7 +116,7 @@ describe("a locked integration tool", () => {
       allows: true,
       tool: "mcp__mail__search",
     });
-    expect(await decide()).toMatchObject({ behavior: "allow" });
+    expect(await decide()).toMatchObject({ allow: true });
     expect(answers).toEqual([]);
   });
 });

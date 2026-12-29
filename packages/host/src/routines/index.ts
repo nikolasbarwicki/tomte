@@ -1,22 +1,23 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 
-import { getSessionInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { Bot, Routine, RoutineRun, RunTrigger, Schedule } from "@tomte/contract/events";
 import { UPDATING } from "@tomte/contract/update";
 
 import {
   currentSession,
   getBot,
+  hasSession,
   openThread,
+  sessionsPath,
   touchBot,
   type BotThread,
   type HostDelegate,
   TurnError,
   type ThreadEnv,
-  type TurnUsage,
 } from "../bots/index.ts";
 import type { Events } from "../events/index.ts";
+import type { TurnUsage } from "../harness/index.ts";
 import { NotFound } from "../platform/errors.ts";
 import { waitTitle, type Wait, type Waits } from "../waits/index.ts";
 import { RoutineInput, RoutinePatch } from "./input.ts";
@@ -112,7 +113,9 @@ export function runHeadless(
   let stopped: string | undefined;
   const done = (async () => {
     const sessionId = ownSession ?? currentSession(bot);
-    const resume = sessionId !== undefined && !!(await getSessionInfo(sessionId, { dir: env.cwd }));
+    const resume =
+      sessionId !== undefined &&
+      (await hasSession(env.cwd, sessionsPath(env.dataRoot, bot.id), sessionId));
     if (stopped) throw new Error(stopped);
     thread = openThread(env, bot, {
       resume,

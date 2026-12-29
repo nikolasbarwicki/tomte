@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { AcpProfile, AcpToolCall } from "./acp.ts";
 import { BILLING_ENV } from "./claude-access.ts";
 import { loginShellPath } from "./cli.ts";
+import type { ToolCall } from "./session.ts";
 
 /** Host environment variables that would bill Antigravity's model calls to an API key instead of the user's sign-in; the agent never inherits them, nor the Claude ones. */
 const GOOGLE_BILLING_ENV = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI"];
@@ -48,10 +49,7 @@ const ToolInput = z.record(z.string(), z.unknown()).catch({});
  * command becomes `Bash`; a change to a file `Write` and a read or search of one `Read`, so a path inside the workspace passes
  * as it does for Claude. A call without a path, or of any other kind, keeps Antigravity's name and is asked about.
  */
-export function antigravityTool(call: AcpToolCall): {
-  name: string;
-  input: Record<string, unknown>;
-} {
+export function antigravityTool(call: AcpToolCall): ToolCall {
   const input = ToolInput.parse(call.rawInput);
   if (
     call.name === "call_mcp_tool" &&
@@ -88,8 +86,13 @@ export function antigravityTool(call: AcpToolCall): {
 export const antigravityProfile: AcpProfile = {
   name: "Antigravity",
   args: (home) => ["acp", "--gemini-dir", home, "--include-default-customizations=false"],
-  // agy 1.6.5 fails an MCP call after 180 s, whatever progress the server reports.
-  parkQuestionsAfterMs: 170_000,
+  traits: {
+    confinesShell: false,
+    changesInput: false,
+    // agy fails an MCP call after 180 s, whatever progress the server reports.
+    mcpCallLimitMs: 180_000,
+    denial: "ends-turn",
+  },
   env() {
     const env: Record<string, string | undefined> = {
       ...process.env,

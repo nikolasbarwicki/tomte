@@ -67,7 +67,7 @@ const Q = "q-7f3a9c";
 /** The eval refuses every tool call and answers no question, so no agent starts and nothing waits on a person. */
 const refuseAll: HostDelegate = {
   askUser: async () => "No one can answer during this evaluation.",
-  approve: async () => ({ behavior: "deny", message: "no tool runs during this evaluation" }),
+  approve: async () => ({ allow: false, message: "no tool runs during this evaluation" }),
 };
 
 /** A task row and its findings, as the store holds them; `agoMs` is how long before the run it started. */

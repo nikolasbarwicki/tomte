@@ -6,6 +6,7 @@ import type { HarnessModel } from "@tomte/contract/api";
 import { z } from "zod";
 
 import type { HostMcpServer } from "./mcp-bridge.ts";
+import type { HarnessTraits, ToolCall } from "./session.ts";
 
 export interface AcpLaunch {
   /** The harness's name, for error messages. */
@@ -44,17 +45,13 @@ export interface AcpProfile {
   name: string;
   /** The launch arguments, given the harness's private configuration folder. */
   args(home: string): string[];
-  /**
-   * How long a question to the owner may hold its MCP call open before it is parked: less than the time after which the agent gives
-   * up on a call.
-   */
-  parkQuestionsAfterMs: number;
+  traits: HarnessTraits;
   /** The environment the agent runs with, read whenever it starts. */
   env(): Record<string, string | undefined>;
   /** The `_meta` of `session/new` that appends the host's instructions to the agent's system prompt. */
   sessionMeta(systemPromptAppend: string): Record<string, unknown>;
-  /** A tool call under the name and input `createCanUseTool` decides on: `Bash` with `command`, `Read` and `Write` with `file_path`, `mcp__<server>__<tool>`. */
-  canonicalTool(call: AcpToolCall): { name: string; input: Record<string, unknown> };
+  /** A tool call under the name and input Tomte's rules decide on. */
+  canonicalTool(call: AcpToolCall): ToolCall;
   /** How the user signs the agent in, appended to an error that looks like a failed sign-in. */
   connect: string;
 }
@@ -69,7 +66,7 @@ const ConfigOption = z.object({
     .array(z.union([Choice, z.object({ options: z.array(Choice) })]))
     .transform((list) => list.flatMap((o) => ("value" in o ? [o] : o.options))),
 });
-export type AcpConfigOption = z.infer<typeof ConfigOption>;
+type AcpConfigOption = z.infer<typeof ConfigOption>;
 
 /** The option of a category (`model`, `thought_level`), if the agent offers one. */
 export const optionOf = (options: AcpConfigOption[], category: string) =>

@@ -32,21 +32,20 @@ import { instructionsPath, readMemory, userMemoryPath, writeMemory } from "./mem
 import { type HostDelegate } from "./session-kit.ts";
 
 export { CORE_BEHAVIOR_INSTRUCTIONS } from "./behavior.ts";
-export { Thread } from "./thread.ts";
-export type { BotThread, ThreadEnv, TurnEvent, TurnResult } from "./bot-thread.ts";
-export { hasSession, sessionRecords } from "./harnesses.ts";
+export type { BotThread, ThreadEnv, TurnResult } from "./bot-thread.ts";
+export { permissionResult } from "./claude-session.ts";
+export { hasSession, openClaudeThread, sessionRecords } from "./harnesses.ts";
 export {
   TurnError,
   createUsageMeter,
   deleteBotUsage,
   sessionsOfBot,
-  type TurnUsage,
   type UsageMeter,
 } from "./usage.ts";
 export {
   Inbox,
   MEMORY_INSTRUCTIONS,
-  createCanUseTool,
+  createToolRules,
   createHostMcpServer,
   memorySections,
   toolUseIdOf,
@@ -389,6 +388,7 @@ export function openThread(
   return openHarnessThread(bot.harness, env, {
     cwd,
     ...botContext(dataRoot, bot),
+    sessionId: currentSession(bot) ?? bot.id,
     sessionsDir: sessionsPath(dataRoot, bot.id),
     model: bot.model,
     effort: bot.effort,

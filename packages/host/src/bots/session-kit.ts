@@ -1,16 +1,10 @@
 import { isAbsolute, relative, resolve } from "node:path";
 
-import {
-  createSdkMcpServer,
-  tool,
-  type CanUseTool,
-  type PermissionResult,
-  type SDKUserMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, tool, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { MemoryScope } from "@tomte/contract/events";
 import { z } from "zod";
 
-import { VERSION } from "../harness/index.ts";
+import { VERSION, type CallDecision, type ToolCall } from "../harness/index.ts";
 import type { GoogleConfirmations, IntegrationsSource } from "../integrations/index.ts";
 import { ALWAYS_ASK_TOOLS } from "../waits/index.ts";
 import { appendMemory, readMemory, writeMemory, type MemoryPaths } from "./memory.ts";
@@ -30,11 +24,7 @@ export interface HostDelegate {
     parked?: AbortSignal,
   ): Promise<string>;
   /** Bash, or file writes outside the thread's roots. */
-  approve(
-    toolName: string,
-    input: Record<string, unknown>,
-    reason: string,
-  ): Promise<PermissionResult>;
+  approve(toolName: string, input: Record<string, unknown>, reason: string): Promise<CallDecision>;
   /** False while nobody watches the session (a scheduled run). Absent means someone does. */
   attended?(): boolean;
   /** Google's own approval requests for calls of its tools. Absent where they cannot be shown: such a call is then an error. */
@@ -131,14 +121,14 @@ const WRITE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
  * every call, whatever `allows` says. A tool in `ALWAYS_ASK_TOOLS` asks on every call, whatever
  * `allows` and `approveAll` say, and is refused outright where nobody watches (no approval is parked for a scheduled run).
  */
-export function createCanUseTool(o: {
+export function createToolRules(o: {
   cwd: string;
   roots: string[];
   integrations?: IntegrationsSource | undefined;
   approveAll?: boolean | undefined;
   allows?: ((tool: string) => boolean) | undefined;
   delegate: HostDelegate;
-}): CanUseTool {
+}): (call: ToolCall) => Promise<CallDecision> {
   const inRoots = (p: unknown): boolean => {
     if (typeof p !== "string") return false;
     const abs = resolve(o.cwd, p);
@@ -147,11 +137,11 @@ export function createCanUseTool(o: {
       return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
     });
   };
-  return async (name, input) => {
+  return async ({ name, input }) => {
     if (ALWAYS_ASK_TOOLS.has(name)) {
       if (o.delegate.attended?.() === false)
         return {
-          behavior: "deny",
+          allow: false,
           message: "scheduled runs cannot create bots; ask the user in chat",
         };
       return o.delegate.approve(name, input, "creates a bot");
@@ -162,26 +152,25 @@ export function createCanUseTool(o: {
       name.startsWith("mcp__bots__") ||
       name.startsWith("mcp__routines__")
     )
-      return { behavior: "allow", updatedInput: input };
+      return { allow: true, input };
     switch (o.integrations?.decide(name)) {
       case "allow":
-        return { behavior: "allow", updatedInput: input };
+        return { allow: true, input };
       case "deny":
-        return { behavior: "deny", message: "this tool is switched off in Integrations" };
+        return { allow: false, message: "this tool is switched off in Integrations" };
       case "ask": {
-        if (o.allows?.(name) && !o.integrations.locked(name))
-          return { behavior: "allow", updatedInput: input };
+        if (o.allows?.(name) && !o.integrations.locked(name)) return { allow: true, input };
         // What the owner approves is what runs: the delegates allow with the input they were given.
         const prepared = await o.integrations.prepareApproval(name, input);
         return "refused" in prepared
-          ? { behavior: "deny", message: prepared.refused }
+          ? { allow: false, message: prepared.refused }
           : o.delegate.approve(name, prepared.input, "integration tool");
       }
     }
-    if (o.approveAll || o.allows?.(name)) return { behavior: "allow", updatedInput: input };
+    if (o.approveAll || o.allows?.(name)) return { allow: true, input };
     const path = input.file_path ?? input.notebook_path ?? input.path;
     if (READ_TOOLS.has(name) || WRITE_TOOLS.has(name)) {
-      if (path === undefined || inRoots(path)) return { behavior: "allow", updatedInput: input };
+      if (path === undefined || inRoots(path)) return { allow: true, input };
       const shown = typeof path === "string" ? path : JSON.stringify(path);
       if (READ_TOOLS.has(name))
         return o.delegate.approve(name, input, `read outside workspace: ${shown}`);

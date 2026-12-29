@@ -18,7 +18,8 @@ import {
   type ClaudeAccess,
 } from "../harness/index.ts";
 import { parseHostConfig } from "../platform/config.ts";
-import { Thread } from "./thread.ts";
+import type { BotThread } from "./bot-thread.ts";
+import { openClaudeThread } from "./harnesses.ts";
 
 // Every start launches a process.
 setDefaultTimeout(60_000);
@@ -27,7 +28,7 @@ const FAKE_CLAUDE = join(import.meta.dir, "..", "testing", "fake-claude.ts");
 
 let dir: string;
 let accesses: ClaudeAccess[] = [];
-let threads: Thread[] = [];
+let threads: BotThread[] = [];
 
 beforeEach(() => {
   for (const k of BILLING_ENV) delete process.env[k];
@@ -90,12 +91,15 @@ describe("two logins refreshing at once (fake CLI simulation)", () => {
   function bots(access: ClaudeAccess, env?: () => Promise<Record<string, string>>) {
     const cli = fakeCli();
     return [1, 2].map((n) => {
-      const thread = new Thread({
+      const thread = openClaudeThread({
         cli,
         claude: access,
         cwd: dir,
         approveAll: true,
-        delegate: { askUser: async () => "", approve: async () => ({ behavior: "allow" }) },
+        delegate: {
+          askUser: async () => "",
+          approve: async () => ({ allow: false, message: "not asked" }),
+        },
         memory: { user: join(dir, "user.md"), bot: join(dir, `bot-${n}.md`) },
         log: () => {},
         ...(env && { env }),

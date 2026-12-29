@@ -6,17 +6,18 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
-import { getSessionInfo } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 
 import {
-  Thread,
   botContext,
   botFilesPath,
   createBot,
   currentSession,
   getBot,
+  hasSession,
   newSession,
+  openClaudeThread,
+  sessionsPath,
   touchBot,
   type HostDelegate,
 } from "./bots/index.ts";
@@ -61,7 +62,7 @@ function delegate(answer: string): HostDelegate {
     },
     approve: async (tool, input, reason) => {
       log(`[host] approval request: ${tool} (${reason}) -> allow`);
-      return { behavior: "allow", updatedInput: input };
+      return { allow: true, input };
     },
   };
 }
@@ -93,7 +94,7 @@ const testBot = (cwd: string, sessionId: string) => {
 async function phaseCreate(cwd: string, sessionId: string) {
   const { cli, claude } = preflight();
   banner(cli, sessionId);
-  const t = new Thread({
+  const t = openClaudeThread({
     cli,
     claude,
     cwd,
@@ -113,7 +114,7 @@ async function phaseCreate(cwd: string, sessionId: string) {
 async function phaseResume(cwd: string, sessionId: string) {
   const { cli, claude } = preflight();
   banner(cli, sessionId);
-  const t = new Thread({
+  const t = openClaudeThread({
     cli,
     claude,
     cwd,
@@ -157,6 +158,10 @@ async function chat(botArg?: string) {
   const cwd = ensureWorkspace(config.dataRoot);
   const bot = botArg ? getBot(config.dataRoot, botArg) : createBot(config.dataRoot, "CLI chat");
   if (!bot) throw new Error(`no bot ${botArg} in ${config.dataRoot}`);
+  if (bot.harness !== "claude")
+    throw new Error(
+      `${bot.name} runs on ${bot.harness}; this command only chats with Claude Code bots`,
+    );
   const rl = createInterface({ input: process.stdin, terminal: false });
   const lines: string[] = [];
   const waiters: ((l: string | null) => void)[] = [];
@@ -179,15 +184,15 @@ async function chat(botArg?: string) {
         (await ask(
           `\n[approve ${tool}? ${reason}] ${JSON.stringify(input).slice(0, 300)}\n(y/N) `,
         )) ?? "";
-      return /^y/i.test(a)
-        ? { behavior: "allow", updatedInput: input }
-        : { behavior: "deny", message: "user declined" };
+      return /^y/i.test(a) ? { allow: true, input } : { allow: false, message: "user declined" };
     },
   };
   const current = currentSession(bot);
-  const resume = current !== undefined && !!(await getSessionInfo(current, { dir: cwd }));
+  const resume =
+    current !== undefined &&
+    (await hasSession(cwd, sessionsPath(config.dataRoot, bot.id), current));
   const open = (resume: boolean) =>
-    new Thread({
+    openClaudeThread({
       cli,
       claude,
       cwd,

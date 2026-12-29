@@ -152,7 +152,7 @@ export interface Waits {
 
 /**
  * Tools whose every call needs the owner's approval: no "always allow" is offered for them, an answer that names one is refused
- * like any action the card does not carry, and a rule stored for one would never be read (`createCanUseTool` asks first).
+ * like any action the card does not carry, and a rule stored for one would never be read (`createToolRules` asks first).
  */
 export const ALWAYS_ASK_TOOLS: ReadonlySet<string> = new Set(["mcp__bots__create_bot"]);
 

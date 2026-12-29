@@ -194,6 +194,50 @@ describe("an Antigravity bot", () => {
     expect(of("user").map((e) => e.text)).toEqual(["clean up"]);
   });
 
+  test.each([
+    ["in the open chat", true],
+    ["headless", false],
+  ])(
+    "a scheduled run %s parks on a denied command instead of prompting again, and its cost is unknown",
+    async (_label, open) => {
+      const h = await start([], { TOMTE_ASK_APPROVAL: "1" });
+      const id = await antigravityBot(h);
+      if (!open)
+        expect((await h.ui("/api/open", { botId: h.createBot("Other") })).status).toBe(200);
+      const created = await h.ui("/api/routines/create", {
+        botId: id,
+        name: "nightly",
+        instruction: "clean up",
+        schedule: { kind: "cron", expr: "0 3 * * *", tz: "UTC" },
+      });
+      const routine = z.object({ id: z.string() }).parse(await created.json()).id;
+      const lastRun = async () =>
+        z
+          .array(z.object({ status: z.string(), costUsd: z.number().nullable() }))
+          .parse(await (await h.ui("/api/routines/runs", { id: routine })).json())[0];
+      const reaches = async (status: string) => {
+        for (let i = 0; i < 200 && (await lastRun())?.status !== status; i++) await Bun.sleep(25);
+        expect((await lastRun())?.status).toBe(status);
+      };
+      h.acpScript({ execute: "rm -rf build", once: true });
+      expect((await h.ui("/api/routines/run", { id: routine })).status).toBe(200);
+      await reaches("waiting");
+      expect(requests(h, "session/prompt")).toHaveLength(1);
+
+      if (!open) {
+        page!.stop();
+        expect((await h.ui("/api/open", { botId: id })).status).toBe(200);
+        page = await watchEvents(h, { chatOf: id });
+      }
+      await h.until(() => of("approve").length === 1);
+      const card = of("approve")[0]!;
+      expect((await h.ui("/api/answer", { id: card.id, value: "deny" })).status).toBe(200);
+      await reaches("succeeded");
+      expect(requests(h, "session/prompt")).toHaveLength(2);
+      expect((await lastRun())?.costUsd).toBeNull();
+    },
+  );
+
   test("a question answered after the limit reaches the agent as a message", async () => {
     const h = await start([], {}, { parkQuestionsAfterMs: 50 });
     await antigravityBot(h);

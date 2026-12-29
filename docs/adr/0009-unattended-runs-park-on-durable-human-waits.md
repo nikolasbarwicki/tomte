@@ -14,7 +14,7 @@ Today none of them can work in a routine.
 - `browser_login` (`browser/tools/credentials.ts`) and takeover (`browser/tools/takeover.ts`) refuse every unattended run, even for a vault entry the owner granted.
 - Waits and asks live in memory only (`chat.pending` in `host-server/chats.ts`, `human-waits.ts`). A restart or a deploy loses them, and a run that waits all night is a run whose state a restart can erase.
 
-Approvals are also awaited in-process: `canUseTool` in `bots/thread.ts` holds the SDK call open until `delegate.approve` answers. That is fine for a person at the screen. For a run that may wait for hours it holds a turn, a Chrome and a process for nothing.
+Approvals are also awaited in-process: `canUseTool` in `bots/claude-session.ts` holds the SDK call open until `delegate.approve` answers. That is fine for a person at the screen. For a run that may wait for hours it holds a turn, a Chrome and a process for nothing.
 
 The owner's phone is the usual place to answer ([ADR-0010](0010-channels-deliver-needs-you-items.md)), so the answer can arrive hours after the question, from a place that is not the web UI.
 

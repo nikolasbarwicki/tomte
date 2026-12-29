@@ -1,7 +1,7 @@
-import type { PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import type { Bot, MemoryScope } from "@tomte/contract/events";
 
 import { openThread, type BotThread, type HostDelegate, type ThreadEnv } from "../bots/index.ts";
+import type { CallDecision } from "../harness/index.ts";
 import type { GoogleConfirmations } from "../integrations/index.ts";
 
 export interface ThreadHooks {
@@ -25,7 +25,7 @@ export interface ThreadHooks {
     tool: string;
     input: Record<string, unknown>;
     reason: string;
-  }): Promise<PermissionResult>;
+  }): Promise<CallDecision>;
   /** Shows the user Google's own approval request for a call and resolves with their answer. */
   askConfirmation: GoogleConfirmations["ask"];
 }
@@ -41,7 +41,7 @@ export function hostDelegate(hooks: ThreadHooks): HostDelegate {
         parked,
       );
     },
-    approve: async (tool, input, reason): Promise<PermissionResult> => {
+    approve: async (tool, input, reason): Promise<CallDecision> => {
       if (hooks.unattended()) return hooks.park.approve(tool, input, reason);
       return hooks.askApproval({ tool, input, reason });
     },

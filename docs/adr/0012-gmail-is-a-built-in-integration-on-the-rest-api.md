@@ -23,7 +23,7 @@ Gmail is a **built-in integration**: an in-process MCP server inside the host th
 4. **Tools by verb class.** Each tool has one class that sets its default policy and whether it is locked: read (`search_threads`, `get_thread`, `list_labels`, `list_drafts`, `get_attachment`) is Auto; draft (`create_draft`, `update_draft`), organize (`modify_labels`) and delete (`trash_thread`, to the trash only) are Ask; send (`send_message`) is Ask and locked.
 5. **The send lock.** A tool is **locked** when its built-in definition says so, and only `send_message` is. The host, not the model and not the owner's settings, enforces it:
    - `setPolicy` refuses Auto for it (HTTP 400); Ask and Off are accepted, and a stored Auto reads as Ask.
-   - `createCanUseTool` ignores the bot's always-allowed rules for it, and asks whatever `approveAll` says, in a chat, in a background task and in a routine.
+   - `createToolRules` ignores the bot's always-allowed rules for it, and asks whatever `approveAll` says, in a chat, in a background task and in a routine.
    - Its approval offers Allow and Deny only; an answer naming `allow_always` is refused and stores nothing.
    - An allow lets the call run only with the exact input the card showed, and the card shows the recipients, subject and body. When the send names a draft, the host fetches the draft so the card shows its real content, and the send is refused if the draft changed after approval. On a channel an input over the 2400-character limit offers Deny only.
    - A routine's send parks the run like any other approval, and the park expires after 24 hours.

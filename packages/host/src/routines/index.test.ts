@@ -8,8 +8,9 @@ import type { Schedule } from "@tomte/contract/events";
 import { UPDATING } from "@tomte/contract/update";
 import { z } from "zod";
 
-import { createBot, TurnError, type TurnUsage } from "../bots/index.ts";
+import { createBot, TurnError } from "../bots/index.ts";
 import type { Events } from "../events/index.ts";
+import type { TurnUsage } from "../harness/index.ts";
 import { migrate } from "../platform/db.ts";
 import { defined } from "../testing/defined.ts";
 import { createWaits, googleConfirmation, type Wait, type Waits } from "../waits/index.ts";
@@ -996,7 +997,7 @@ test("a run that exceeds the time limit is a failed run and counts toward the pa
   ]);
 });
 
-const turnUsage = (costUsd: number, inputTokens = 100): TurnUsage => ({
+const turnUsage = (costUsd: number | null, inputTokens = 100): TurnUsage => ({
   inputTokens,
   outputTokens: 20,
   cacheReadTokens: 300,
@@ -1060,6 +1061,27 @@ test("a run that parks and resumes adds up the usage of its turns", async () => 
   expect(run.usage).toMatchObject({ inputTokens: 150, outputTokens: 40 });
   expect(run.costUsd).toBeCloseTo(0.3);
 });
+
+test.each([
+  [0.2, null, 0.2],
+  [null, 0.2, 0.2],
+  [null, null, null],
+])(
+  "a run whose turns cost %p and %p costs %p, and counts the tokens of both",
+  async (first, second, total) => {
+    const r = routines.create(botId, { name: "h", instruction: "i", schedule: hourly });
+    routines.testRun(r.id);
+    const job = defined(jobs[0], "job");
+    const ask = askApproval(job.runId);
+    job.resolve("asked", turnUsage(first));
+    await until(() => routines.get(r.id).lastRun?.status === "waiting");
+    waits.answer(ask, "allow");
+    await until(() => jobs.length === 2);
+    defined(jobs[1], "job").resolve("done", turnUsage(second));
+    await until(() => runsOf(r.id)[0]?.status === "succeeded");
+    expect(runsOf(r.id)[0]).toMatchObject({ costUsd: total, usage: { inputTokens: 200 } });
+  },
+);
 
 test("a run stopped at the cap keeps the usage its stopped turn still reported", async () => {
   const { timed } = capped("turn failed (error_during_execution): interrupted", {

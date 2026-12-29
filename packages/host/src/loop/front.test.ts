@@ -93,7 +93,10 @@ function openFront({
     sessionId,
     resume: false,
     hostServers: () => ({ servers: [], release: () => {} }),
-    delegate: { askUser: async () => "", approve: async () => ({ behavior: "allow" }) },
+    delegate: {
+      askUser: async () => "",
+      approve: async (_tool, input) => ({ allow: true, input }),
+    },
     log: (l) => lines.push(l),
     persona,
     workerPersona,

@@ -4,7 +4,7 @@ Status: accepted. Relates to [ADR-0002](0002-bot-handoffs-are-async-a2a-tasks-on
 
 ## Context
 
-A bot's chat is turn-based: `Thread` holds one SDK `query()` per bot, `Chat.busy` allows one turn at a time, and a message sent mid-turn is queued and drained into the next turn. Heavy work (research, file edits) therefore blocks the conversation for minutes.
+A bot's chat is turn-based: a bot thread holds one SDK `query()` per bot, `Chat.busy` allows one turn at a time, and a message sent mid-turn is queued and drained into the next turn. Heavy work (research, file edits) therefore blocks the conversation for minutes.
 
 The prototype in `../double-loop/v3` showed another shape on the same Claude Agent SDK: one long-lived, fast **front** session answers every message within seconds, and heavy work runs in **background agents** the front starts, steers and stops. Its runs show front replies in 0.7 to 3.4 s with an agent running, a steer changing a running agent's scope, three agents in parallel, a `kill -9` with two agents running followed by a resume, and a worker's file tools refused outside its workspace. They also show tasks that fail to start and a stop that misses its id, which the port must handle.
 
@@ -37,7 +37,7 @@ The background-tasks chat mode is added as a second mode beside the unchanged st
 
 | File            | Owns                                                                                                                                      |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `front.ts`      | `FrontSession`: shaped like `Thread`, but a pump consumes the query iterator for the session's whole life, not per turn                   |
+| `front.ts`      | `FrontSession`: like a bot thread, but a pump consumes the query iterator for the session's whole life, not per turn                      |
 | `agents.ts`     | agent definitions and prompts, `ProgressAttribution`, the in-process `loop` MCP server (`record_progress`, `queue_task`, `cancel_queued`) |
 | `observe.ts`    | SDK messages and hooks → store rows and `ServerEvent`s through a callback the chat supplies                                               |
 | `tasks.ts`      | task registry folded from the log, app queue (`after`), dispatch and re-dispatch                                                          |
