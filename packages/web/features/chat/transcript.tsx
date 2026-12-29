@@ -630,6 +630,10 @@ function AskCard({ item }: { item: Extract<Item, { kind: "ask" }> }) {
   );
 }
 
+/** While a request is open its content is shown in full, so nothing the owner allows sits below a scroll edge; an answered one is capped. */
+const requestContent = (open: boolean, cap: string) =>
+  cn("bg-muted/60 w-full overflow-auto rounded-md p-3", !open && cap);
+
 /** Google's own approval request for a call: its question and message, then the call as Google would run it. */
 export function GoogleConfirmationCard({
   item,
@@ -660,12 +664,17 @@ export function GoogleConfirmationCard({
         </Button>
       ))}
     >
-      <div className="chat-prose bg-muted/60 max-h-80 w-full overflow-auto rounded-md p-3">
+      <div className={cn("chat-prose", requestContent(item.answer === undefined, "max-h-80"))}>
         <UntrustedMarkdown text={item.message} />
       </div>
       <details open className="text-xs">
         <summary className="text-muted-foreground cursor-pointer">Input</summary>
-        <pre className="bg-muted/60 mt-1 max-h-60 w-full overflow-auto rounded-md p-3 font-mono whitespace-pre-wrap">
+        <pre
+          className={cn(
+            "mt-1 font-mono whitespace-pre-wrap",
+            requestContent(item.answer === undefined, "max-h-60"),
+          )}
+        >
           {item.input}
         </pre>
       </details>
@@ -702,7 +711,9 @@ function ApproveCard({ item }: { item: Extract<Item, { kind: "approve" }> }) {
         </Button>
       ))}
     >
-      <pre className="bg-muted/60 max-h-60 w-full overflow-auto rounded-md p-3 font-mono text-xs whitespace-pre-wrap">
+      <pre
+        className={cn("font-mono text-xs whitespace-pre-wrap", requestContent(open, "max-h-60"))}
+      >
         {item.input}
       </pre>
       {open && (

@@ -153,7 +153,7 @@ export function OwnClientForm({
             <span className="bg-background flex size-6 shrink-0 items-center justify-center rounded-full border text-xs font-medium tabular-nums">
               {n + 1}
             </span>
-            <p className="text-muted-foreground pt-0.5 text-sm">{s}</p>
+            <p className="text-muted-foreground min-w-0 pt-0.5 text-sm wrap-break-word">{s}</p>
           </li>
         ))}
       </ol>

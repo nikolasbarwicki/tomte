@@ -92,7 +92,7 @@ function requestOf(item: Item): RequestRow | undefined {
             kind: "google_confirmation",
             id: item.id,
             label: "Approval",
-            title: item.question,
+            title: `Google asks: ${item.question}`,
             actions: item.actions.map((a) => ({ label: a.label, value: a.id })),
           };
     case "ask":

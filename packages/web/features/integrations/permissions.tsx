@@ -54,9 +54,9 @@ export function Permissions({ integration: i }: { integration: Integration }) {
           <span>
             Off hides a tool, Ask waits for your approval, Auto runs it.{" "}
             <strong className="text-foreground font-medium">
-              Ask tools are denied in scheduled routines
+              In a scheduled routine, Ask pauses the run until you answer
             </strong>
-            ; set Auto on tools a routine needs.
+            ; set Auto on tools it must use without you.
             {i.state !== "connected" &&
               " Settings are kept while disconnected and apply again on reconnect."}
           </span>

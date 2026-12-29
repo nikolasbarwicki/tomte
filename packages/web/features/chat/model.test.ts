@@ -124,7 +124,7 @@ test("Google's own approval request is an Approval row with Google's question an
         kind: "google_confirmation",
         id: "g1",
         label: "Approval",
-        title: "Do you want to create this event?",
+        title: "Google asks: Do you want to create this event?",
         actions: [
           { label: "Allow once", value: "allow" },
           { label: "Don't allow", value: "deny" },

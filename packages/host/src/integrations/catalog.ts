@@ -39,13 +39,14 @@ const googleClient = (service: GoogleService): OwnClient => ({
     .map((s) => `https://www.googleapis.com/auth/${s}`)
     .join(" "),
   steps: [
+    "If another Google card already uses a client you made with these steps, skip them: leave both fields empty and press Connect.",
     "Press the button above and sign in with the Google account you want to connect. Only that account can use the client. A Google Workspace account may use an Internal app instead: follow the manual setup at developers.google.com/workspace/guides/configure-mcp-servers, which enables the APIs and MCP services and adds the scopes.",
     "If Google asks for a project, choose Create a new project. An existing External project cannot be changed to Personal mode.",
     "Enter a name for the client and keep Web application as the application type.",
     "Under Authorized redirect URIs, add the redirect address shown below.",
     "Check that Use this client for an AI-powered agent is selected.",
     "Agree to the Google API Services User Data Policy and press Continue.",
-    "Copy the Client ID and Client secret into this card and press Connect. One client works for all five Google cards: if you already made it with these steps, leave both fields empty. Enter a new one if the old client was made another way.",
+    "Copy the Client ID and Client secret into this card and press Connect. One client works for all five Google cards. Enter a new one if the old client was made another way.",
   ],
 });
 
