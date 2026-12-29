@@ -25,6 +25,9 @@ afterEach(async () => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
+/** Waits until the bot's running turn is over, so what a test asks of the fake CLI next is not picked up by that turn. */
+const turnOver = (botId: string) => host.until(() => !host.server.isWorking(botId));
+
 type PageEvent = { type: string; [k: string]: unknown };
 type Ask = { id: string; question: string; options?: string[]; eventId?: string };
 const streams: AbortController[] = [];
@@ -189,6 +192,7 @@ describe("answering an ask_user raised for an external question", () => {
     const page = await watch();
     const first = await post(botId, "q1", "First?");
     await host.until(() => host.messagesOf(botId).length === 1);
+    await turnOver(botId);
     host.askOnMessage("Second?", ["Yes", "No"], { delivered: true });
     const second = await post(botId, "q2", "Second?");
     await host.until(() => page.asks().length === 1);
@@ -220,6 +224,7 @@ describe("asks that are not about an external question", () => {
     const page = await watch();
     const eventId = await post(botId);
     await host.until(() => host.messagesOf(botId).length === 1);
+    await turnOver(botId);
 
     host.askOnMessage("Name?");
     expect((await host.ui("/api/send", { text: "go" })).status).toBe(200);
@@ -243,6 +248,7 @@ describe("asks that are not about an external question", () => {
     const page = await watch();
     const foreign = await post(b);
     await host.until(() => host.messagesOf(b).length === 1);
+    await turnOver(b);
 
     host.askOnMessage("Which database?", ["Postgres"], { eventId: foreign });
     await host.ui("/api/send", { text: "go" });
@@ -262,6 +268,7 @@ describe("asks that are not about an external question", () => {
     const page = await watch();
     const real = await post(botId);
     await host.until(() => host.messagesOf(botId).length === 1);
+    await turnOver(botId);
 
     host.askOnMessage("Which database?", ["Postgres"], { eventId: "no-such-event" });
     await host.ui("/api/send", { text: "go" });
@@ -279,6 +286,7 @@ describe("asks that are not about an external question", () => {
     const page = await watch();
     const closed = await post(botId);
     await host.until(() => host.messagesOf(botId).length === 1);
+    await turnOver(botId);
     await dismiss(botId, closed);
     await host.until(() => page.rows()[closed] === "dismissed");
 
