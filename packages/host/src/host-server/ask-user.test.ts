@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
-import { eventsOf } from "../testing/watch-events.ts";
+import { pageEvents } from "../testing/watch-events.ts";
 
 let host: HandoffHost;
 let claudeConfig: string;
@@ -21,31 +21,11 @@ afterEach(async () => {
   rmSync(claudeConfig, { recursive: true, force: true });
 });
 
-type PageEvent = { type: string; [k: string]: unknown };
-/** What a page that connects now is replayed. */
-async function pageEvents(): Promise<PageEvent[]> {
-  const ctl = new AbortController();
-  const res = await fetch(`${host.clientUrl}/api/events`, {
-    signal: ctl.signal,
-    headers: host.authHeaders,
-  });
-  const reader = res.body!.getReader();
-  let text = "";
-  const deadline = Date.now() + 400;
-  while (Date.now() < deadline) {
-    const r = await Promise.race([reader.read(), Bun.sleep(100).then(() => undefined)]);
-    if (r?.value) text += new TextDecoder().decode(r.value);
-  }
-  ctl.abort();
-  return text
-    .split("\n\n")
-    .filter((l) => l.startsWith("data: "))
-    .flatMap((l) => eventsOf(l.slice(6)));
-}
-const asks = async () => (await pageEvents()).filter((e) => e.type === "ask");
+const asks = async () => (await pageEvents(host)).filter((e) => e.type === "ask");
 /** The one question shown to a page that connects once the fake CLI has asked it. */
 async function theAsk() {
   await host.until(() => host.messagesOf(botId).length === 1);
+  await pageEvents(host, (events) => events.some((e) => e.type === "ask"));
   const found = await asks();
   expect(found).toHaveLength(1);
   return found[0]!;

@@ -87,3 +87,24 @@ export async function watchEvents(
         ?.status,
   };
 }
+
+/**
+ * What a page connecting now is sent, up to when `enough` holds: by default the open bot's chat, the last of what every page is sent
+ * on connecting. With no bot open there is no chat, so pass what to wait for.
+ */
+export async function pageEvents(
+  host: Pick<HandoffHost, "clientUrl" | "authHeaders">,
+  enough = (events: PageEvent[]) => events.some((e) => e.type === "chat"),
+): Promise<PageEvent[]> {
+  const page = await watchEvents(host);
+  try {
+    const deadline = Date.now() + 4000;
+    while (!enough(page.events())) {
+      if (Date.now() >= deadline) throw new Error("the page was not sent what the test waits for");
+      await Bun.sleep(5);
+    }
+    return page.events();
+  } finally {
+    page.stop();
+  }
+}

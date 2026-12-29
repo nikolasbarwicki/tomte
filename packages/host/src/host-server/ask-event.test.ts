@@ -311,7 +311,7 @@ describe("asks that are not about an external question", () => {
     await host.until(() => page.needsYou(botId) === 2);
     await answer(page.asks()[0]!.id, "Postgres");
     await host.until(() => host.messagesOf(botId).length === 2);
-    expect(page.rows()[queued]).toBe("open");
+    await host.until(() => page.rows()[queued] === "open");
     await host.until(() => page.needsYou(botId) === 1);
   });
 

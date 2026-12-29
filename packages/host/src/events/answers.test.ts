@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -85,16 +84,10 @@ async function watch(): Promise<Page> {
 /** The JSON body of a response, typed by the test that knows the route. */
 const bodyOf = async <T>(res: Response): Promise<T> => (await res.json()) as T;
 
-const stateOf = (id: string) => {
-  const db = new Database(join(host.dataRoot, "tomte.db"), { readonly: true });
-  try {
-    return db
-      .query<{ state: string }, [string]>("SELECT state FROM external_events WHERE id = ?")
-      .get(id)?.state;
-  } finally {
-    db.close();
-  }
-};
+const stateOf = (id: string) =>
+  host.db
+    .query<{ state: string }, [string]>("SELECT state FROM external_events WHERE id = ?")
+    .get(id)?.state;
 
 /** A bot with an open question that reached it, and a page that saw the whole turn end, so the bot is idle. */
 async function askedBot(name = "Planner", key = "q1") {
@@ -179,7 +172,7 @@ describe("a free-text answer to a needs-you item", () => {
     const again = await send("second", id);
     expect(again.status).toBe(409);
     expect((await bodyOf<{ error: string }>(again)).error).toContain("already queued");
-    expect(page.count("queued")).toBe(1);
+    await host.until(() => page.count("queued") === 1);
 
     host.release();
     await host.until(() => page.row(id) === "acted");
