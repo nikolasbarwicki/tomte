@@ -23,6 +23,7 @@ import {
   needsYouView,
   recordRequests,
   runNotify,
+  sendWithEnter,
   startSmoke,
 } from "./smoke-kit.ts";
 
@@ -288,7 +289,7 @@ try {
   await settled(1);
   host.askOnMessage("Your name?");
   await box.fill("go");
-  await box.press("Enter");
+  await sendWithEnter(box);
   await page.getByText("Your name?", { exact: true }).waitFor();
   host.stopAsking();
   await page.getByPlaceholder("Your answer").fill("Ada");
@@ -364,7 +365,7 @@ try {
   const deliveredBefore = await delivered().count();
   host.hold();
   await box.fill("keep busy");
-  await box.press("Enter");
+  await sendWithEnter(box);
   await host.until(() => host.messagesOf(botId).at(-1) === "keep busy");
   await notify(...REPLY, "question", "T-queue", "omp-1", "Which color?", "Q-6");
   await settled(1);

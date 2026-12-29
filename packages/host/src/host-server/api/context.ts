@@ -8,7 +8,7 @@ import type { Browser } from "../../browser/index.ts";
 import type { Channels } from "../../channels/index.ts";
 import type { DeviceAuth } from "../../device-auth/index.ts";
 import type { Events as ExternalEvents } from "../../events/index.ts";
-import type { ClaudeAccess, ResolvedCli } from "../../harness/index.ts";
+import type { ClaudeAccess, HarnessCatalogSource, ResolvedCli } from "../../harness/index.ts";
 import type { Integrations } from "../../integrations/index.ts";
 import type { HostConfig } from "../../platform/config.ts";
 import type { SecretStore } from "../../platform/secrets.ts";
@@ -33,6 +33,9 @@ export interface ApiContext {
   cli: ResolvedCli;
   /** The Claude CLI's environment and sign-in. */
   claude: ClaudeAccess;
+  /** Where the Antigravity CLI (`agy`) is; undefined while it is not installed. */
+  antigravity: () => string | undefined;
+  harnesses: HarnessCatalogSource;
   /** The host's own update: `/api/updates/run` hands it the owner's action. */
   upkeep: Upkeep;
   /** How this host was started: its mode and secrets backend name the sign-in command. */

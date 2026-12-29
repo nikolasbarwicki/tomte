@@ -1,7 +1,7 @@
 # Glossary
 
 - **Bot**: a persistent agent in tomte with its own settings, memory and sessions.
-- **Harness**: the agent runtime a bot runs on (Claude Code today; Codex and OpenCode later).
+- **Harness**: the agent runtime a bot runs on: Claude Code, or Google's Antigravity CLI (`agy`) over ACP; Codex and OpenCode later. Each bot picks its harness, and a model and effort from that harness's catalog.
 - **Engine**: the browser automation runtime (`agent-browser` daemon plus Chrome) that the host drives.
 - **Browser session**: one bot's browser: an engine session named after the bot, with its own cookies, storage, tabs and saved login state.
 - **Browser tools**: the MCP tools exposed to bots at the browser endpoint.

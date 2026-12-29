@@ -45,7 +45,7 @@ export function toolUseIdOf(extra: unknown): string | undefined {
   return typeof id === "string" ? id : undefined;
 }
 
-export const ASK_INSTRUCTIONS = [
+const ASK_INSTRUCTIONS = [
   "You are embedded in a local host application.",
   "When you need a decision or information from the user, call the mcp__host__ask_user tool instead of guessing.",
   "When you ask because of an external event delivered to you (an <<<EXTERNAL_EVENT ... id=ID ...>>> message), pass that ID as event_id so the user's answer closes the event.",
@@ -72,6 +72,23 @@ export function memorySections(memory: MemoryPaths): string {
   return (
     section("User memory (about the user)", memory.user) +
     section("Bot memory (how you operate)", memory.bot)
+  );
+}
+
+/**
+ * What a bot session's system prompt gets appended, whatever its harness: how to ask the user and keep memory, what the leased
+ * host servers say about themselves, who the bot is, and the memory files as they are now.
+ */
+export function systemPromptAppend(o: {
+  leaseInstructions?: string | undefined;
+  persona?: string | undefined;
+  memory: MemoryPaths;
+}): string {
+  return (
+    `${ASK_INSTRUCTIONS}\n\n${MEMORY_INSTRUCTIONS}` +
+    (o.leaseInstructions ? `\n\n${o.leaseInstructions}` : "") +
+    (o.persona ? `\n\n${o.persona}` : "") +
+    memorySections(o.memory)
   );
 }
 

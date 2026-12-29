@@ -88,7 +88,8 @@ Regenerate the images with `bun run shots:readme`.
 | Windows and Linux desktop installers (built by CI, never run yet)                  | Beta    |
 | Signed and notarized macOS and Windows builds                                      | Planned |
 | Webhook triggers for routines                                                      | Planned |
-| A second harness (Codex) and other providers' plans                                | Planned |
+| Antigravity harness (Google's `agy`): a per-bot harness, model and effort          | Beta    |
+| More harnesses (Codex, OpenCode) and a fallback on a rate limit                    | Planned |
 
 Stable: in daily use and covered by tests. Beta: works, rough edges, or not yet run on every platform. Planned: on the [roadmap](docs/roadmap.md). The table and its notes live in [docs/features.md](docs/features.md).
 
@@ -204,7 +205,7 @@ Every answer, with links to the docs behind it, and a troubleshooting list: [doc
 
 **Does it work on Windows and Linux?** The host runs on macOS, Windows and Linux. Server (remote) mode is Linux only. The Windows and Linux desktop installers are built by CI but have not been run yet.
 
-**Can I use other models?** Any Claude model your plan allows, per bot. Other providers work through a custom Anthropic-compatible gateway; a second harness is planned.
+**Can I use other models?** Yes. Each bot runs on Claude Code or on Google's Antigravity CLI (`agy`), with a model and effort from that harness, picked in the model chip. Other providers work through a custom Anthropic-compatible gateway; more harnesses are planned.
 
 **How is this different from Claude Code?** Claude Code is the engine each bot runs on. Tomte adds what a bot needs to work without you watching: schedules, a needs-you inbox, approvals that wait for you, a browser, phone delivery and a desktop app.
 

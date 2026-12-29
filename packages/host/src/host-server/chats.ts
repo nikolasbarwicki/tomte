@@ -3,17 +3,17 @@ import { randomUUID } from "node:crypto";
 import type { FSWatcher } from "node:fs";
 
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type {
-  Attachment,
-  Bot,
-  BotModel,
-  BotsEvent,
+import {
   EffortLevel,
-  HostEvent,
-  Presence,
-  RoutinesEvent,
-  ServerEvent,
-  WorkEvent,
+  type Attachment,
+  type Bot,
+  type BotsEvent,
+  type HarnessId,
+  type HostEvent,
+  type Presence,
+  type RoutinesEvent,
+  type ServerEvent,
+  type WorkEvent,
 } from "@tomte/contract/events";
 import { UPDATING } from "@tomte/contract/update";
 
@@ -27,13 +27,14 @@ import {
   setModelSettings,
   touchBot,
   watchFiles,
-  type Thread,
+  type BotThread,
   type ThreadEnv,
+  type TurnEvent,
   type TurnResult,
 } from "../bots/index.ts";
 import type { Events, ExternalRow } from "../events/index.ts";
 import type { Handoffs, Mention } from "../handoffs/index.ts";
-import type { HostServersSource } from "../harness/index.ts";
+import type { HarnessCatalogSource, HostServersSource } from "../harness/index.ts";
 import { openFront, type FrontSession, type LoopStore } from "../loop/index.ts";
 import { parkingDelegate, type Executor } from "../routines/index.ts";
 import type { RunGate } from "../upkeep/index.ts";
@@ -54,6 +55,7 @@ import { botsEvent, filesEvent, memoryEvents } from "./views.ts";
 export interface ChatsDeps extends ThreadEnv {
   /** The host servers a background-tasks bot's front session may use; `hostServers` is what a standard bot's thread gets. */
   frontServers: HostServersSource;
+  harnesses: HarnessCatalogSource;
   db: Database;
   /** How long an idle background-tasks front stays open; 10 minutes when omitted. */
   frontIdleMs?: number;
@@ -90,9 +92,19 @@ export type SendOutcome =
 /** The chat the page shows, with what the user can do in it. */
 export interface OpenChat {
   bot: Bot;
-  /** Saves the bot's model or effort and applies it: to the running standard session at once, and to the next background task of a background-tasks chat. */
-  setModel(model: BotModel): Promise<void>;
-  setEffort(effort: EffortLevel): Promise<void>;
+  /**
+   * Saves the bot's model or effort and applies it: to the running standard session at once, and to the next background task of a
+   * background-tasks chat. Each returns why it refused instead: a model its harness does not offer, an effort the model does not
+   * take. A model that does not take the current effort switches the effort to its default.
+   */
+  setModel(model: string): Promise<string | undefined>;
+  setEffort(effort: string): Promise<string | undefined>;
+  /**
+   * Moves the bot to another harness than its own, on that harness's default model, and starts a new session there; a harness
+   * cannot resume another's.
+   * Returns why it refused instead: a turn is running, the harness cannot run the bot's background tasks, or it is unavailable.
+   */
+  setHarness(harness: HarnessId): Promise<string | undefined>;
   /** Starts a new session; false while a turn is running or a background-tasks front is answering. */
   newSession(): boolean;
 }
@@ -184,7 +196,7 @@ type InboxEntry = { source: "host"; text: string } | UserEntry;
 /** A bot's conversation with a live thread; it exists while the bot is open or still running a turn in the background. */
 type Chat = {
   bot: Bot;
-  thread: Thread;
+  thread: BotThread;
   /** Transcript events, replayed when the page (re)connects or switches back to this bot. */
   history: ServerEvent[];
   busy: boolean;
@@ -485,20 +497,8 @@ export function createChats(deps: ChatsDeps): Chats {
       }
   }
 
-  /** Shows what an SDK message of a standard turn means to the page: a compaction, a tool call, a streamed piece of text. */
-  function showMessage(chat: Chat, m: SDKMessage) {
-    showCompaction(chat, m);
-    if (m.type === "assistant")
-      for (const blk of m.message.content)
-        if (blk.type === "tool_use")
-          emit(chat, { type: "tool", name: blk.name, input: JSON.stringify(blk.input) });
-    if (m.type !== "stream_event" || m.parent_tool_use_id) return;
-    const ev = m.event;
-    if (ev.type === "content_block_start" && ev.content_block.type === "text")
-      emit(chat, { type: "text_start", at: Date.now() });
-    if (ev.type === "content_block_delta" && ev.delta.type === "text_delta")
-      emit(chat, { type: "delta", text: ev.delta.text });
-  }
+  const showTurnEvent = (chat: Chat, e: TurnEvent) =>
+    emit(chat, e.type === "text_start" ? { type: "text_start", at: Date.now() } : e);
 
   /** Runs one turn in a chat, shown or not; failures are shown there and returned. */
   async function turn(chat: Chat, text: string): Promise<TurnResult | Error> {
@@ -508,7 +508,7 @@ export function createChats(deps: ChatsDeps): Chats {
     announceBots();
     let out: TurnResult | Error;
     try {
-      out = await chat.thread.send(text, (m) => showMessage(chat, m));
+      out = await chat.thread.send(text, (e) => showTurnEvent(chat, e));
       emit(chat, { type: "done" });
       if (out.text.trim()) {
         recordMessage(db, chat.bot.id, { from: "bot", text: out.text, at: Date.now() });
@@ -652,7 +652,7 @@ export function createChats(deps: ChatsDeps): Chats {
     },
   });
 
-  const openThread = (bot: Bot, resume: boolean, chat: () => Chat): Thread =>
+  const openThread = (bot: Bot, resume: boolean, chat: () => Chat): BotThread =>
     openBotThread(deps, bot, resume, sessionHooks(bot, chat));
 
   /** The front session of a background-tasks bot; a standard bot has none. */
@@ -800,8 +800,11 @@ export function createChats(deps: ChatsDeps): Chats {
     void drain();
   }
 
+  const canStartSession = (chat: Chat) =>
+    !chat.busy && chat.presence === "idle" && !headless(chat.bot.id);
+
   function startSession(chat: Chat): boolean {
-    if (chat.busy || chat.presence !== "idle" || headless(chat.bot.id)) return false;
+    if (!canStartSession(chat)) return false;
     // The queue belongs to the conversation that ends here.
     chat.front?.tasks.cancelAllQueued();
     chat.front?.tasks.dispose();
@@ -880,25 +883,60 @@ export function createChats(deps: ChatsDeps): Chats {
     return outcome;
   }
 
+  async function applyEffort(chat: Chat, effort: string) {
+    setModelSettings(dataRoot, chat.bot.id, { effort });
+    chat.bot.effort = effort;
+    await chat.thread.setEffort(effort);
+    chat.front?.setAgentSettings({ effort: EffortLevel.parse(effort) });
+    if (!chat.front) emit(chat, { type: "info", text: `effort → ${effort}` });
+  }
+
   function openChat(chat: Chat): OpenChat {
     return {
       bot: chat.bot,
       async setModel(model) {
+        const catalog = await deps.harnesses.get(chat.bot.harness);
+        const picked = catalog.models.find((m) => m.id === model);
+        if (!picked) return `${catalog.name} has no model ${model}`;
         setModelSettings(dataRoot, chat.bot.id, { model });
         chat.bot.model = model;
         await chat.thread.setModel(model);
         chat.front?.setAgentSettings({ model });
         // A background-tasks chat shows only the conversation; the setting is about its tasks, and the settings say where it stands.
         if (!chat.front) emit(chat, { type: "info", text: `model → ${model}` });
+        if (picked.defaultEffort !== null && !picked.efforts.some((e) => e.id === chat.bot.effort))
+          await applyEffort(chat, picked.defaultEffort);
         announceBots();
+        return undefined;
       },
       async setEffort(effort) {
-        setModelSettings(dataRoot, chat.bot.id, { effort });
-        chat.bot.effort = effort;
-        await chat.thread.setEffort(effort);
-        chat.front?.setAgentSettings({ effort });
-        if (!chat.front) emit(chat, { type: "info", text: `effort → ${effort}` });
+        const catalog = await deps.harnesses.get(chat.bot.harness);
+        const model = catalog.models.find((m) => m.id === chat.bot.model);
+        if (!model?.efforts.some((e) => e.id === effort))
+          return `${model?.name ?? chat.bot.model} has no effort ${effort}`;
+        await applyEffort(chat, effort);
         announceBots();
+        return undefined;
+      },
+      async setHarness(harness) {
+        const catalog = await deps.harnesses.get(harness);
+        if (chat.bot.chatMode === "background_tasks" && !catalog.backgroundTasks)
+          return `${catalog.name} cannot run background tasks; switch the bot to standard chat first`;
+        if (!catalog.available) return `${catalog.name} is not available: ${catalog.detail}`;
+        const model = catalog.models.find((m) => m.id === catalog.defaultModel);
+        if (!model) return `${catalog.name} offers no default model`;
+        if (!canStartSession(chat)) return "a turn is running; wait for it to finish";
+        const settings = {
+          harness,
+          model: model.id,
+          effort: model.defaultEffort ?? chat.bot.effort,
+        };
+        setModelSettings(dataRoot, chat.bot.id, settings);
+        Object.assign(chat.bot, settings);
+        startSession(chat);
+        emit(chat, { type: "info", text: `harness → ${catalog.name} (${model.name})` });
+        announceBots();
+        return undefined;
       },
       newSession: () => startSession(chat),
     };

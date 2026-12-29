@@ -15,23 +15,26 @@ import { BotAvatar, COLOR_NAMES, defaultAvatar } from "@tomte/contract/avatars";
 import {
   Bot,
   BotBrowserSettings,
-  BotModel,
   ChatMode,
   DEFAULT_EFFORT,
+  DEFAULT_HARNESS,
   DEFAULT_MODEL,
-  EffortLevel,
+  HarnessId,
   type MemoryScope,
 } from "@tomte/contract/events";
 import { z } from "zod";
 
 import { CORE_BEHAVIOR_INSTRUCTIONS } from "./behavior.ts";
+import type { BotThread, ThreadEnv } from "./bot-thread.ts";
 import { CHIEF_OF_STAFF_INSTRUCTIONS } from "./chief-of-staff.ts";
+import { openHarnessThread } from "./harnesses.ts";
 import { instructionsPath, readMemory, userMemoryPath, writeMemory } from "./memory.ts";
 import { type HostDelegate } from "./session-kit.ts";
-import { Thread, type ThreadEnv } from "./thread.ts";
 
 export { CORE_BEHAVIOR_INSTRUCTIONS } from "./behavior.ts";
-export { Thread, type ThreadEnv, type TurnResult } from "./thread.ts";
+export { Thread } from "./thread.ts";
+export type { BotThread, ThreadEnv, TurnEvent, TurnResult } from "./bot-thread.ts";
+export { hasSession, sessionRecords } from "./harnesses.ts";
 export {
   TurnError,
   createUsageMeter,
@@ -86,6 +89,9 @@ export const botMemoryPath = (dataRoot: string, id: string) =>
   join(botDir(dataRoot, id), "memory.md");
 /** Everything the bot produces for the user lives here. */
 export const botFilesPath = (dataRoot: string, id: string) => join(botDir(dataRoot, id), "files");
+/** Where the host logs a bot's sessions on a harness that keeps no history it hands back. */
+export const sessionsPath = (dataRoot: string, id: string) =>
+  join(botDir(dataRoot, id), "sessions");
 /** The directory of every bot but `botId`, which is where a bot's memory, settings and files live and nobody else's business. */
 export function otherBotDirs(dataRoot: string, botId: string): string[] {
   if (!existsSync(botsDir(dataRoot))) return [];
@@ -112,8 +118,9 @@ const StoredBot = Bot.extend({
     )
     .default("standard"),
   chiefOfStaff: z.boolean().default(false),
-  model: BotModel.default(DEFAULT_MODEL),
-  effort: EffortLevel.default(DEFAULT_EFFORT),
+  harness: HarnessId.default(DEFAULT_HARNESS),
+  model: z.string().min(1).default(DEFAULT_MODEL),
+  effort: z.string().min(1).default(DEFAULT_EFFORT),
   browser: BotBrowserSettings.extend({ headed: z.boolean().default(false) }).default({
     enabled: false,
     headed: false,
@@ -135,6 +142,7 @@ function save(dataRoot: string, bot: Bot) {
     bot.browser = stored.browser;
     bot.chatMode = stored.chatMode;
     bot.chiefOfStaff = stored.chiefOfStaff;
+    bot.harness = stored.harness;
     bot.model = stored.model;
     bot.effort = stored.effort;
   }
@@ -184,6 +192,7 @@ export function createBot(
     sessions: [id],
     chatMode: "standard",
     chiefOfStaff: false,
+    harness: DEFAULT_HARNESS,
     model: DEFAULT_MODEL,
     effort: DEFAULT_EFFORT,
     browser: { enabled: false, headed: false },
@@ -267,11 +276,11 @@ export function setProfile(
   return bot;
 }
 
-/** The model and effort the bot runs on: its standard turns, or the background tasks of its background-tasks chat. */
+/** The harness, model and effort the bot runs on: its standard turns, or the background tasks of its background-tasks chat. */
 export function setModelSettings(
   dataRoot: string,
   id: string,
-  patch: Partial<Pick<Bot, "model" | "effort">>,
+  patch: Partial<Pick<Bot, "harness" | "model" | "effort">>,
 ): Bot | undefined {
   const bot = getBot(dataRoot, id);
   if (!bot) return undefined;
@@ -364,20 +373,8 @@ export function frontContext(dataRoot: string, bot: Bot) {
   };
 }
 
-/** Opens a Claude Code thread bound to a bot in the host's shared thread environment. */
 export function openThread(
-  {
-    cwd,
-    dataRoot,
-    cli,
-    claude,
-    integrations,
-    hostServers,
-    botEnv,
-    approveAll,
-    allows,
-    meter,
-  }: ThreadEnv,
+  env: ThreadEnv,
   bot: Bot,
   opts: {
     resume?: boolean;
@@ -388,12 +385,12 @@ export function openThread(
     idleMs?: number;
     onMemory?: (scope: MemoryScope, text: string) => void;
   },
-): Thread {
-  return new Thread({
-    cli,
-    claude,
+): BotThread {
+  const { cwd, dataRoot, integrations, hostServers, botEnv, approveAll, allows, meter } = env;
+  return openHarnessThread(bot.harness, env, {
     cwd,
     ...botContext(dataRoot, bot),
+    sessionsDir: sessionsPath(dataRoot, bot.id),
     model: bot.model,
     effort: bot.effort,
     approveAll,

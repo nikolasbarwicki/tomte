@@ -63,6 +63,7 @@ host.loopScript(
 );
 
 const box = page.getByRole("textbox", { name: "Message Scroll", exact: true });
+const sendButton = page.getByRole("button", { name: "Send", exact: true });
 const viewport = page.getByRole("region", { name: "Messages" });
 const toEnd = page.getByRole("button", { name: "Scroll to end" });
 /** `below`: px from the last row's bottom down to the viewport's (> 0: under the fold). `top`: the viewport's scroll position. */
@@ -116,7 +117,7 @@ const idle = () =>
   });
 const send = async (text: string) => {
   await box.fill(text);
-  await box.press("Enter");
+  await sendButton.click();
 };
 const wheel = async (deltaY: number) => {
   const b = (await viewport.boundingBox())!;

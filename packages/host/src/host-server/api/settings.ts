@@ -5,13 +5,13 @@ import {
   ClaudeLoginCode,
   type ClaudeLoginStart,
   type ClaudeUsage,
+  type HarnessCatalogs,
   Instructions,
   MemoryUpdate,
   type ModelProvider,
   type ModelProviders,
   type ProviderStatus,
 } from "@tomte/contract/api";
-import { BotModel } from "@tomte/contract/events";
 import type { ClaudeState } from "@tomte/contract/host-status";
 
 import {
@@ -22,7 +22,7 @@ import {
   userMemoryPath,
   writeMemory,
 } from "../../bots/index.ts";
-import { remoteLoginCommand } from "../../harness/index.ts";
+import { antigravityProfile, antigravityVersion, remoteLoginCommand } from "../../harness/index.ts";
 import {
   claudeGatewaySecretName,
   claudeLongLivedTokenSecretName,
@@ -42,6 +42,8 @@ export function settingsRoutes({
   dataRoot,
   cli,
   claude,
+  antigravity,
+  harnesses,
   config,
   chats,
   events,
@@ -91,7 +93,7 @@ export function settingsRoutes({
           config.mode === "remote"
             ? `Sign in on this page, or run \`${remoteLoginCommand(config)}\` in a terminal on the host.`
             : "Sign in on this page, or run `claude` in a terminal and sign in with `/login`.",
-        models: [...BotModel.options],
+        models: (await harnesses.get("claude")).models,
         account,
         cliVersion,
         gateway: gateway ?? null,
@@ -99,8 +101,30 @@ export function settingsRoutes({
         sshCommand: config.mode === "remote" ? remoteLoginCommand(config) : null,
         login: claude.login.pending() ?? null,
       };
-      return json(res, { providers: [claudeProvider] } satisfies ModelProviders);
+      const agy = await harnesses.get("antigravity");
+      const agyPath = antigravity();
+      const antigravityProvider: ModelProvider = {
+        id: "antigravity",
+        name: agy.name,
+        vendor: "Google",
+        access: "subscription",
+        status: agy.available ? "connected" : "disconnected",
+        detail: agy.detail,
+        connect: antigravityProfile.connect,
+        models: agy.models,
+        account: null,
+        cliVersion: agyPath ? await antigravityVersion(agyPath) : null,
+        gateway: null,
+        longLivedToken: false,
+        sshCommand: null,
+        login: null,
+      };
+      return json(res, {
+        providers: [claudeProvider, antigravityProvider],
+      } satisfies ModelProviders);
     },
+    "/api/harnesses": async ({ res }) =>
+      json(res, { harnesses: await harnesses.list() } satisfies HarnessCatalogs),
     "/api/providers/claude/usage": async ({ res }) => {
       try {
         return json(res, (await claude.usage()) satisfies ClaudeUsage);
