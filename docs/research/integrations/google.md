@@ -2,7 +2,7 @@
 
 Checked on 2026-12-29 against Google's guides and an unauthenticated `tools/list` answer from each server. No call was made with a signed-in Google account. **[V]** marks a fact read in a source, **[I]** an inference.
 
-Calendar, Drive, Docs and Sheets connect to Google's hosted MCP servers. For Calendar the host is the MCP client and gives the Claude CLI an in-process server (`packages/host/src/integrations/google/`); for the others the CLI connects itself. Gmail is a built-in integration on the Gmail REST API ([ADR 0012](../../adr/0012-gmail-is-a-built-in-integration-on-the-rest-api.md)). The earlier sign-in research is in [google-oauth-research.md](../google-oauth-research.md).
+All five services run on Google's hosted MCP servers. The host is the MCP client and gives the Claude CLI an in-process server for each (`packages/host/src/integrations/google/`, [ADR 0016](../../adr/0016-google-services-run-through-googles-mcp-servers.md)). The earlier sign-in research is in [google-oauth-research.md](../google-oauth-research.md).
 
 ## Shared facts [V]
 
@@ -16,7 +16,7 @@ Calendar, Drive, Docs and Sheets connect to Google's hosted MCP servers. For Cal
 - **No dynamic client registration.** `https://<host>/.well-known/oauth-protected-resource/mcp/v1` names `https://accounts.google.com/` as the authorization server and `header` as the only bearer method. Google's OpenID configuration has no `registration_endpoint`. The catalog entries therefore use `{ kind: "oauth", client: "own" }`.
 - **The client must be marked for an agent.** The servers reject a user's OAuth client that does not have **Use this client for an AI-powered agent** selected.
 - **`tools/list` needs no sign-in.** Google checks the token and its scopes on `tools/call`, so a successful `tools/list` does not prove that the sign-in works.
-- **Refresh tokens.** A Web application client gets one only when it asks for offline access, with `access_type=offline` or the `offline_access` scope next to an API scope. `prompt=consent` makes Google issue a new one for an app the user already authorized. The hosted entries send both parameters through `withOfflineAccess`. The Gmail and Calendar sign-ins send them themselves.
+- **Refresh tokens.** A Web application client gets one only when it asks for offline access, with `access_type=offline` or the `offline_access` scope next to an API scope. `prompt=consent` makes Google issue a new one for an app the user already authorized. Tomte's Google sign-in (`integrations/google-oauth.ts`) sends both parameters.
 
 ## Setup
 
@@ -44,7 +44,7 @@ The servers ask the user to approve some calls through MCP form elicitation, pro
 - A call that needs approval fails with `MissingRequiredClientCapability` when the client does not declare elicitation support.
 - `/mcp/v1self` is a second endpoint for clients without elicitation. It leaves out some tools, for example `delete_event` on Calendar and `share_file` on Drive.
 
-On Calendar the host declares elicitation support but cannot show Google's request yet: such a call ends as a tool error that says nothing was run. On the entries the CLI connects to, a call that needs Google's approval probably fails [I].
+The host declares elicitation support and shows Google's request as a card with **Allow once** and **Don't allow**, in the web UI and on Telegram. It does not offer Google's "Always allow" choices. A request in any other form than the one Google documents is refused, and nothing is run.
 
 ## Scope classification
 
@@ -58,7 +58,7 @@ Without `drive.readonly`, search by name will probably fail on files the app did
 
 ## Services
 
-The tables list every tool in the server's `tools/list` answer. "Destructive" is the server's `destructiveHint`. Every read tool has `readOnlyHint: true`.
+The tables list every tool in the server's `tools/list` answer. A bot sees only those that are also in the service's table in `packages/host/src/integrations/google/services.ts`, without the arguments that attach files. "Destructive" is the server's `destructiveHint`. Every read tool has `readOnlyHint: true`.
 
 ### `google-calendar`: Google Calendar
 
@@ -82,7 +82,7 @@ The tables list every tool in the server's `tools/list` answer. "Destructive" is
 | Write              | `create_file`, `copy_file`, `share_file`, `request_access`, `add_comment_reply`, `resolve_comment_thread`                                                                                                |
 | Write, destructive | `update_file`, `upload_file_revision`, `trash_file`                                                                                                                                                      |
 
-`trash_file` moves a file to the trash. No tool deletes a file permanently. `share_file`, `update_file` and `trash_file` accept `drive.file` or `drive`. With the catalog's scopes they will probably work only on files that `drive.file` covers [I].
+`trash_file` moves a file to the trash. No tool deletes a file permanently. `share_file`, `update_file` and `trash_file` accept `drive.file` or `drive`. With the catalog's scopes they will probably work only on files that `drive.file` covers, in practice those Tomte created [I]. This is not confirmed: no write has been tried with a signed-in account.
 
 ### `google-docs`: Google Docs
 
@@ -105,9 +105,10 @@ The tables list every tool in the server's `tools/list` answer. "Destructive" is
 
 `update_values` can overwrite cells, although the server does not mark it destructive.
 
-### Gmail's hosted server
+### `gmail`: Gmail
 
-Tomte does not call this server. The Gmail card uses the REST API with the scope `gmail.modify`, and its tools are defined in `packages/host/src/integrations/gmail/`. The hosted server has 30 tools:
+- Scope in the catalog: `gmail.modify`. It covers reading, drafts, sending, labels and the trash.
+- Tomte offers 26 of the 30 tools. It leaves out `create_filter`, `list_filters`, `apply_sensitive_thread_label` and `apply_sensitive_message_label`.
 
 | Kind               | Tools                                                                                                                                                                                                                       |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -116,7 +117,9 @@ Tomte does not call this server. The Gmail card uses the REST API with the scope
 | Send               | `send_message`, `reply`, `forward`                                                                                                                                                                                          |
 | Write, destructive | `unlabel_thread`, `unlabel_message`, `apply_sensitive_thread_label`, `apply_sensitive_message_label`, `trash_thread`, `trash_message`, `mark_thread_spam`, `mark_message_spam`                                              |
 
-The send tools have `openWorldHint: true` and `destructiveHint: false`. No tool downloads an attachment.
+The send tools have `openWorldHint: true` and `destructiveHint: false`. In Tomte they always ask the owner.
+
+No tool downloads an attachment. `get_message` and `get_thread` list a message's attachments, but `get_draft` does not list a draft's. `get_draft` refuses the `RAW` format for a draft with attachments, inline images or a complex body, according to its reference page. The host uses that refusal to recognize such a draft.
 
 ## Gotchas
 

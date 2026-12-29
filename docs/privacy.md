@@ -6,14 +6,14 @@ Tomte has no server of its own, no account and no telemetry. Everything it store
 
 ### While bots work
 
-| To                                                       | What is sent                                                                      | When                                                                              | Code                                                  |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Anthropic, through the Claude CLI                        | Your messages, the bot's memory and instructions, files and tool results it reads | Every bot turn                                                                    | `packages/host/src/harness/`                          |
-| A custom provider you set                                | The same as Anthropic, instead of Anthropic                                       | Only while one is set (Settings → Models)                                         | `harness/claude-access.ts`                            |
-| `api.telegram.org`                                       | Needs-you cards, run notices, routine results, the bots' replies to you           | Only after you save a Telegram bot token; it long-polls                           | `packages/host/src/channels/telegram/`                |
-| Google (`oauth2.googleapis.com`, `gmail.googleapis.com`) | Sign-in and token refresh; the Gmail calls a bot's tools make                     | Only after you connect Gmail                                                      | `integrations/google-oauth.ts`, `integrations/gmail/` |
-| Hosted MCP servers of the integrations you connect       | Whatever a bot's tool call sends, plus the provider's OAuth sign-in               | Only for integrations you connect; each tool has an `off`, `ask` or `auto` policy | `integrations/catalog.ts` lists each server's URL     |
-| Websites                                                 | Page requests from the bot's browser                                              | When a bot browses                                                                | `packages/host/src/browser/`                          |
+| To                                                                                                                    | What is sent                                                                                                                                                                                                               | When                                                                              | Code                                                   |
+| --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Anthropic, through the Claude CLI                                                                                     | Your messages, the bot's memory and instructions, files and tool results it reads                                                                                                                                          | Every bot turn                                                                    | `packages/host/src/harness/`                           |
+| A custom provider you set                                                                                             | The same as Anthropic, instead of Anthropic                                                                                                                                                                                | Only while one is set (Settings → Models)                                         | `harness/claude-access.ts`                             |
+| `api.telegram.org`                                                                                                    | Needs-you cards (an approval card holds the call's input, such as a mail's text), run notices, routine results, the bots' replies to you                                                                                   | Only after you save a Telegram bot token; it long-polls                           | `packages/host/src/channels/telegram/`                 |
+| Google (`oauth2.googleapis.com`, and `gmailmcp`, `calendarmcp`, `drivemcp`, `docsmcp` and `sheetsmcp.googleapis.com`) | Sign-in and token refresh; the calls a bot's Google tools make, and your Allow once when Google asks for it; reads the host makes to check a sign-in, a draft or a message you are asked about; requests for the tool list | Only for the Google services you connect                                          | `integrations/google-oauth.ts`, `integrations/google/` |
+| Hosted MCP servers of the other integrations you connect                                                              | Whatever a bot's tool call sends, plus the provider's OAuth sign-in                                                                                                                                                        | Only for integrations you connect; each tool has an `off`, `ask` or `auto` policy | `integrations/catalog.ts` lists each server's URL      |
+| Websites                                                                                                              | Page requests from the bot's browser                                                                                                                                                                                       | When a bot browses                                                                | `packages/host/src/browser/`                           |
 
 Web search and web fetch tools run inside the Claude CLI, so those requests are the CLI's and Anthropic's, not Tomte's.
 
@@ -66,6 +66,20 @@ Chrome for Testing, the browser bots use, may make background requests of its ow
 
 `--data-root` (or `TOMTE_DATA_ROOT`) moves the data root. The server paths come from the [deploy kit](../deploy/README.md).
 
+### Data from Google
+
+The host calls Google's servers itself. The Google sign-in stays in the secrets store and never reaches the Claude CLI. What a tool returns goes to the bot, and so to Anthropic or your custom provider.
+
+Tomte keeps this data on your machine:
+
+- **Tool results**, such as the text of a mail, are part of the bot's session history, which the Claude CLI writes. On a server that is `claude/` in the data root. Elsewhere it is the CLI's own folder, `~/.claude` unless `CLAUDE_CONFIG_DIR` names another.
+- **Approvals** are rows in the database. A row holds the input you were shown. For a draft that is its whole content. For a reply it includes the original message's sender, recipients, subject, date and attachment names, and for a forward also its text and HTML. For Google's own approval it also holds Google's message and the `requestState` that Google wants back. The rows stay after you answer and are deleted with the bot.
+- **Memory and files** hold whatever a bot writes there.
+
+The host's log holds the service, the tool and the outcome of each Google call, never its content.
+
+**Disconnect** deletes the tokens of that service and keeps your Google client ID and secret. **It does not delete the data above.** Google's [terms for AI tools](https://workspace.google.com/terms/ai-tools) forbid keeping user data after a disconnect, so you have to delete it yourself.
+
 ## Removing it
 
-Deleting the folders above removes everything Tomte stored. The [README](../README.md#uninstall) lists the steps for each platform.
+Deleting the folders above removes everything Tomte stored. The bots' session history on a computer that is not a server is in the Claude CLI's folder (see [Data from Google](#data-from-google)), together with your own Claude Code sessions. The [README](../README.md#uninstall) lists the steps for each platform.

@@ -1,6 +1,6 @@
 # Google / Gmail OAuth: research notes
 
-Status: research. Gmail's direction is decided in [ADR 0012](../adr/0012-gmail-is-a-built-in-integration-on-the-rest-api.md): a built-in integration on the Gmail REST API with the owner's own client. Sections 1, 2 and 4 to 7 record what was known before that decision; section 6 now states what was adopted and what was not.
+Status: research, written for [ADR 0012](../adr/0012-gmail-is-a-built-in-integration-on-the-rest-api.md), which put Gmail on the Gmail REST API. [ADR 0016](../adr/0016-google-services-run-through-googles-mcp-servers.md) supersedes it: Gmail runs on Google's hosted MCP server, called by the host, still with the owner's own client. Sections 1, 2 and 4 to 7 record what was known before ADR 0012; section 6 states what ADR 0012 adopted and what ADR 0016 changed.
 Sections 1 and 3 describe Google's Gmail MCP server as a Developer Preview without a send tool, and an unverified client as the only choice for a personal account. Both have changed, and section 6 leaves out the AI-agent setting that Google's setup now asks for: [integrations/google.md](integrations/google.md) has the current facts.
 Scope: how tomte should handle Gmail setup for a public release; how competitors handle it.
 Gathered: against repo clones and Google docs fetched during one session. Competitor stars, plans and prices are snapshots.
@@ -17,10 +17,10 @@ Before ADR 0012, connecting Gmail asked each user to:
 
 ## 2. Tomte's wiring before ADR 0012 **[V]**
 
-- `src/integrations/catalog.ts`: the Gmail entry was an own-client entry for Google's hosted Gmail MCP server. Scopes `gmail.readonly gmail.compose`. It is now a built-in entry (scope `gmail.modify`) and the hosted URL is gone from the code.
-- `src/integrations/index.ts`: `connectOAuth` uses `deps.oauthRedirectUrl` (loopback `/oauth/callback`, port from `PORT`, default 5173) through the MCP SDK `mcpAuth`. A built-in server now signs in through `integrations/google-oauth.ts` instead.
+- `src/integrations/catalog.ts`: the Gmail entry was an own-client entry for Google's hosted Gmail MCP server. Scopes `gmail.readonly gmail.compose`. ADR 0012 replaced it with a built-in entry (scope `gmail.modify`). Since ADR 0016 the host calls the hosted server itself, with the same scope.
+- `src/integrations/index.ts`: `connectOAuth` uses `deps.oauthRedirectUrl` (loopback `/oauth/callback`, port from `PORT`, default 5173) through the MCP SDK `mcpAuth`. The Google services now sign in through `integrations/google-oauth.ts` instead.
 - `.env`: `APP_ORIGIN`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`.
-- No `access_type` string existed in `src/integrations/*.ts`. The installed MCP SDK (`node_modules/@modelcontextprotocol/sdk/dist/esm/client/auth.js`) matches only `offline_access`, and only to add `prompt=consent`; it never sets `access_type`. **[V]** by grep, not by a live Google sign-in. So tomte sent no `access_type=offline`, and Google likely issued no refresh token **[I]**. The built-in sign-in sends `access_type=offline` and `prompt=consent`; the remote Google entries (Calendar, Sheets, Docs, Drive) keep `withOfflineAccess`.
+- No `access_type` string existed in `src/integrations/*.ts`. The installed MCP SDK (`node_modules/@modelcontextprotocol/sdk/dist/esm/client/auth.js`) matches only `offline_access`, and only to add `prompt=consent`; it never sets `access_type`. **[V]** by grep, not by a live Google sign-in. So tomte sent no `access_type=offline`, and Google likely issued no refresh token **[I]**. The sign-in of the Google services now sends `access_type=offline` and `prompt=consent`.
 
 ## 3. Google facts
 
@@ -103,7 +103,7 @@ Composio's own account of managed auth (`composio.dev/content/ship-gmail-integra
 
 ## 6. Direction adopted for Gmail, and what is left
 
-Adopted ([ADR 0012](../adr/0012-gmail-is-a-built-in-integration-on-the-rest-api.md)):
+Adopted by [ADR 0012](../adr/0012-gmail-is-a-built-in-integration-on-the-rest-api.md). [ADR 0016](../adr/0016-google-services-run-through-googles-mcp-servers.md) replaced the first point: the REST client is gone, and setup needs the Gmail MCP service and the AI-agent setting again, which Google's Personal mode page selects. Points 2 and 3 still hold, and `reply` and `forward` are locked like `send_message`.
 
 1. Option A, in a different shape: Gmail runs inside the host on the generally available Gmail REST API with the owner's own OAuth client. Setup no longer needs the Developer Preview, the Gmail MCP API or the AI-agent flag. Mail goes Google, host, model provider; no third party.
 2. Verb-class grants and send-always-asks, before any managed path: each tool has a verb class (read, draft, organize, delete, send), and `send_message` is a locked tool that always asks, with no Auto and no always-allow.
@@ -118,7 +118,7 @@ Not adopted, still open:
 ## 7. Open questions
 
 - Does Google treat sending Gmail content to Anthropic, or to a user-chosen model, as a permitted Limited Use transfer? Needs an answer from Google, not from policy text.
-- Does Google's refresh token for `gmail.modify` work with the built-in sign-in, and does it survive 7 days for an unverified client in "In production" status? Ticket 03 of `.scratch/gmail-native`; the result goes in ADR 0012's Evaluation.
+- Does the refresh token of a Personal mode client still work after eight days? Google documents no expiry; the result goes in ADR 0016's Evaluation.
 - Does a general agent platform qualify under Google's approved Gmail use cases? **[I]** gray area.
 - CASA cost and timeline for tomte specifically. No Google figure found.
 - Turnstone's Gmail setup. Not researched.

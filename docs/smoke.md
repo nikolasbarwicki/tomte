@@ -116,6 +116,7 @@ The harness shared by the smokes is `scripts/smoke-kit.ts`; add a new browser sm
 
 - No Electron shell, tray, desktop notification, login item or OS dialog: the page is served by the host's client listener and driven in plain headless Chrome.
 - No real `herdr`, OMP, coordinator or model: the relay runs a fake program, the bot is the fake Claude CLI. That an actual agent receives and understands the prompt is not proven. That the real front routes a message to the right action is what the manual `eval:loop-routing` measures; the real CLI's message shapes and timings are checked by hand (AGENTS.md, "Background-tasks chat mode").
+- No real Google: Google's approvals come from the loopback fake. `bun run smoke:google-mcp` is a separate script without a browser. It compiles the integrations module with the host's options and makes one Calendar call against the same fake.
 - Remote mode and the Origin/token boundaries are covered by the host tests, not here. Timeouts and a host that dies mid-relay (delivery unknown) are covered by `packages/host/src/events/relay*.test.ts`.
 - The sender is run as a Bun subprocess by path with the route in its environment. Its config-file and project-routing modes are covered by `packages/notify` tests.
 - Only desktop Chrome at 1400×900; no mobile layout.

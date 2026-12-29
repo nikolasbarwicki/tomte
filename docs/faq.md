@@ -18,7 +18,11 @@
 
 **How is it different from Claude Code?** Claude Code is the engine each bot runs on. Tomte adds what a bot needs to work without you watching: schedules, a needs-you inbox, approvals that wait for you, a browser, phone delivery and a desktop app.
 
-**What can a bot do without asking?** Whatever its tool policies allow. Each integration tool is `off`, `ask` or `auto`; creating a new bot always asks; an unattended run that meets an `ask` tool waits for you for up to 24 hours ([ADR-0009](adr/0009-unattended-runs-park-on-durable-human-waits.md)).
+**What can a bot do without asking?** Whatever its tool policies allow. Each integration tool is `off`, `ask` or `auto`; creating a new bot and sending mail through Gmail always ask; an unattended run that meets an `ask` tool waits for you for up to 24 hours ([ADR-0009](adr/0009-unattended-runs-park-on-durable-human-waits.md)).
+
+**Why do I approve a mail twice?** Tomte's card shows the exact message and always comes first. Google then asks for its own approval of mail to other people. Neither replaces the other ([ADR-0016](adr/0016-google-services-run-through-googles-mcp-servers.md)).
+
+**Can a bot open or attach files in mail?** No. It sees the names of a message's attachments and can give you the message's address in Gmail. You have to send a draft with attachments from Gmail yourself. A forward carries the original message's attachments, and the card lists their names.
 
 ## Troubleshooting
 
@@ -35,6 +39,8 @@
 **`data root … is in use by the host running as pid …`.** One host owns a data root at a time through a lock. Quit the other one (the desktop app's tray, or `systemctl stop tomte`).
 
 **Ubuntu server: bot shells fail with `bwrap: loopback: Failed RTM_NEWADDR`.** Ubuntu 24.04 restricts the user namespaces bubblewrap needs. The installer warns about it; the fix is an AppArmor profile for `/usr/bin/bwrap`, described in [deploy/README.md](../deploy/README.md).
+
+**Gmail says it needs a sign-in after an update.** Gmail moved to Google's MCP server, and the old sign-in does not carry over. Press Connect on the Gmail card. If your Google client was made without **Use this client for an AI-powered agent**, make a new one with the steps on the card.
 
 **A routine is `waiting`.** It met an `ask` tool or a question and is waiting for you. Answer from the Work section, the needs-you card or Telegram; it resumes where it stopped. Unanswered after 24 hours, it fails with "approval expired".
 
