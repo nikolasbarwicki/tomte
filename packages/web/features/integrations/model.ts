@@ -155,7 +155,7 @@ export type ToolKind = "read" | "write" | "destructive";
 const TOOL_KINDS: { kind: ToolKind; label: string; hint: string }[] = [
   { kind: "read", label: "Read", hint: "Only look things up" },
   { kind: "write", label: "Write", hint: "Create or change things" },
-  { kind: "destructive", label: "Destructive", hint: "May delete or overwrite" },
+  { kind: "destructive", label: "Destructive", hint: "May delete, overwrite or send" },
 ];
 
 const toolKind = (t: IntegrationTool): ToolKind =>
