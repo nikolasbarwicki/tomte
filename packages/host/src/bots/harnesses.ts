@@ -39,7 +39,6 @@ export interface BotThreadOptions {
   onMemory?: (scope: MemoryScope, text: string) => void;
   persona: () => string;
   memory: MemoryPaths;
-  filesDir: string;
 }
 
 const OPENERS: Record<HarnessId, (env: ThreadEnv, o: BotThreadOptions) => BotThread> = {

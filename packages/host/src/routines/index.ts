@@ -20,7 +20,7 @@ import type { Events } from "../events/index.ts";
 import { NotFound } from "../platform/errors.ts";
 import { waitTitle, type Wait, type Waits } from "../waits/index.ts";
 import { RoutineInput, RoutinePatch } from "./input.ts";
-import { parkingDelegate } from "./parking.ts";
+import { parkingDelegate, type ParkingWaits } from "./parking.ts";
 import { describeCap, startRunClock, type RunClock } from "./run-clock.ts";
 import {
   WINDOW_MS,
@@ -32,7 +32,7 @@ import {
 import * as store from "./store.ts";
 import type { RoutineRecord } from "./store.ts";
 
-export { parkingDelegate };
+export { parkingDelegate, type ParkingWaits };
 export {
   ROUTINES_ENDPOINT_PATH,
   ROUTINES_INSTRUCTIONS,

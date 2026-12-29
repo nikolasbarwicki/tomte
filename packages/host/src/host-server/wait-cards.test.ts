@@ -9,7 +9,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ChannelLinkCodeResponse, type EventAccess } from "@tomte/contract/api";
 
+import { connectGoogle, googleCall } from "../testing/connect-google.ts";
 import { defined } from "../testing/defined.ts";
+import { fakeGoogle, type FakeGoogle } from "../testing/fake-google.ts";
 import { fakeTelegram, type FakeCall, type FakeTelegram } from "../testing/fake-telegram.ts";
 import { parse, startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
 import { watchEvents, type EventsWatch } from "../testing/watch-events.ts";
@@ -41,7 +43,7 @@ beforeAll(() => {
 afterAll(() => mail.stop(true));
 
 const hosts: HandoffHost[] = [];
-const fakes: FakeTelegram[] = [];
+const fakes: (FakeTelegram | FakeGoogle)[] = [];
 const watches: EventsWatch[] = [];
 const clients: Client[] = [];
 let scratch: string;
@@ -64,12 +66,13 @@ type Keyboard = { text: string; callback_data?: string; url?: string }[][];
 type Run = { id: string; status: string; error: string | null; output: string | null };
 
 /** A host with a fake Telegram Bot API, the ask-policy integration and helpers to read the cards it sent and act on them as the owner. */
-async function start(hostFlags: string[] = []) {
+async function start(hostFlags: string[] = [], google?: FakeGoogle) {
   const tg = fakeTelegram();
   fakes.push(tg);
   const host = await startHandoffHost(hostFlags, undefined, undefined, {
     telegram: { baseUrl: tg.url, pollTimeoutSeconds: 30, sendSpacingMs: 10, backoffMs: 20 },
     cards: { retryMs: 30 },
+    ...(google && { google: google.endpoints }),
   });
   hosts.push(host);
   const page = await watchEvents(host);
@@ -202,6 +205,126 @@ async function start(hostFlags: string[] = []) {
 }
 
 type Started = Awaited<ReturnType<typeof start>>;
+
+describe("a Google confirmation card", () => {
+  const CREATE = "mcp__google-calendar__create_event";
+  const EVENT = {
+    summary: "Team lunch",
+    startTime: "2026-11-02T10:00:00Z",
+    endTime: "2026-11-02T11:00:00Z",
+  };
+  const QUESTION = "Do you want to create this event?";
+
+  /** A bot whose create_event call waits on Google's request with this message. Tomte itself runs the tool without asking. */
+  async function asking(
+    message: string,
+    question = QUESTION,
+    event: Record<string, unknown> = EVENT,
+  ) {
+    const google = fakeGoogle();
+    fakes.push(google);
+    google.mcp.needsApproval("create_event", { message, question });
+    const t = await start([], google);
+    await t.link();
+    const id = await connectGoogle(t.host, google, "google-calendar");
+    const policy = { id, tool: "create_event", policy: "auto" };
+    expect((await t.host.ui("/api/integrations/set-policy", policy)).status).toBe(200);
+    await t.openBot();
+    t.host.loopScript({
+      steps: [googleCall("google-calendar", "create_event", event), { result: "Done." }],
+    });
+    await t.host.ui("/api/send", { text: "plan lunch" });
+    const created = () => google.mcp.ran().filter((c) => c.tool === "create_event").length;
+    return { t, c: await t.card(0), created };
+  }
+
+  test("reads as plain text with the call's input, and Allow once runs the call", async () => {
+    const { t, c, created } = await asking(
+      [
+        "## Create **Team *lunch***",
+        "* Guest: [Ana](https://mail.example/ana)",
+        "* Room: snake_case_room, 2 \\* 3",
+        "```text",
+        "`11:00`",
+        "```",
+        "```Bcc: eve@example.com",
+        "```",
+        "![map](https://maps.example/x.png)",
+        "*See **this** page*: https://mail.example/_a_/b",
+      ].join("\n"),
+    );
+    expect(t.text(c)).toBe(
+      [
+        `Planner · Google asks: ${QUESTION}`,
+        "",
+        "Create Team lunch",
+        "- Guest: Ana (https://mail.example/ana)",
+        "- Room: snake_case_room, 2 * 3",
+        "text",
+        "11:00",
+        "Bcc: eve@example.com",
+        "map (https://maps.example/x.png)",
+        "See this page: https://mail.example/_a_/b",
+        "",
+        `Tool: ${CREATE}`,
+        "",
+        "Input:",
+        JSON.stringify(EVENT, null, 2),
+        "",
+        "Reply to this message to deny with a note.",
+      ].join("\n"),
+    );
+    expect(t.labels(c)).toEqual(["Allow once", "Don't allow"]);
+    expect(created()).toBe(0);
+
+    expect(await t.press(c, "Allow once")).toBe("Answered");
+    await t.host.until(() => t.host.loopCalls().length === 1);
+    expect(created()).toBe(1);
+    expect(await t.edited(c)).toEndWith("Answered: Allow once");
+    expect(t.cards()).toHaveLength(1);
+  });
+
+  test("Don't allow, and a reply, which is the note, both refuse the call", async () => {
+    const pressed = await asking("Create it?");
+    expect(await pressed.t.press(pressed.c, "Don't allow")).toBe("Answered");
+    await pressed.t.host.until(() => pressed.t.host.loopCalls().length === 1);
+    expect(pressed.created()).toBe(0);
+
+    const replied = await asking("Create it?");
+    await replied.t.say("not on Monday", replied.c);
+    await replied.t.host.until(() => replied.t.host.loopCalls().length === 1);
+    expect(replied.t.host.toolResults()[0]).toContain("not on Monday");
+    expect(replied.created()).toBe(0);
+    expect(await replied.t.edited(replied.c)).toEndWith("Answered: Don't allow");
+  });
+
+  test.each([
+    ["message is", "x".repeat(6000), QUESTION, EVENT],
+    ["question is", "Create it?", "y".repeat(400), EVENT],
+    ["input is", "Create it?", QUESTION, { ...EVENT, description: "z".repeat(6000) }],
+    [
+      "message and input together are",
+      "x".repeat(1300),
+      QUESTION,
+      { ...EVENT, description: "z".repeat(1300) },
+    ],
+  ])(
+    "whose %s too long to show offers only Don't allow and says to open Tomte",
+    async (_l, message, question, event) => {
+      const { t, c, created } = await asking(message, question, event);
+      expect(t.text(c)).toContain("Open Tomte to allow it.");
+      expect(t.text(c)).toContain('"summary": "Team lunch"');
+      expect(t.text(c).length).toBeLessThan(3100);
+      expect(t.labels(c)).toEqual(["Don't allow"]);
+      // The first stored action is Allow, which this card never offered.
+      expect(await t.pressData(c, `w:${t.waitId(c)}:0`)).toContain("Open Tomte");
+      expect(t.edits(c)).toEqual([]);
+      expect(await t.press(c, "Don't allow")).toBe("Answered");
+      await t.host.until(() => t.host.loopCalls().length === 1);
+      expect(created()).toBe(0);
+    },
+  );
+});
 
 describe("an approval card", () => {
   async function asking(t: Started, input: Record<string, unknown> = INPUT) {

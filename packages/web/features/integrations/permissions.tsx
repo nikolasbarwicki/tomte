@@ -54,9 +54,9 @@ export function Permissions({ integration: i }: { integration: Integration }) {
           <span>
             Off hides a tool, Ask waits for your approval, Auto runs it.{" "}
             <strong className="text-foreground font-medium">
-              Ask tools are denied in scheduled routines
+              In a scheduled routine, Ask pauses the run until you answer
             </strong>
-            ; set Auto on tools a routine needs.
+            ; set Auto on tools it must use without you.
             {i.state !== "connected" &&
               " Settings are kept while disconnected and apply again on reconnect."}
           </span>
@@ -121,6 +121,11 @@ function ToolRow({
     <li className="flex items-center gap-3 px-4 py-2">
       <div className="flex min-w-0 flex-1 flex-col">
         <code className="truncate font-mono text-xs">{t.name}</code>
+        {t.locked && (
+          <span className="text-xs">
+            Sends in your name, so it always asks. Auto is not offered.
+          </span>
+        )}
         {t.description && (
           <span className="text-muted-foreground truncate text-xs" title={t.description}>
             {t.description}

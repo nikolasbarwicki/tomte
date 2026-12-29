@@ -6,12 +6,16 @@
 // Covers: no token yet, a token Telegram rejects, a token it accepts (the page shows the bot running and never the token), the link code
 // with its t.me deep link, linking by sending the code through the fake server, a stranger getting no reply, the linked state, a routine
 // created with "Send the result to my phone" whose run sends its result to the owner's chat, an `@Name` message whose reply comes back
-// to the phone (and a plain message getting the hint), and Unlink.
+// to the phone (and a plain message getting the hint), Google's own approval of a call answered on the phone with Allow once and with
+// Don't allow (packages/host/src/testing/fake-google.ts, also on loopback), and Unlink.
 // Exits non-zero on the first failed check.
+import { connectGoogle, googleCall } from "../packages/host/src/testing/connect-google.ts";
+import { fakeGoogle } from "../packages/host/src/testing/fake-google.ts";
 import { fakeTelegram } from "../packages/host/src/testing/fake-telegram.ts";
 import { startSmoke } from "./smoke-kit.ts";
 
 const telegram = fakeTelegram();
+const google = fakeGoogle();
 const smoke = await startSmoke("channels-ui", {
   timing: {
     telegram: {
@@ -20,6 +24,7 @@ const smoke = await startSmoke("channels-ui", {
       sendSpacingMs: 0,
       backoffMs: 50,
     },
+    google: google.endpoints,
   },
 });
 const { host, page, check, pageErrors } = smoke;
@@ -181,6 +186,63 @@ try {
     "a plain message with no open card got the hint",
   );
 
+  console.log("Google's own approval of a call, answered on the phone");
+  google.mcp.needsApproval("create_event", {
+    message: "Create **Team lunch**",
+    question: "Do you want to create this event?",
+  });
+  const integration = await connectGoogle(host, google, "google-calendar");
+  await host.ui("/api/integrations/set-policy", {
+    id: integration,
+    tool: "create_event",
+    policy: "auto",
+  });
+  const create = googleCall("google-calendar", "create_event", {
+    summary: "Team lunch",
+    startTime: "2026-11-02T10:00:00Z",
+    endTime: "2026-11-02T11:00:00Z",
+  });
+  host.loopScript(
+    { steps: [create, { result: "Created." }] },
+    { steps: [create, { result: "Not created." }] },
+  );
+  const created = () => google.mcp.ran().filter((c) => c.tool === "create_event").length;
+  const confirmations = () =>
+    telegram
+      .of("sendMessage")
+      .filter((c) => String(c.params.text).includes("Google asks: Do you want to create"));
+  for (const [i, { label, ran }] of [
+    { label: "Allow once", ran: 1 },
+    { label: "Don't allow", ran: 1 },
+  ].entries()) {
+    await host.until(() => !host.server.isWorking(botId));
+    telegram.message(owner, "@planner plan lunch");
+    await host.until(() => confirmations().length === i + 1, 10_000);
+    const card = confirmations()[i]!;
+    check(
+      String(card.params.text).includes("\n\nCreate Team lunch\n\n"),
+      "Google's message is on the phone as plain text",
+    );
+    const { inline_keyboard } = card.params.reply_markup as {
+      inline_keyboard: { text: string; callback_data?: string }[][];
+    };
+    const data = inline_keyboard.flat().find((b) => b.text === label)?.callback_data;
+    check(data !== undefined, `the card has the button ${label}`);
+    telegram.press(owner, data!, card.messageId!);
+    await host.until(() => host.loopCalls().length === i + 1, 10_000);
+    check(created() === ran, `${label}: the event was created ${ran} time in all`);
+    await host.until(() =>
+      telegram
+        .of("editMessageText")
+        .some(
+          (e) =>
+            e.params.message_id === card.messageId &&
+            String(e.params.text).endsWith(`Answered: ${label}`),
+        ),
+    );
+    check(true, "the card shows the answer");
+  }
+
   console.log("Unlink");
   await page.getByRole("button", { name: "Unlink" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Unlink" }).click();
@@ -202,4 +264,5 @@ try {
   await smoke.fail(e);
 } finally {
   await telegram.stop();
+  await google.stop();
 }

@@ -7,12 +7,16 @@ import { Spinner } from "@/components/ui/spinner";
 import { disconnect, removeIntegration } from "./api.ts";
 import { Section, useIntegrationAction, type IntegrationAction } from "./parts.tsx";
 
+const GOOGLE_DATA_STAYS =
+  "What bots already read stays in chats, approvals, memory and files until you delete it.";
+
 export function DangerZone({ integration: i }: { integration: Integration }) {
   const disconnecting = useIntegrationAction(i.id);
   const removing = useIntegrationAction(i.id);
   const busy = disconnecting.busy || removing.busy;
   const custom = i.catalogId === null;
   const connected = i.state !== "disconnected";
+  const google = i.transport.type === "google";
   if (!custom && !connected) return null;
   const confirmed = async (
     action: IntegrationAction,
@@ -29,7 +33,11 @@ export function DangerZone({ integration: i }: { integration: Integration }) {
       {connected && (
         <DangerRow
           title={`Disconnect ${i.label}`}
-          description="Deletes its secret from the keychain. Tool settings are kept, so reconnecting restores them."
+          description={
+            google
+              ? `Deletes the sign-in. Your Google client and tool settings are kept. ${GOOGLE_DATA_STAYS}`
+              : "Deletes its secret from the keychain. Tool settings are kept, so reconnecting restores them."
+          }
           action="Disconnect"
           disabled={busy}
           pending={disconnecting.busy}
@@ -38,7 +46,9 @@ export function DangerZone({ integration: i }: { integration: Integration }) {
               disconnecting,
               disconnect,
               `Disconnect ${i.label}?`,
-              "Its stored secret is deleted; tool settings are kept.",
+              google
+                ? `The sign-in is deleted; your Google client and tool settings are kept. ${GOOGLE_DATA_STAYS}`
+                : "Its stored secret is deleted; tool settings are kept.",
               "Disconnect",
             )
           }

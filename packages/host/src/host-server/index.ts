@@ -133,9 +133,9 @@ export interface HostServerOptions {
   frontIdleMs?: number;
   /** How often the absence check runs; an hour when omitted. */
   absenceCheckMs?: number;
-  /** The locked tools (`mcp__<server>__<tool>`) in place of the built-in definitions' own; tests inject them. */
+  /** The locked tools (`mcp__<server>__<tool>`) in place of the Google services' own; tests inject them. */
   lockedTools?: ReadonlySet<string>;
-  /** Where the host reaches Google (sign-in, tokens, the Gmail API); Google's own endpoints for any left out. Tests and smokes point them at a fake. */
+  /** Where the host reaches Google (sign-in, tokens, the hosted MCP servers); Google's own endpoints for any left out. Tests and smokes point them at a fake. */
   google?: Partial<GoogleEndpoints>;
   /** How often the Claude sign-in is checked when nothing else asks; 10 minutes when omitted. */
   claudeRecheckMs?: number;

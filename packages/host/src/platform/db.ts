@@ -500,37 +500,44 @@ const SCHEMA_V27 = (db: Database) => {
     db.run("ALTER TABLE routines ADD COLUMN failures_from INTEGER");
 };
 
-const VAULT_REMOVED = "the credential vault was removed";
-
-// The credential vault is gone. Its open waits are cancelled and already delivered (no handler is left to tell a bot), and a run
-// parked on one fails, its other open waits cancelled with it: nothing would ever resume it. Then its tables go. Its passwords
-// are deleted from the secret store before this step, by `sweepVaultSecrets`. The 'credential' kind stays in the CHECK above.
-const SCHEMA_V28 = (db: Database) => {
-  const t = Date.now();
-  const tables = new Set(
+const tableNames = (db: Database) =>
+  new Set(
     db
       .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'")
       .all()
       .map((r) => r.name),
   );
-  if (tables.has("human_waits")) {
-    if (tables.has("routine_runs")) {
-      const runs = `SELECT run_id FROM human_waits WHERE kind = 'credential' AND state = 'open' AND run_id IS NOT NULL`;
-      db.query(
-        `UPDATE routine_runs SET status = 'failed', error = ?, finished_at = ?,
-           parked_ms = parked_ms + COALESCE(MAX(? - parked_at, 0), 0), parked_at = NULL
-         WHERE status = 'waiting' AND id IN (${runs})`,
-      ).run(VAULT_REMOVED, t, t);
-      db.query(
-        `UPDATE human_waits SET state = 'cancelled', outcome = 'cancelled', note = ?, resolved_at = ?, delivered_at = ?
-         WHERE state = 'open' AND kind <> 'credential' AND run_id IN (${runs})`,
-      ).run(VAULT_REMOVED, t, t);
-    }
+
+/**
+ * Cancels the open waits that match `which`, a condition on `human_waits`, for a feature that is gone. They count as delivered (nothing is
+ * left to tell a bot), and a run parked on one fails with `reason`, its other open waits cancelled with it: nothing would ever resume it.
+ */
+function cancelOpenWaits(db: Database, which: string, reason: string) {
+  const t = Date.now();
+  const tables = tableNames(db);
+  if (!tables.has("human_waits")) return;
+  if (tables.has("routine_runs")) {
+    const runs = `SELECT run_id FROM human_waits WHERE ${which} AND state = 'open' AND run_id IS NOT NULL`;
+    db.query(
+      `UPDATE routine_runs SET status = 'failed', error = ?, finished_at = ?,
+         parked_ms = parked_ms + COALESCE(MAX(? - parked_at, 0), 0), parked_at = NULL
+       WHERE status = 'waiting' AND id IN (${runs})`,
+    ).run(reason, t, t);
     db.query(
       `UPDATE human_waits SET state = 'cancelled', outcome = 'cancelled', note = ?, resolved_at = ?, delivered_at = ?
-       WHERE kind = 'credential' AND state = 'open'`,
-    ).run(VAULT_REMOVED, t, t);
+       WHERE state = 'open' AND run_id IN (${runs})`,
+    ).run(reason, t, t);
   }
+  db.query(
+    `UPDATE human_waits SET state = 'cancelled', outcome = 'cancelled', note = ?, resolved_at = ?, delivered_at = ?
+     WHERE ${which} AND state = 'open'`,
+  ).run(reason, t, t);
+}
+
+// The credential vault is gone: its open waits are cancelled and its tables go. Its passwords are deleted from the secret store before
+// this step, by `sweepVaultSecrets`. The 'credential' kind stays in the CHECK above.
+const SCHEMA_V28 = (db: Database) => {
+  cancelOpenWaits(db, "kind = 'credential'", "the credential vault was removed");
   db.run("DROP TABLE IF EXISTS credential_grants");
   db.run("DROP TABLE IF EXISTS credential_entries");
 };
@@ -575,23 +582,25 @@ const StoredSecret = z.object({
   oauth: z.object({ client: z.record(z.string(), z.unknown()).optional() }).optional(),
 });
 
-/**
- * The ids of Gmail rows still on Google's hosted MCP server. A row converted by V30 has the `builtin` transport and is not found,
- * so the conversion and the secret sweep before it do nothing the second time.
- */
-function hostedGmailRows(db: Database): string[] {
-  const present = db
-    .query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'integrations'")
-    .get();
-  if (!present) return [];
+/** The ids of a catalog entry's rows whose transport is none of `types`, so a conversion does nothing the second time. */
+function rowsNotOn(db: Database, catalogId: string, ...types: string[]): string[] {
+  if (!tableNames(db).has("integrations")) return [];
   return db
-    .query<{ id: string; transport: string }, []>(
-      "SELECT id, transport FROM integrations WHERE catalog_id = 'gmail'",
+    .query<{ id: string; transport: string }, [string]>(
+      "SELECT id, transport FROM integrations WHERE catalog_id = ?",
     )
-    .all()
-    .filter((r) => StoredTransportType.parse(JSON.parse(r.transport)).type !== "builtin")
+    .all(catalogId)
+    .filter((r) => !types.includes(StoredTransportType.parse(JSON.parse(r.transport)).type))
     .map((r) => r.id);
 }
+
+/** Moves a row to `transport` and asks for a new sign-in there. */
+const moveSignedOut = (db: Database, id: string, transport: object, at: number) =>
+  db
+    .query(
+      "UPDATE integrations SET transport = ?, state = 'needs-auth', error = NULL, updated_at = ? WHERE id = ?",
+    )
+    .run(JSON.stringify(transport), at, id);
 
 /** The built-in Gmail tool that replaces each tool of the hosted server; the four label tools became one. */
 const HOSTED_GMAIL_TOOLS: Record<string, { replacedBy: string; readOnly: boolean }> = {
@@ -606,14 +615,12 @@ const HOSTED_GMAIL_TOOLS: Record<string, { replacedBy: string; readOnly: boolean
   unlabel_thread: { replacedBy: "modify_labels", readOnly: false },
 };
 
-// Gmail moved from Google's hosted MCP server to the built-in server. Each hosted row becomes a needs-auth built-in row: the owner
-// signs in once, with the Google client already stored (the secret sweep before this step took the old tokens out). The hosted
-// tools are dropped; only a tool the owner switched Off is kept, under the name of the built-in tool that replaces it (Off if any of
-// the label tools was), so the switch survives. The other built-in tools are added at start with the policies their verb classes
-// give them, and the row's auth is brought to the catalog's by the start-up sync, so the step names neither.
+// Gmail moved from Google's hosted MCP server, which the Claude CLI called, to a server built into the host. Each hosted row becomes a
+// needs-auth built-in row. The hosted tools are dropped; only a tool the owner switched Off is kept, under the name of the built-in tool
+// that replaces it (Off if any of the label tools was), so the switch survives. V33 moves these rows on.
 const SCHEMA_V30 = (db: Database) => {
   const t = Date.now();
-  for (const id of hostedGmailRows(db)) {
+  for (const id of rowsNotOn(db, "gmail", "builtin", "google")) {
     const off = new Map<string, boolean>();
     for (const { tool_name } of db
       .query<{ tool_name: string }, [string]>(
@@ -629,20 +636,18 @@ const SCHEMA_V30 = (db: Database) => {
         `INSERT INTO integration_tools (integration_id, tool_name, description, read_only, destructive, policy, last_seen)
          VALUES (?, ?, '', ?, 0, 'off', ?)`,
       ).run(id, name, readOnly ? 1 : 0, t);
-    db.query(
-      "UPDATE integrations SET transport = ?, state = 'needs-auth', error = NULL, updated_at = ? WHERE id = ?",
-    ).run(JSON.stringify({ type: "builtin", service: "gmail" }), t, id);
+    moveSignedOut(db, id, { type: "builtin", service: "gmail" }, t);
   }
 };
 
 /**
- * Takes the hosted Gmail tokens out of the secret store while the row still names the hosted server; V30 then converts the row. The
- * owner's Google client stays, as it does on Disconnect, so signing in again needs no new client ID and secret. A no-op once the row is
- * converted. A secret that cannot be rewritten is logged and left: the built-in server then asks for a new sign-in itself when
- * Google rejects the old grant's scopes.
+ * Takes the tokens of an earlier Gmail sign-in out of the secret store while the row is not on Google's MCP server as the host calls it;
+ * V33 then converts the row. The owner's Google client stays, as it does on Disconnect, so signing in again needs no new client ID and
+ * secret. A no-op once the row is converted. A secret that cannot be rewritten is logged and left: the row asks for a new sign-in anyway,
+ * which replaces it.
  */
-async function sweepHostedGmailSecrets(db: Database, secrets: SecretStore): Promise<void> {
-  for (const id of hostedGmailRows(db)) {
+async function sweepOldGmailSecrets(db: Database, secrets: SecretStore): Promise<void> {
+  for (const id of rowsNotOn(db, "gmail", "google")) {
     const name = secretName(id);
     try {
       const raw = await secrets.get(name);
@@ -651,10 +656,138 @@ async function sweepHostedGmailSecrets(db: Database, secrets: SecretStore): Prom
       if (client === undefined) await secrets.delete(name);
       else await secrets.set(name, JSON.stringify({ oauth: { client } }));
     } catch (e) {
-      console.error(`[db] removing the hosted Gmail sign-in failed: ${(e as Error).message}`);
+      console.error(`[db] removing the old Gmail sign-in failed: ${(e as Error).message}`);
     }
   }
 }
+
+/**
+ * The step after which the host calls Google's servers of `services` itself, in place of the CLI. The scopes are the same, so each row
+ * keeps its sign-in, its state and the owner's tool settings; stored tools outside the service's table are removed at start.
+ */
+const hostCallsGoogle =
+  (...services: string[]) =>
+  (db: Database) => {
+    for (const service of services)
+      for (const id of rowsNotOn(db, service, "google"))
+        db.query("UPDATE integrations SET transport = ? WHERE id = ?").run(
+          JSON.stringify({ type: "google", service }),
+          id,
+        );
+  };
+
+const SCHEMA_V31 = hostCallsGoogle("google-calendar");
+
+// The wait kind `google_confirmation`, Google's own approval of a call. The CHECK on `human_waits.kind` lists the kinds, so the table is
+// built again with its rows and rowids kept, unless its CHECK already has the kind; the indexes went with the old table and are made
+// again. 'credential' stays for the closed rows V28 kept.
+const REBUILD_HUMAN_WAITS = `
+CREATE TABLE human_waits_v32 (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('tool_approval','question','takeover','credential','google_confirmation')),
+  run_id TEXT,
+  session_id TEXT,
+  payload TEXT NOT NULL,               -- JSON, per kind
+  actions TEXT NOT NULL,               -- JSON array of { id, label }
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','answered','expired','cancelled')),
+  outcome TEXT,
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  resolved_at INTEGER,
+  consumed_at INTEGER,
+  delivered_at INTEGER
+);
+INSERT INTO human_waits_v32 (rowid, id, bot_id, kind, run_id, session_id, payload, actions, state, outcome, note, created_at, expires_at, resolved_at, consumed_at, delivered_at)
+  SELECT rowid, id, bot_id, kind, run_id, session_id, payload, actions, state, outcome, note, created_at, expires_at, resolved_at, consumed_at, delivered_at FROM human_waits ORDER BY rowid;
+DROP TABLE human_waits;
+ALTER TABLE human_waits_v32 RENAME TO human_waits;
+CREATE INDEX human_waits_open ON human_waits(bot_id, created_at) WHERE state = 'open';
+CREATE INDEX human_waits_by_run ON human_waits(run_id) WHERE run_id IS NOT NULL;
+`;
+
+const SCHEMA_V32 = (db: Database) => {
+  const sql = db
+    .query<{ sql: string }, []>(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'human_waits'",
+    )
+    .get()?.sql;
+  if (sql !== undefined && !sql.includes("'google_confirmation'")) db.run(REBUILD_HUMAN_WAITS);
+};
+
+/**
+ * The tools of Google's Gmail server that are Off when the built-in server's tool was, because they do what it could do. `modify_labels`
+ * could also add and remove the label SPAM and remove the label TRASH.
+ */
+const GMAIL_OFF_ALSO: Record<string, readonly string[]> = {
+  modify_labels: [
+    "label_thread",
+    "unlabel_thread",
+    "label_message",
+    "unlabel_message",
+    "update_message_labels",
+    "create_label",
+    "update_label",
+    "mark_thread_spam",
+    "unmark_thread_spam",
+    "mark_message_spam",
+    "unmark_message_spam",
+    "untrash_thread",
+    "untrash_message",
+  ],
+  send_message: ["reply", "forward"],
+  trash_thread: ["trash_message"],
+};
+/**
+ * The tools of Google's Gmail server that are Ask or Off when the built-in server's tool was, because they give out what it did. Only
+ * `get_thread` gave out the text of a mail; `list_drafts` gave a snippet, and Google's gives the text.
+ */
+const GMAIL_READS_ALSO: Record<string, readonly string[]> = {
+  get_thread: ["get_message", "get_draft", "list_drafts"],
+  list_drafts: ["get_draft"],
+};
+
+// The host calls Google's Gmail server itself, in place of the built-in server on the REST API. Each other Gmail row becomes a needs-auth
+// Google row: the owner signs in once, with the Google client already stored (the secret sweep before this step took the tokens
+// out). A tool that keeps its name keeps its policy, one switched Off switches its counterparts Off, and a read on Ask puts its counterparts
+// on Ask; of two policies for one tool the stricter wins. The start-up sync removes the tools that are gone and adds the rest. The
+// arguments have other names, so no approval of a Gmail call holds any longer: open ones are cancelled, and an Allow not used yet is used
+// up. A converted row means the step has run, so it leaves everything alone.
+const SCHEMA_V33 = (db: Database) => {
+  if (!tableNames(db).has("integrations")) return;
+  const t = Date.now();
+  const rows = rowsNotOn(db, "gmail", "google");
+  if (!rows.length && db.query("SELECT 1 FROM integrations WHERE name = 'gmail'").get()) return;
+  for (const id of rows) {
+    const strict = db
+      .query<{ tool_name: string; policy: "ask" | "off" }, [string]>(
+        "SELECT tool_name, policy FROM integration_tools WHERE integration_id = ? AND policy IN ('ask', 'off')",
+      )
+      .all(id);
+    for (const { tool_name, policy } of strict)
+      for (const name of [
+        ...(GMAIL_READS_ALSO[tool_name] ?? []),
+        ...(policy === "off" ? (GMAIL_OFF_ALSO[tool_name] ?? []) : []),
+      ])
+        db.query(
+          `INSERT INTO integration_tools (integration_id, tool_name, description, read_only, destructive, policy, last_seen)
+           VALUES (?, ?, '', 0, 0, ?, ?)
+           ON CONFLICT (integration_id, tool_name) DO UPDATE SET policy = excluded.policy WHERE policy <> 'off'`,
+        ).run(id, name, policy, t);
+    moveSignedOut(db, id, { type: "google", service: "gmail" }, t);
+  }
+  db.run(
+    "DELETE FROM tool_allowances WHERE tool_name IN ('mcp__gmail__modify_labels', 'mcp__gmail__get_attachment')",
+  );
+  const approvals = `kind = 'tool_approval' AND substr(json_extract(payload, '$.tool'), 1, 12) = 'mcp__gmail__'`;
+  cancelOpenWaits(db, approvals, "Gmail moved to Google's MCP server; ask the bot again");
+  db.query(
+    `UPDATE human_waits SET consumed_at = ? WHERE ${approvals} AND state = 'answered' AND consumed_at IS NULL`,
+  ).run(t);
+};
+
+const SCHEMA_V34 = hostCallsGoogle("google-drive", "google-docs", "google-sheets");
 
 const MIGRATIONS = [
   SCHEMA_V1,
@@ -687,6 +820,10 @@ const MIGRATIONS = [
   SCHEMA_V28,
   SCHEMA_V29,
   SCHEMA_V30,
+  SCHEMA_V31,
+  SCHEMA_V32,
+  SCHEMA_V33,
+  SCHEMA_V34,
 ];
 
 /** The schema version this binary writes and the newest database it can open. */
@@ -737,7 +874,7 @@ export async function openDb(dataRoot: string, secrets: SecretStore): Promise<Da
   try {
     schemaVersion(db);
     await sweepVaultSecrets(db, secrets);
-    await sweepHostedGmailSecrets(db, secrets);
+    await sweepOldGmailSecrets(db, secrets);
     return migrate(db);
   } catch (e) {
     db.close();

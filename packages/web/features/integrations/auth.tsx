@@ -10,12 +10,13 @@ import {
 } from "react";
 import { toast } from "sonner";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { errorOf, readJson } from "@/host/api.ts";
+import { cn } from "@/lib/utils";
 
 import { connectOauth, setBearer } from "./api.ts";
 
@@ -109,7 +110,7 @@ function CopyBlock({ value }: { value: string }) {
   );
 }
 
-/** Registering an OAuth client by hand: numbered steps, the redirect address to paste, then the client's ID and secret. */
+/** Registering an OAuth client by hand: a link to the provider's setup page when it has one, numbered steps, the redirect address to paste, then the client's ID and secret. */
 export function OwnClientForm({
   integration: i,
   ownClient,
@@ -131,6 +132,18 @@ export function OwnClientForm({
   };
   return (
     <form onSubmit={submit} className="flex flex-col gap-5">
+      {ownClient.setupUrl && (
+        <a
+          href={ownClient.setupUrl}
+          target="_blank"
+          rel="noreferrer"
+          className={cn(buttonVariants({ variant: "outline" }), "self-start")}
+        >
+          Open {ownClient.appLabel} setup
+          <span className="sr-only">(opens in a new tab)</span>
+          <ArrowSquareOutIcon data-icon="inline-end" aria-hidden />
+        </a>
+      )}
       <ol className="flex flex-col">
         {ownClient.steps.map((s, n) => (
           <li key={s} className="relative flex gap-3 pb-4 last:pb-0">
@@ -140,7 +153,7 @@ export function OwnClientForm({
             <span className="bg-background flex size-6 shrink-0 items-center justify-center rounded-full border text-xs font-medium tabular-nums">
               {n + 1}
             </span>
-            <p className="text-muted-foreground pt-0.5 text-sm">{s}</p>
+            <p className="text-muted-foreground min-w-0 pt-0.5 text-sm wrap-break-word">{s}</p>
           </li>
         ))}
       </ol>

@@ -102,7 +102,7 @@ function openFront({
     integrations: {
       session: async () => ({
         mcpServers: {},
-        builtinServers: {},
+        googleServers: {},
         disallowedTools: [],
         plugins: [],
         policyOf: () => undefined,

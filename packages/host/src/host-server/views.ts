@@ -29,6 +29,7 @@ export interface WaitCounts {
 
 const KIND_LABEL: Record<WaitKind, string> = {
   tool_approval: "Approval",
+  google_confirmation: "Approval",
   question: "Question",
   takeover: "Takeover",
 };

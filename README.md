@@ -22,7 +22,7 @@
 Tomte is not affiliated with xAI or Anthropic.
 
 > [!WARNING]
-> Bots act on your behalf. They can run shell commands, browse the web, read and write files in their folder, call the integrations you connect and message you on Telegram. Each integration tool has an `off` / `ask` / `auto` policy; creating a new bot always asks you, even when everything else is approved, and nothing that asks is ever approved by a scheduled run that nobody watches. On a Linux server, shells and the browser run in a bubblewrap sandbox that fails closed. Read [where your data goes](#your-data) before connecting accounts you care about.
+> Bots act on your behalf. They can run shell commands, browse the web, read and write files in their folder, call the integrations you connect and message you on Telegram. Each integration tool has an `off` / `ask` / `auto` policy; creating a new bot and sending mail through Gmail always ask you, even when everything else is approved, and nothing that asks is ever approved by a scheduled run that nobody watches. On a Linux server, shells and the browser run in a bubblewrap sandbox that fails closed. Read [where your data goes](#your-data) before connecting accounts you care about.
 
 ## Contents
 

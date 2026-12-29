@@ -1,9 +1,24 @@
 import type { Database } from "bun:sqlite";
 
 import type { WaitAction } from "@tomte/contract/events";
+import { z } from "zod";
 
-export type WaitKind = "tool_approval" | "question" | "takeover";
+export type WaitKind = "tool_approval" | "google_confirmation" | "question" | "takeover";
 type WaitState = "open" | "answered" | "expired" | "cancelled";
+
+/**
+ * Google's own approval request for one call. `canonical` is `canonicalInput(input)`, which the next call is matched against, and
+ * `requestState` is what Google wants back, unchanged, with the same tool and input.
+ */
+const GoogleConfirmation = z.object({
+  tool: z.string(),
+  input: z.record(z.string(), z.unknown()),
+  canonical: z.string(),
+  message: z.string(),
+  question: z.string(),
+  requestState: z.string(),
+});
+export type GoogleConfirmation = z.infer<typeof GoogleConfirmation>;
 
 /** What each kind stores about its request: enough to show the card, word the bot's message and carry out the effect after a restart. */
 export interface WaitPayloads {
@@ -14,6 +29,7 @@ export interface WaitPayloads {
     canonical: string;
     reason: string;
   };
+  google_confirmation: GoogleConfirmation;
   /** `eventId` is the external event the question is about; a linked question ends with its turn. */
   question: { question: string; options?: string[]; eventId?: string };
   takeover: { reason: string };
@@ -59,6 +75,11 @@ interface Row {
   consumed_at: number | null;
 }
 
+function payloadOf(r: Row): unknown {
+  const payload: unknown = JSON.parse(r.payload);
+  return r.kind === "google_confirmation" ? GoogleConfirmation.parse(payload) : payload;
+}
+
 const toWait = (r: Row): Wait =>
   ({
     id: r.id,
@@ -66,7 +87,7 @@ const toWait = (r: Row): Wait =>
     kind: r.kind,
     runId: r.run_id,
     sessionId: r.session_id,
-    payload: JSON.parse(r.payload),
+    payload: payloadOf(r),
     actions: JSON.parse(r.actions),
     state: r.state,
     outcome: r.outcome,
@@ -112,6 +133,18 @@ export interface WaitStore {
   markConsumed(id: string, at: number): boolean;
   /** Uses up the oldest unused `allow` of `botId` for `tool` with exactly the canonical input; false when there is none. */
   consumeAllowance(botId: string, tool: string, canonical: string, at: number): boolean;
+  /**
+   * The unused Google confirmations `botId` was allowed after `since` for `tool` with exactly the canonical input, newest first. One of a
+   * routine run counts only while that run has not ended: a deleted run has no row.
+   */
+  usableConfirmations(
+    botId: string,
+    tool: string,
+    canonical: string,
+    since: number,
+  ): { id: string; requestState: string }[];
+  /** Makes a used Google confirmation unused again. */
+  restoreConfirmation(id: string): void;
   removeBot(botId: string): void;
 }
 
@@ -193,6 +226,23 @@ export function createWaitStore(db: Database): WaitStore {
            )`,
         )
         .run(at, botId, tool, canonical).changes > 0,
+    usableConfirmations: (botId, tool, canonical, since) =>
+      db
+        .query<{ id: string; requestState: string }, [string, string, string, number]>(
+          `SELECT id, json_extract(payload, '$.requestState') AS requestState FROM human_waits
+           WHERE kind = 'google_confirmation' AND state = 'answered' AND outcome = 'allow' AND consumed_at IS NULL
+             AND bot_id = ? AND json_extract(payload, '$.tool') = ? AND json_extract(payload, '$.canonical') = ?
+             AND resolved_at > ?
+             AND (run_id IS NULL OR run_id IN (SELECT id FROM routine_runs WHERE status IN ('running', 'waiting')))
+           ORDER BY resolved_at DESC, rowid DESC`,
+        )
+        .all(botId, tool, canonical, since),
+    restoreConfirmation: (id) =>
+      void db
+        .query(
+          `UPDATE human_waits SET consumed_at = NULL WHERE id = ? AND kind = 'google_confirmation'`,
+        )
+        .run(id),
     removeBot: (botId) => void db.query(`DELETE FROM human_waits WHERE bot_id = ?`).run(botId),
   };
 }

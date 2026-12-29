@@ -41,6 +41,25 @@ test("cancelling removes only that queued message", () => {
   expect(items).toEqual([{ kind: "queued", id: "q2", text: "b", mentions: undefined }]);
 });
 
+test("Google's approval request is a card that keeps its text and closes with the answer, whoever gave it", () => {
+  const card = {
+    id: "g1",
+    tool: "mcp__google-calendar__create_event",
+    question: "Create this event?",
+    message: "**Create** the event?",
+    input: "{}",
+    actions: [{ id: "allow", label: "Allow once" }],
+  };
+  const items = play([
+    { type: "google_confirmation", ...card },
+    { type: "answered", id: "other", value: "deny" },
+  ]);
+  expect(items).toEqual([{ kind: "google_confirmation", ...card }]);
+  expect(reduce(items, { type: "answered", id: "g1", value: "allow" })).toEqual([
+    { kind: "google_confirmation", ...card, answer: "allow" },
+  ]);
+});
+
 const task = (state: "running" | "done" | "failed", goal = "research X") =>
   ({ type: "task", taskId: "t1", goal, state, startedAt: 1 }) as const;
 
@@ -169,4 +188,108 @@ test("a report that arrives while a message is queued stays before the queued me
     { type: "report", taskId: "t1", text: "Done." },
   ]);
   expect(items.map((i) => i.kind)).toEqual(["report", "queued"]);
+});
+
+test("a question closes with its answer, or stays unanswered when its turn ends first", () => {
+  const items = play([
+    { type: "ask", id: "a1", question: "Which database?", options: ["Postgres"], eventId: "e1" },
+    { type: "ask", id: "a2", question: "Which port?" },
+    { type: "answered", id: "a1", value: "Postgres" },
+    { type: "ask_expired", id: "a2" },
+  ]);
+  expect(items).toEqual([
+    {
+      kind: "ask",
+      id: "a1",
+      question: "Which database?",
+      options: ["Postgres"],
+      eventId: "e1",
+      answer: "Postgres",
+    },
+    { kind: "ask", id: "a2", question: "Which port?", expired: true },
+  ]);
+});
+
+test("an approval card closes only on its own answer", () => {
+  const card = {
+    tool: "Bash",
+    reason: "runs a command",
+    input: "{}",
+    actions: [{ id: "allow", label: "Allow" }],
+  };
+  const items = play([
+    { type: "approve", id: "p1", ...card },
+    { type: "approve", id: "p2", ...card },
+    { type: "answered", id: "p2", value: "deny" },
+  ]);
+  expect(items).toEqual([
+    { kind: "approve", id: "p1", ...card },
+    { kind: "approve", id: "p2", ...card, answer: "deny" },
+  ]);
+});
+
+test("a wait is resolved with the label of what the owner did", () => {
+  const items = play([
+    { type: "wait", id: "w1", kind: "takeover", title: "Sign in", actions: [] },
+    { type: "wait_resolved", id: "other", label: "Skipped" },
+    { type: "wait_resolved", id: "w1", label: "Done" },
+  ]);
+  expect(items).toEqual([
+    {
+      kind: "wait",
+      id: "w1",
+      waitKind: "takeover",
+      title: "Sign in",
+      detail: undefined,
+      actions: [],
+      resolved: "Done",
+    },
+  ]);
+});
+
+test("an external item follows its own state changes", () => {
+  const items = play([
+    { type: "external", id: "x1", kind: "question", source: "ci", title: "Deploy?", state: "open" },
+    { type: "external", id: "x2", kind: "question", source: "ci", title: "Retry?", state: "open" },
+    { type: "external_state", id: "x1", state: "acted" },
+  ]);
+  expect(items).toMatchObject([
+    { kind: "external", id: "x1", eventKind: "question", state: "acted" },
+    { kind: "external", id: "x2", state: "open" },
+  ]);
+});
+
+test("notices keep their place in the thread, and a compaction says how much it summarized", () => {
+  const items = play([
+    { type: "routine", name: "Morning mail", trigger: "schedule" },
+    { type: "delta", text: "Hello" },
+    { type: "session" },
+    { type: "compacted", trigger: "auto", preTokens: 154_000 },
+    { type: "info", text: "Paused" },
+    { type: "error", message: "Lost the connection" },
+  ]);
+  expect(items).toEqual([
+    { kind: "routine", name: "Morning mail", trigger: "schedule" },
+    { kind: "assistant", text: "Hello" },
+    { kind: "session" },
+    { kind: "info", text: "Context compacted (auto) · 154k tokens summarized" },
+    { kind: "info", text: "Paused" },
+    { kind: "error", text: "Lost the connection" },
+  ]);
+});
+
+test("a handoff shows which way it went and with whom", () => {
+  expect(
+    play([
+      {
+        type: "handoff",
+        direction: "received",
+        bot: "Writer",
+        botId: "b2",
+        title: "Draft the post",
+        status: "submitted",
+        text: "Please draft it.",
+      },
+    ]),
+  ).toMatchObject([{ kind: "handoff", direction: "received", bot: "Writer", botId: "b2" }]);
 });

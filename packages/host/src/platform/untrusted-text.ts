@@ -5,3 +5,10 @@ const INVISIBLE =
 
 /** Text from outside the host (a web page, an external process) without the characters that hide or reorder it. */
 export const stripInvisible = (s: string) => s.replace(INVISIBLE, "");
+
+/** The first `max` characters of `text`; one fewer when the cut would leave half of a surrogate pair. */
+export function firstChars(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+}

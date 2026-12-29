@@ -1,6 +1,6 @@
 # 0012: Gmail is a built-in integration on the Gmail REST API, and sending always asks
 
-Status: accepted. Relates to [ADR-0003](0003-feature-modules-and-dependency-rules.md) (the integrations module keeps its layer), [ADR-0009](0009-unattended-runs-park-on-durable-human-waits.md) (a routine's approval parks the run; always-allowed tools) and [ADR-0010](0010-channels-deliver-needs-you-items.md) (a channel shows the wait's own actions). The spec is `.scratch/gmail-native/spec.md`; the research is `docs/research/google-oauth-research.md`.
+Status: superseded by [ADR-0017](0017-google-services-run-through-googles-mcp-servers.md): Gmail runs on Google's hosted MCP server, called by the host, and the REST client is deleted. Related to [ADR-0003](0003-feature-modules-and-dependency-rules.md) (the integrations module keeps its layer), [ADR-0009](0009-unattended-runs-park-on-durable-human-waits.md) (a routine's approval parks the run; always-allowed tools) and [ADR-0010](0010-channels-deliver-needs-you-items.md) (a channel shows the wait's own actions). The spec is `.scratch/gmail-native/spec.md`; the research is `docs/research/google-oauth-research.md`.
 
 ## Context
 

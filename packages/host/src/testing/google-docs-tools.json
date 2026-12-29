@@ -1,0 +1,87 @@
+{
+  "tools": [
+    {
+      "name": "read_doc",
+      "description": "This tool retrieves a JSON representation of the Google Doc given its document ID.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commentsIncluded": {
+            "type": "boolean"
+          },
+          "documentId": {
+            "type": "string"
+          },
+          "suggestionsViewMode": {
+            "enum": [
+              "DEFAULT_FOR_CURRENT_ACCESS",
+              "SUGGESTIONS_INLINE",
+              "PREVIEW_SUGGESTIONS_ACCEPTED",
+              "PREVIEW_WITHOUT_SUGGESTIONS"
+            ],
+            "type": "string"
+          }
+        },
+        "required": ["documentId"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "update_doc",
+      "description": "Updates a document using batch update requests.",
+      "inputSchema": {
+        "type": "object",
+        "$defs": {
+          "WriteControl": {
+            "properties": {
+              "requiredRevisionId": {
+                "type": "string"
+              },
+              "targetRevisionId": {
+                "type": "string"
+              },
+              "writeMode": {
+                "enum": ["WRITE_MODE_UNSPECIFIED", "EDIT", "SUGGEST"],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "properties": {
+          "documentId": {
+            "type": "string"
+          },
+          "requests": {
+            "items": {
+              "additionalProperties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "writeControl": {
+            "$ref": "#/$defs/WriteControl"
+          }
+        },
+        "required": ["documentId"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    }
+  ]
+}

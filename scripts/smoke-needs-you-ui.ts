@@ -5,7 +5,10 @@
 // a real model or the OS. Covers: a chip and free text while the bot's held turn has a pending question about the item (the
 // question gets the value, no message is queued or sent, the item closes only then), keyboard triage, an idle and a busy bot
 // without a question (sent / queued, closed only on delivery), a question whose turn died (its card is marked expired and the
-// item can still be answered), and a second page that races the first. Exits non-zero on the first failed check.
+// item can still be answered), a second page that races the first, and Google's own approval card (against the loopback fake Google):
+// its Markdown with no image loaded, Allow once from the card and Don't allow from the bar. Exits non-zero on the first failed check.
+import { connectGoogle, googleCall } from "../packages/host/src/testing/connect-google.ts";
+import { fakeGoogle } from "../packages/host/src/testing/fake-google.ts";
 import {
   eventAccess,
   eventPoster,
@@ -15,7 +18,8 @@ import {
   startSmoke,
 } from "./smoke-kit.ts";
 
-const smoke = await startSmoke("needs-you-ui");
+const google = fakeGoogle();
+const smoke = await startSmoke("needs-you-ui", { timing: { google: google.endpoints } });
 const { host, page, context, check, pageErrors } = smoke;
 const { sends, answers } = recordRequests(page);
 
@@ -263,8 +267,81 @@ try {
   check(host.toolResults().at(-1) === "staging", "a button of the row answers the question");
   await turnsOver();
 
+  console.log("Google's own approval of a call");
+  const question = "Do you want to create this event?";
+  google.mcp.needsApproval("create_event", {
+    message: "Create **Team lunch**\n\n![pixel](https://images.example.test/pixel.png)",
+    question,
+  });
+  const integration = await connectGoogle(host, google, "google-calendar");
+  await host.ui("/api/integrations/set-policy", {
+    id: integration,
+    tool: "create_event",
+    policy: "auto",
+  });
+  const create = googleCall("google-calendar", "create_event", {
+    summary: "Team lunch",
+    startTime: "2026-11-02T10:00:00Z",
+    endTime: "2026-11-02T11:00:00Z",
+  });
+  const images: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("images.example.test")) images.push(r.url());
+  });
+  const created = () => google.mcp.ran().filter((c) => c.tool === "create_event").length;
+  host.loopScript(
+    { steps: [create, { result: "Created." }] },
+    { steps: [create, { result: "Not created." }] },
+  );
+  const calls = host.loopCalls().length;
+  await box.fill("plan lunch");
+  await sendWithEnter(box);
+  const googleCard = page.locator('[id^="card-"]', { hasText: question }).last();
+  await googleCard.getByRole("button", { name: "Allow once", exact: true }).waitFor();
+  await settled(1);
+  // A new row has no `innerText` until the browser renders it, so the checks read `textContent`.
+  check(
+    (await googleCard.textContent())?.includes("Google asks for your approval") === true,
+    "the card says the request comes from Google",
+  );
+  check(
+    (await googleCard.locator('[data-streamdown="strong"]').textContent()) === "Team lunch",
+    "Google's message is shown as Markdown",
+  );
+  check(
+    (await googleCard.locator("img").count()) === 0 && images.length === 0,
+    "its image is not loaded",
+  );
+  check(
+    (await googleCard.textContent())?.includes('"summary": "Team lunch"') === true,
+    "the call's input is shown without a click",
+  );
+  await smoke.shot("google-confirmation");
+  check(created() === 0, "nothing ran before the answer");
+  await googleCard.getByRole("button", { name: "Allow once", exact: true }).click();
+  await host.until(() => host.loopCalls().length === calls + 1);
+  await settled(0);
+  check(created() === 1, "Allow once ran the call");
+  check(
+    (await googleCard.textContent())?.includes("Allowed") === true,
+    "the card says it was allowed",
+  );
+  await turnsOver();
+  await box.fill("plan it again");
+  await sendWithEnter(box);
+  await googleCard.getByRole("button", { name: "Don't allow", exact: true }).waitFor();
+  await settled(1);
+  await expand();
+  await item(question).getByRole("button", { name: "Don't allow", exact: true }).click();
+  await host.until(() => host.loopCalls().length === calls + 2);
+  await settled(0);
+  check(created() === 1, "Don't allow in the bar ran nothing");
+  await turnsOver();
+
   check(pageErrors.length === 0, `no page errors ${pageErrors.join("; ")}`);
   await smoke.pass();
 } catch (e) {
   await smoke.fail(e);
+} finally {
+  await google.stop();
 }

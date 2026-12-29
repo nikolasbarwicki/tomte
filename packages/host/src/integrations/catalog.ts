@@ -1,19 +1,20 @@
 import type {
-  BuiltinService,
   CatalogInfo,
+  GoogleService,
   IntegrationAuth,
   OwnClient,
 } from "@tomte/contract/events";
 
+import { GOOGLE_SERVICES } from "./google/services.ts";
 import { ICONS } from "./icons.ts";
 
-/** A built-in service. Adding one means adding an entry here, not a new code path. It names a hosted MCP server by `url`, or a server the host runs itself by `builtin`. */
+/** A built-in service. Adding one means adding an entry here, not a new code path. It names a hosted MCP server by `url`, or a Google service, whose URL and scopes `GOOGLE_SERVICES` holds, by `google`. */
 export type CatalogEntry = CatalogInfo & {
   id: string;
   label: string;
   /** What the screen asks for; "none" until an auth flow for the service exists. */
   auth: IntegrationAuth;
-} & ({ url: string; builtin?: undefined } | { builtin: BuiltinService; url?: undefined });
+} & ({ url: string; google?: undefined } | { google: GoogleService; url?: undefined });
 
 const GITHUB_OAUTH: OwnClient = {
   appLabel: "GitHub OAuth App",
@@ -25,48 +26,29 @@ const GITHUB_OAUTH: OwnClient = {
   ],
 };
 
-const HOSTED_GOOGLE_APIS =
-  "Google Calendar API and Calendar MCP API, Google Sheets API and Sheets MCP API, Google Docs API and Docs MCP API, Google Drive API and Drive MCP API";
-
-const scopeUrls = (scope: string) =>
-  scope
+/**
+ * Every Google service shares this `appLabel`, so the client the user enters for one is reused by the rest. `setupUrl` opens
+ * Google's Personal mode page, which enables the Workspace APIs and MCP services and creates the client.
+ */
+const googleClient = (service: GoogleService): OwnClient => ({
+  appLabel: "Google OAuth client",
+  setupUrl:
+    "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=web&isAgent=true",
+  scope: GOOGLE_SERVICES[service].scope
     .split(" ")
     .map((s) => `https://www.googleapis.com/auth/${s}`)
-    .join(" ");
-
-const PASTE_GOOGLE_CLIENT =
-  "Paste the Client ID and Client secret here and press Connect. If another Google service is already connected, leave both empty to reuse its client.";
-
-/** Every Google service shares this `appLabel`, so the client the user enters for one is reused by the rest. */
-const GOOGLE_APP_LABEL = "Google OAuth client";
-
-/** A Google service on a hosted MCP server, which is a Developer Preview. */
-const googleClient = (scope: string): OwnClient => ({
-  appLabel: GOOGLE_APP_LABEL,
-  scope: scopeUrls(scope),
+    .join(" "),
   steps: [
-    "Join the Google Workspace Developer Preview Program with the Google account that owns the project.",
-    `In Google Cloud Console, create or pick a project. For each Google service you connect, enable its API and its MCP API: ${HOSTED_GOOGLE_APIS}.`,
-    "Under Google Auth Platform → Branding/Audience, configure the consent screen.",
-    "Choose Internal for a Workspace account. Otherwise choose External and add yourself as a test user; in Testing status Google expires refresh tokens after seven days, so you will sign in again weekly.",
-    `Under Data Access add the scopes ${scope.split(" ").join(", ")}.`,
-    "Under Clients create one client of type Web application, mark it for an AI-powered agent, and add the redirect address below as an authorized redirect URI. Every Google service uses this client.",
-    PASTE_GOOGLE_CLIENT,
+    "If another Google card already uses a client you made with these steps, skip them: leave both fields empty and press Connect.",
+    "Press the button above and sign in with the Google account you want to connect. Only that account can use the client. A Google Workspace account may use an Internal app instead: follow the manual setup at developers.google.com/workspace/guides/configure-mcp-servers, which enables the APIs and MCP services and adds the scopes.",
+    "If Google asks for a project, choose Create a new project. An existing External project cannot be changed to Personal mode.",
+    "Enter a name for the client and keep Web application as the application type.",
+    "Under Authorized redirect URIs, add the redirect address shown below.",
+    "Check that Use this client for an AI-powered agent is selected.",
+    "Agree to the Google API Services User Data Policy and press Continue.",
+    "Copy the Client ID and Client secret into this card and press Connect. One client works for all five Google cards. Enter a new one if the old client was made another way.",
   ],
 });
-
-/** Gmail runs on the generally available Gmail API inside the host: no preview, no MCP API, no agent flag. */
-const GMAIL_CLIENT: OwnClient = {
-  appLabel: GOOGLE_APP_LABEL,
-  scope: scopeUrls("gmail.modify"),
-  steps: [
-    "In Google Cloud Console, create or pick a project and enable the Gmail API.",
-    "Under Google Auth Platform → Branding/Audience, configure the consent screen and choose External (a Workspace account may choose Internal). Add yourself as a test user. A personal account sees Google's unverified-app warning when it signs in; continue past it. In Testing status Google expires refresh tokens after seven days, so you will sign in again weekly.",
-    "Under Data Access add the scope gmail.modify.",
-    "Under Clients create one client of type Web application and add the redirect address below as an authorized redirect URI. Every Google service uses this client.",
-    PASTE_GOOGLE_CLIENT,
-  ],
-};
 
 const SLACK_APP: OwnClient = {
   appLabel: "Slack app",
@@ -85,8 +67,8 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "gmail",
     label: "Gmail",
-    builtin: "gmail",
-    auth: { kind: "oauth", client: "own", ownClient: GMAIL_CLIENT },
+    google: "gmail",
+    auth: { kind: "oauth", client: "own", ownClient: googleClient("gmail") },
     category: "Communication",
     tagline: "Search, read, draft and send email",
     icon: ICONS.gmail,
@@ -100,14 +82,8 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "google-calendar",
     label: "Google Calendar",
-    url: "https://calendarmcp.googleapis.com/mcp/v1",
-    auth: {
-      kind: "oauth",
-      client: "own",
-      ownClient: googleClient(
-        "calendar.calendarlist.readonly calendar.events.freebusy calendar.events",
-      ),
-    },
+    google: "google-calendar",
+    auth: { kind: "oauth", client: "own", ownClient: googleClient("google-calendar") },
     category: "Productivity",
     tagline: "Events, availability and invitations",
     icon: ICONS.googleCalendar,
@@ -120,12 +96,8 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "google-sheets",
     label: "Google Sheets",
-    url: "https://sheetsmcp.googleapis.com/mcp/v1",
-    auth: {
-      kind: "oauth",
-      client: "own",
-      ownClient: googleClient("drive.readonly drive.file spreadsheets"),
-    },
+    google: "google-sheets",
+    auth: { kind: "oauth", client: "own", ownClient: googleClient("google-sheets") },
     category: "Productivity",
     tagline: "Read and update spreadsheets",
     icon: ICONS.googleSheets,
@@ -137,12 +109,8 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "google-docs",
     label: "Google Docs",
-    url: "https://docsmcp.googleapis.com/mcp/v1",
-    auth: {
-      kind: "oauth",
-      client: "own",
-      ownClient: googleClient("drive.readonly drive.file documents"),
-    },
+    google: "google-docs",
+    auth: { kind: "oauth", client: "own", ownClient: googleClient("google-docs") },
     category: "Productivity",
     tagline: "Read and edit documents",
     icon: ICONS.googleDocs,
@@ -154,8 +122,8 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "google-drive",
     label: "Google Drive",
-    url: "https://drivemcp.googleapis.com/mcp/v1",
-    auth: { kind: "oauth", client: "own", ownClient: googleClient("drive.readonly drive.file") },
+    google: "google-drive",
+    auth: { kind: "oauth", client: "own", ownClient: googleClient("google-drive") },
     category: "Productivity",
     tagline: "Search, read and create files",
     icon: ICONS.googleDrive,

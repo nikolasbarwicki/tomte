@@ -12,7 +12,7 @@ import { createBot, TurnError, type TurnUsage } from "../bots/index.ts";
 import type { Events } from "../events/index.ts";
 import { migrate } from "../platform/db.ts";
 import { defined } from "../testing/defined.ts";
-import { createWaits, type Wait, type Waits } from "../waits/index.ts";
+import { createWaits, googleConfirmation, type Wait, type Waits } from "../waits/index.ts";
 import {
   Conflict,
   createRoutines,
@@ -474,6 +474,93 @@ test("what a run that the last process left running asked the owner is cancelled
   routines.start();
   expect(runsOf(r.id)[0]).toMatchObject({ id: "stale", status: "interrupted" });
   expect(waits.list(botId)).toEqual([]);
+});
+
+const GOOGLE_CALL = { tool: "mcp__google-calendar__create_event", input: { summary: "Lunch" } };
+const askGoogle = (runId: string) =>
+  waits.open(botId, {
+    ...googleConfirmation({
+      ...GOOGLE_CALL,
+      prompt: { message: "Create it?", question: "Allow?", requestState: "state" },
+    }),
+    runId,
+  }).id;
+const takeGoogle = () => waits.takeConfirmation(botId, GOOGLE_CALL.tool, GOOGLE_CALL.input);
+
+/** A run that parked on Google's request, was allowed and works again; it has not used the Allow. */
+async function allowedByGoogle() {
+  const r = routines.create(botId, { name: "h", instruction: "i", schedule: hourly });
+  routines.testRun(r.id);
+  const first = defined(jobs[0], "job");
+  const id = askGoogle(first.runId);
+  first.resolve("I asked the owner");
+  await until(() => routines.get(r.id).lastRun?.status === "waiting");
+  expect(waits.answer(id, "allow")).toBe(true);
+  await until(() => jobs.length === 2);
+  return { r, job: defined(jobs[1], "job") };
+}
+type Allowed = Awaited<ReturnType<typeof allowedByGoogle>>;
+
+const RUN_ENDS: [string, (a: Allowed) => Promise<void>][] = [
+  [
+    "succeeds",
+    async ({ r, job }) => {
+      job.resolve("done without it");
+      await until(() => runsOf(r.id)[0]?.status === "succeeded");
+    },
+  ],
+  [
+    "fails",
+    async ({ r, job }) => {
+      job.reject(new Error("the CLI crashed"));
+      await until(() => runsOf(r.id)[0]?.status === "failed");
+    },
+  ],
+  ["is deleted with its routine", ({ r }) => routines.remove(r.id)],
+];
+for (const [how, end] of RUN_ENDS)
+  test(`a Google confirmation a run did not use is void once the run ${how}`, async () => {
+    const run = await allowedByGoogle();
+    const taken = defined(takeGoogle());
+    taken.restore();
+    expect(takeGoogle()?.requestState).toBe("state");
+    await end(run);
+    // Not even a call that gives it back late makes it usable again.
+    taken.restore();
+    expect(takeGoogle()).toBeUndefined();
+  });
+
+test("a Google confirmation outlives a run's next park, and is void once a new session cancels the run", async () => {
+  const { r, job } = await allowedByGoogle();
+  askQuestion(job.runId);
+  job.resolve("one more question");
+  await until(() => runsOf(r.id)[0]?.status === "waiting");
+  defined(takeGoogle()).restore();
+  routines.sessionEnded(botId);
+  expect(takeGoogle()).toBeUndefined();
+});
+
+test("a Google confirmation is void once its run is found interrupted at start", () => {
+  const r = routines.create(botId, { name: "h", instruction: "i", schedule: hourly });
+  store.insertRun(db, {
+    id: "stale",
+    routineId: r.id,
+    trigger: "manual",
+    scheduledFor: null,
+    status: "running",
+    sessionId: null,
+    output: null,
+    error: null,
+    startedAt: clock,
+    finishedAt: null,
+    usage: null,
+    costUsd: null,
+    parkedMs: 0,
+  });
+  expect(waits.answer(askGoogle("stale"), "allow")).toBe(true);
+  defined(takeGoogle()).restore();
+  routines.start();
+  expect(takeGoogle()).toBeUndefined();
 });
 
 test("resuming a run that is not waiting is refused", async () => {

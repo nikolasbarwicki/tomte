@@ -156,6 +156,19 @@ export const ServerEvent = z.discriminatedUnion("type", [
     /** The card's buttons, the main one first; answering one sends its `id` to `/api/answer`. */
     actions: z.array(WaitAction),
   }),
+  /**
+   * Google itself asks for the owner's approval of one call of its tool. `message` is Google's Markdown and can quote other people's
+   * text; `input` is the call's input as JSON. Answered through `/api/answer` and closed by `answered`, as an `approve` is.
+   */
+  z.object({
+    type: z.literal("google_confirmation"),
+    id: z.string(),
+    tool: z.string(),
+    question: z.string(),
+    message: z.string(),
+    input: z.string(),
+    actions: z.array(WaitAction),
+  }),
   z.object({ type: z.literal("answered"), id: z.string(), value: z.string() }),
   /** A question linked to an external event can no longer be answered, because its turn ended; the card stops offering answers. */
   z.object({ type: z.literal("ask_expired"), id: z.string() }),
@@ -478,12 +491,19 @@ export const ToolPolicy = z.enum(["off", "ask", "auto"]);
 export type ToolPolicy = z.infer<typeof ToolPolicy>;
 export const ConnState = z.enum(["disconnected", "connected", "needs-auth", "failed"]);
 export type ConnState = z.infer<typeof ConnState>;
+/** A Google service the host reaches at Google's hosted MCP server; also its catalog id, its integration's name and its MCP server name. */
+export const GoogleService = z.enum([
+  "gmail",
+  "google-calendar",
+  "google-drive",
+  "google-docs",
+  "google-sheets",
+]);
+export type GoogleService = z.infer<typeof GoogleService>;
 /**
- * `skillsDir`: absolute path of a local folder of skills; custom integrations only. A `builtin` transport is a server the host
- * itself runs in process, named by the service it speaks for.
+ * `skillsDir`: absolute path of a local folder of skills; custom integrations only. A `google` transport is one of Google's hosted
+ * servers, which the host calls itself: the Claude CLI gets an in-process server in its place and never the sign-in.
  */
-export const BuiltinService = z.enum(["gmail"]);
-export type BuiltinService = z.infer<typeof BuiltinService>;
 export const IntegrationTransport = z.union([
   z.object({
     type: z.enum(["http", "sse"]),
@@ -498,15 +518,19 @@ export const IntegrationTransport = z.union([
     skillsDir: z.string().exactOptional(),
   }),
   z.object({
-    type: z.literal("builtin"),
-    service: BuiltinService,
+    type: z.literal("google"),
+    service: GoogleService,
     skillsDir: z.string().exactOptional(),
   }),
 ]);
 export type IntegrationTransport = z.infer<typeof IntegrationTransport>;
-/** An OAuth client the user registers with the provider, because the provider rejects dynamic registration. */
+/**
+ * An OAuth client the user registers with the provider, because the provider rejects dynamic registration. `setupUrl` is the
+ * provider's page where the steps start.
+ */
 export const OwnClient = z.object({
   appLabel: z.string(),
+  setupUrl: z.string().exactOptional(),
   steps: z.array(z.string()),
   scope: z.string().exactOptional(),
 });
@@ -538,7 +562,7 @@ export const IntegrationTool = z.object({
   readOnly: z.boolean(),
   destructive: z.boolean(),
   policy: ToolPolicy,
-  /** Computed from the built-in integration's definition, never stored: a locked tool always asks, so its policy is Ask or Off. */
+  /** Computed from the Google service's tool table, never stored: a locked tool always asks, so its policy is Ask or Off. */
   locked: z.boolean(),
   lastSeen: z.number(),
 });

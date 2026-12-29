@@ -3,7 +3,14 @@ import { randomUUID } from "node:crypto";
 
 import type { ServerEvent, WaitAction } from "@tomte/contract/events";
 
-import { createWaitStore, type Wait, type WaitKind, type WaitPayloads } from "./store.ts";
+import { stripInvisible } from "../platform/untrusted-text.ts";
+import {
+  createWaitStore,
+  type GoogleConfirmation,
+  type Wait,
+  type WaitKind,
+  type WaitPayloads,
+} from "./store.ts";
 
 export type { Wait, WaitKind } from "./store.ts";
 
@@ -20,6 +27,12 @@ type WaitOutcome = "timeout" | "expired" | "cancelled";
 const WAIT_EXPIRY_MS = 24 * 60 * 60_000;
 
 const SWEEP_MS = 60_000;
+
+/** How long an allowed Google confirmation stays usable after the owner's answer. */
+const CONFIRMATION_USABLE_MS = 24 * 60 * 60_000;
+
+/** How long a call let past Tomte's card keeps its Google confirmation from letting another past. */
+const RESERVATION_MS = 60_000;
 
 export interface WaitSpec<K extends WaitKind = WaitKind> {
   kind: K;
@@ -76,12 +89,12 @@ export interface WaitsOptions {
 }
 
 /**
- * Every human wait a bot raises: a tool approval, an `ask_user` question and a takeover. Each is a row in
+ * Every human wait a bot raises: a tool approval, a Google confirmation, an `ask_user` question and a takeover. Each is a row in
  * `human_waits`, so an open wait survives a restart; the card shows in the bot's chat and closes with its answer, and the bot hears
  * the outcome either through the tool call still waiting for it or as a `<human-wait-result>` message.
  */
 export interface Waits {
-  /** Says what a kind shows and does; the browser registers `takeover`, the module itself `tool_approval` and `question`. */
+  /** Says what a kind shows and does; the browser registers `takeover`, the module itself the others. */
   register<K extends WaitKind>(kind: K, handler: WaitHandler<NoInfer<K>>): void;
   /** Stores the wait, shows its card and returns at once. */
   open<K extends WaitKind>(botId: string, spec: WaitSpec<K>): WaitingForUser;
@@ -103,6 +116,23 @@ export interface Waits {
   cards(botId: string): ServerEvent[];
   /** Allows a tool call once when the user approved exactly this input and no call has used that approval yet. */
   consumeApproval(botId: string, tool: string, input: Record<string, unknown>): boolean;
+  /**
+   * A Google confirmation the owner allowed for exactly this bot, tool and input, in the last 24 hours, that no call has used; one of a
+   * routine run counts only until the run ends. Reading it uses it up, so of two calls made at once one gets it. `restore` undoes that.
+   * It needs no `admitConfirmed` first.
+   */
+  takeConfirmation(
+    botId: string,
+    tool: string,
+    input: Record<string, unknown>,
+  ): { requestState: string; restore(): void } | undefined;
+  /**
+   * Lets one call past Tomte's card for each confirmation `takeConfirmation` would give, and reserves that confirmation until it is taken
+   * or a minute has passed.
+   */
+  admitConfirmed(botId: string, tool: string, input: Record<string, unknown>): boolean;
+  /** Makes a Google confirmation unused again, for a call that never reached Google. */
+  restoreConfirmation(id: string): void;
   /** Cancels every open wait of a routine run without telling the bot, as the run ended. Returns how many were open. */
   cancelRun(runId: string, reason: string): number;
   /** A run's waits that are open, or closed with an outcome the run has not yet given the bot, oldest first. */
@@ -136,6 +166,33 @@ export const approvalActions = (tool: string, locked: boolean): WaitAction[] => 
   { id: "deny", label: "Deny" },
 ];
 
+/** The buttons of a Google confirmation. Google offers no standing consent, so there is no "always". */
+const CONFIRMATION_ACTIONS: WaitAction[] = [
+  { id: "allow", label: "Allow once" },
+  { id: "deny", label: "Don't allow" },
+];
+
+/**
+ * The wait for Google's own approval request. Google's message can quote mail and event text of other people, so the characters that
+ * hide or reorder text are taken out of what the owner reads.
+ */
+export const googleConfirmation = (c: {
+  tool: string;
+  input: Record<string, unknown>;
+  prompt: Pick<GoogleConfirmation, "message" | "question" | "requestState">;
+}): WaitSpec<"google_confirmation"> => ({
+  kind: "google_confirmation",
+  payload: {
+    tool: c.tool,
+    input: c.input,
+    canonical: canonicalInput(c.input),
+    message: stripInvisible(c.prompt.message),
+    question: stripInvisible(c.prompt.question),
+    requestState: c.prompt.requestState,
+  },
+  actions: CONFIRMATION_ACTIONS,
+});
+
 /** True for an approval's outcome that lets the call run: `allow`, and `allow_always`, which also stores the rule. */
 export const isApproved = (outcome: string | null): boolean =>
   outcome === "allow" || outcome === "allow_always";
@@ -168,6 +225,8 @@ export function waitTitle(w: Wait): string {
   switch (w.kind) {
     case "tool_approval":
       return `approval for ${w.payload.tool}`;
+    case "google_confirmation":
+      return `Google's approval for ${w.payload.tool}`;
     case "question":
       return `question ${quote(w.payload.question)}`;
     case "takeover":
@@ -198,6 +257,24 @@ const approval: WaitHandler<"tool_approval"> = {
       : `The user denied ${w.payload.tool}. Do not retry it; continue without it or report what is blocked.`,
 };
 
+const confirmation: WaitHandler<"google_confirmation"> = {
+  card: (w) => ({
+    type: "google_confirmation",
+    id: w.id,
+    tool: w.payload.tool,
+    question: w.payload.question,
+    message: w.payload.message,
+    input: JSON.stringify(w.payload.input, null, 2),
+    actions: w.actions,
+  }),
+  closing: (w) => ({ type: "answered", id: w.id, value: w.outcome ?? w.state }),
+  subject: (w) => `Google approval for ${w.payload.tool}`,
+  answered: (w) =>
+    isApproved(w.outcome)
+      ? `The owner gave Google's approval for ${w.payload.tool} for exactly this input: ${w.payload.canonical}. Nothing has run yet. Call ${w.payload.tool} again with exactly that input; a call with any other input asks again.`
+      : `The owner refused Google's approval for ${w.payload.tool}. Nothing was run. Do not call it again and do not reach the same result another way; continue without it or report what is blocked.`,
+};
+
 const question: WaitHandler<"question"> = {
   card: (w) => ({
     type: "ask",
@@ -220,10 +297,17 @@ export function createWaits(o: WaitsOptions): Waits {
   const now = o.now ?? Date.now;
   const handlers = new Map<WaitKind, WaitHandler<never>>([
     ["tool_approval", approval],
+    ["google_confirmation", confirmation],
     ["question", question],
   ]);
   const listeners = new Set<(e: WaitEvent) => void>();
+  /** The confirmations a call was let past Tomte's card for, by wait id, with when the reservation lapses. */
+  const reserved = new Map<string, number>();
   let sweeper: ReturnType<typeof setInterval> | undefined;
+
+  /** The confirmations a call may use now, newest first. */
+  const usable = (botId: string, tool: string, input: Record<string, unknown>) =>
+    store.usableConfirmations(botId, tool, canonicalInput(input), now() - CONFIRMATION_USABLE_MS);
 
   const handlerOf = (kind: WaitKind) => {
     const h = handlers.get(kind);
@@ -266,7 +350,8 @@ export function createWaits(o: WaitsOptions): Waits {
       const text = textFor(w, h);
       const claimed = o.claim?.(w, text) ?? false;
       if (claimed) {
-        if (w.kind === "tool_approval" && isApproved(w.outcome)) store.markConsumed(w.id, now());
+        const once = w.kind === "tool_approval" || w.kind === "google_confirmation";
+        if (once && isApproved(w.outcome)) store.markConsumed(w.id, now());
       } else if (!h.silent?.(w)) o.deliver(w.botId, block(w));
     }
     tell({ type: "closed", wait: store.get(id)! });
@@ -352,6 +437,23 @@ export function createWaits(o: WaitsOptions): Waits {
         .map((w) => handlerOf(w.kind).card(w)),
     consumeApproval: (botId, tool, input) =>
       store.consumeAllowance(botId, tool, canonicalInput(input), now()),
+    takeConfirmation(botId, tool, input) {
+      const all = usable(botId, tool, input);
+      const c = all.find(({ id }) => reserved.has(id)) ?? all[0];
+      if (!c) return undefined;
+      store.markConsumed(c.id, now());
+      reserved.delete(c.id);
+      return { requestState: c.requestState, restore: () => store.restoreConfirmation(c.id) };
+    },
+    admitConfirmed(botId, tool, input) {
+      const at = now();
+      for (const [id, until] of reserved) if (until <= at) reserved.delete(id);
+      const free = usable(botId, tool, input).find(({ id }) => !reserved.has(id));
+      if (!free) return false;
+      reserved.set(free.id, at + RESERVATION_MS);
+      return true;
+    },
+    restoreConfirmation: (id) => store.restoreConfirmation(id),
     removeBot: (botId) => store.removeBot(botId),
     start() {
       for (const w of store.open()) {

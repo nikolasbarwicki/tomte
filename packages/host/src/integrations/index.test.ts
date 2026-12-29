@@ -17,13 +17,7 @@ import { InvalidInput } from "../platform/errors.ts";
 import { memorySecrets } from "../platform/secrets.ts";
 import { oauthFixture } from "../testing/fake-oauth-server.ts";
 import { CATALOG, type CatalogEntry } from "./catalog.ts";
-import {
-  NameTaken,
-  createIntegrations,
-  withOfflineAccess,
-  type Integrations,
-  type ServerName,
-} from "./index.ts";
+import { NameTaken, createIntegrations, type Integrations, type ServerName } from "./index.ts";
 import * as store from "./store.ts";
 
 let server: ReturnType<typeof Bun.serve>;
@@ -999,17 +993,6 @@ test("own client: wrong credentials show the provider's error and store nothing"
   } finally {
     await f.server.stop(true);
   }
-});
-
-test("a Google authorization URL asks for offline access and fresh consent; other issuers' URLs are left alone", () => {
-  const google = withOfflineAccess(
-    new URL("https://accounts.google.com/o/oauth2/v2/auth?client_id=x"),
-  );
-  expect(google.searchParams.get("access_type")).toBe("offline");
-  expect(google.searchParams.get("prompt")).toBe("consent");
-  const other = withOfflineAccess(new URL("https://mcp.linear.app/authorize?client_id=x"));
-  expect(other.searchParams.has("access_type")).toBe(false);
-  expect(other.searchParams.has("prompt")).toBe(false);
 });
 
 test("own client: built-ins sharing an app label sign in with the client entered once", async () => {

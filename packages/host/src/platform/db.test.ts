@@ -85,6 +85,54 @@ test("a database below the latest version migrates up to it, and a new one start
   fresh.close();
 });
 
+test("V32 lets human_waits hold Google confirmations and keeps its rows, rowids, delivered_at and indexes; run again it changes nothing", () => {
+  const db = migrate(new Database(":memory:"));
+  const schema = () =>
+    db
+      .query<{ type: string; name: string; sql: string }, []>(
+        "SELECT type, name, sql FROM sqlite_master WHERE tbl_name = 'human_waits' AND sql IS NOT NULL ORDER BY name",
+      )
+      .all();
+  const table = schema().find((x) => x.type === "table");
+  const indexes = schema().filter((x) => x.type === "index");
+  // The table as V31 had it.
+  db.run("DROP TABLE human_waits");
+  db.run(table!.sql.replace(",'google_confirmation'", ""));
+  for (const i of indexes) db.run(i.sql);
+  db.run("PRAGMA user_version = 31");
+  const insert = (rowid: number, kind: string) =>
+    db
+      .query(
+        `INSERT INTO human_waits (rowid, id, bot_id, kind, run_id, session_id, payload, actions, state, outcome, note, created_at, expires_at, resolved_at, consumed_at, delivered_at)
+         VALUES (?, ?, 'bot', ?, 'run', 's', '{"a":1}', '[]', 'answered', 'allow', 'note', 1, 2, 3, 4, 5)`,
+      )
+      .run(rowid, `w${rowid}`, kind);
+  insert(9, "tool_approval");
+  insert(3, "credential");
+  insert(5, "question");
+  db.run("UPDATE human_waits SET state = 'open', delivered_at = NULL WHERE rowid = 5");
+  expect(() => insert(10, "google_confirmation")).toThrow();
+  const rows = () => db.query("SELECT rowid, * FROM human_waits ORDER BY rowid").all();
+  const before = rows();
+
+  migrate(db);
+  expect(rows()).toEqual(before);
+  const migrated = schema();
+  expect(migrated.filter((x) => x.type === "index").map((x) => x.name)).toEqual([
+    "human_waits_by_run",
+    "human_waits_open",
+  ]);
+  insert(10, "google_confirmation");
+  expect(() => insert(11, "other")).toThrow();
+
+  const after = rows();
+  db.run("PRAGMA user_version = 31");
+  migrate(db);
+  expect(rows()).toEqual(after);
+  expect(schema()).toEqual(migrated);
+  db.close();
+});
+
 test("a snapshot is the database as it was, private, complete without its write-ahead log, and replaced by the next one", async () => {
   const db = await openDb(root, memorySecrets());
   db.run("CREATE TABLE note (text TEXT)");

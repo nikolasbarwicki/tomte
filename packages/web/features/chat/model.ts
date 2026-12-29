@@ -66,14 +66,16 @@ export function needsYouItems(work: WorkEvent | undefined, botId: string): Needs
 /** A button of a request card: `value` is what the host's answer route takes (a wait's action id, "allow" or "deny", or an option's text). */
 export type RequestAction = { label: string; value: string };
 
-/** A card in the chat the bot is blocked on, unresolved: a `wait`, an `approve` or an `ask`. */
+/** A card in the chat the bot is blocked on, unresolved: a `wait`, an `approve`, a `google_confirmation` or an `ask`. */
 export type RequestRow = {
-  kind: "wait" | "approve" | "ask";
+  kind: "wait" | "approve" | "google_confirmation" | "ask";
   /** The card's id, also its wait's id on the host. */
   id: string;
   /** What kind of request it is: "Takeover", "Approval" or "Question". */
   label: string;
   title: string;
+  /** Who gets what an approval sends (`recipientsLine`), because the row can be allowed without its card in view. */
+  recipients?: string | undefined;
   /** The card's own buttons. A question without options has none: it is answered in its card. */
   actions: RequestAction[];
 };
@@ -96,6 +98,18 @@ function requestOf(item: Item): RequestRow | undefined {
             id: item.id,
             label: "Approval",
             title: `Allow ${item.tool}?`,
+            recipients: recipientsLine(item.input),
+            actions: item.actions.map((a) => ({ label: a.label, value: a.id })),
+          };
+    case "google_confirmation":
+      return item.answer !== undefined
+        ? undefined
+        : {
+            kind: "google_confirmation",
+            id: item.id,
+            label: "Approval",
+            title: `Google asks: ${item.question}`,
+            recipients: recipientsLine(item.input),
             actions: item.actions.map((a) => ({ label: a.label, value: a.id })),
           };
     case "ask":
@@ -165,6 +179,40 @@ export function approvalAnswerLabel(answer: string): string {
     default:
       return answer;
   }
+}
+
+const RECIPIENT_FIELDS = [
+  ["to", "To"],
+  ["cc", "Cc"],
+  ["bcc", "Bcc"],
+] as const;
+
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
+const fieldsOf = (v: unknown): Record<string, unknown> =>
+  typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
+
+/**
+ * Who gets what a call sends, in one line, such as `To: a@example.test · Bcc: b@example.test`: from the card's input, a call's arguments
+ * as JSON, and from the content of a saved draft, which the host puts under `expected`. The people of the message a reply is about
+ * (`original`) are not among them. Undefined when the input names nobody.
+ */
+export function recipientsLine(input: string): string | undefined {
+  const call = fieldsOf(parseJson(input));
+  const sources = [call, fieldsOf(call.expected)];
+  const parts = RECIPIENT_FIELDS.flatMap(([field, label]) => {
+    const names = sources
+      .flatMap((s) => s[field] ?? [])
+      .filter((v): v is string => typeof v === "string" && v.trim() !== "");
+    return names.length ? [`${label}: ${names.join(", ")}`] : [];
+  });
+  return parts.length ? parts.join(" · ") : undefined;
 }
 
 export type ApprovalButton = WaitAction & {

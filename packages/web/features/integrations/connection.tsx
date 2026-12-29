@@ -69,9 +69,17 @@ function ConnectFlow({ integration: i }: { integration: Integration }) {
     case "oauth":
       if (a.client === "own")
         return i.state === "needs-auth" ? (
-          <Alternative label={`Use a different ${a.ownClient.appLabel}`}>
-            <OwnClientForm integration={i} ownClient={a.ownClient} />
-          </Alternative>
+          <>
+            {i.transport.type === "google" && (
+              <p className="text-muted-foreground text-sm">
+                {i.label} needs you to sign in again. Press Sign in above. If Google refuses, your
+                client was probably not made for an AI-powered agent: make a new one below.
+              </p>
+            )}
+            <Alternative label={`Use a different ${a.ownClient.appLabel}`}>
+              <OwnClientForm integration={i} ownClient={a.ownClient} />
+            </Alternative>
+          </>
         ) : (
           <OwnClientForm integration={i} ownClient={a.ownClient} />
         );

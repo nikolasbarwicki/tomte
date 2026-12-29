@@ -28,7 +28,9 @@ Bots run on the Claude CLI's own sign-in (Pro or Max), so there is no API key an
 
 A routine that meets a tool set to `ask` neither guesses nor fails. It **parks**: the approval becomes a durable row, the run ends its turn, and the owner gets a card in the web UI and on Telegram. The answer resumes the same session hours later, with its context intact. A park expires after 24 hours, not 30 minutes, because a park made at night must survive until the owner wakes up ([ADR-0009](adr/0009-unattended-runs-park-on-durable-human-waits.md), [ADR-0010](adr/0010-channels-deliver-needs-you-items.md)).
 
-The rule that shaped the rest: **the code does not guess which tools are dangerous.** There is no list of "send" or "delete" tools. Each tool has an `off`, `ask` or `auto` policy that the owner sets. The few exceptions are fixed in code and cannot be switched off. Creating a bot always asks, even when everything else is approved. Sending mail through the built-in Gmail integration always asks, and an approval runs only the exact message the card showed ([ADR-0012](adr/0012-gmail-is-a-built-in-integration-on-the-rest-api.md)).
+The rule that shaped the rest: **the code does not guess which tools are dangerous.** Each tool has an `off`, `ask` or `auto` policy that the owner sets. A new tool starts on `auto` only when its server marks it read-only. For Google's services a table in the host says what each tool does, and a tool that is not in the table does not exist for a bot. Two exceptions are fixed in code. Creating a bot always asks, even when everything else is approved. Sending mail through Gmail always asks, and an approval runs only the exact message the card showed ([ADR-0017](adr/0017-google-services-run-through-googles-mcp-servers.md)).
+
+Gmail also shows a decision that was reversed. It first ran on the Gmail REST API, because Google's hosted server was a preview that could not send ([ADR-0012](adr/0012-gmail-is-a-built-in-integration-on-the-rest-api.md)). Then Google's terms required AI agents to use its MCP servers from February 2027. Gmail moved, the REST client was deleted, and bots lost attachment downloads. The host still makes every call to Google itself, so the rules for sending are still enforced in Tomte's own code.
 
 ### A chat that never blocks
 
@@ -86,7 +88,7 @@ Tomte is built by one person with AI coding agents, and the process is part of t
 | What it does today, and what is unverified  | [features.md](features.md)                                                                                                  |
 | How it compares, and who should not pick it | [compare.md](compare.md)                                                                                                    |
 | A full feature spec with user stories       | [plans/unattended-parking/spec.md](plans/unattended-parking/spec.md)                                                        |
-| A decision with options and evaluation      | [ADR-0011](adr/0011-background-tasks-chat-mode.md), [ADR-0012](adr/0012-gmail-is-a-built-in-integration-on-the-rest-api.md) |
+| A decision with options and evaluation      | [ADR-0011](adr/0011-background-tasks-chat-mode.md), [ADR-0017](adr/0017-google-services-run-through-googles-mcp-servers.md) |
 | Security boundaries and known gaps          | [threat-model.md](threat-model.md)                                                                                          |
 | What leaves the machine                     | [privacy.md](privacy.md)                                                                                                    |
 | What is next, and what is not planned       | [roadmap.md](roadmap.md)                                                                                                    |

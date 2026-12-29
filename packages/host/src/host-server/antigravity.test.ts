@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { getBot } from "../bots/index.ts";
+import { connectGoogle } from "../testing/connect-google.ts";
 import { defined } from "../testing/defined.ts";
+import { fakeGoogle } from "../testing/fake-google.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
 import { watchEvents, type EventsWatch } from "../testing/watch-events.ts";
 
@@ -17,11 +19,15 @@ let page: EventsWatch | undefined;
 let temp: string;
 const savedConfigDir = process.env.CLAUDE_CONFIG_DIR;
 
-async function start(flags: string[] = [], env: Record<string, string> = {}) {
+async function start(
+  flags: string[] = [],
+  env: Record<string, string> = {},
+  timing?: Parameters<typeof startHandoffHost>[3],
+) {
   temp = realpathSync(mkdtempSync(join(tmpdir(), "antigravity-")));
   // The Agent SDK reads transcripts from this process's own config directory; keep it away from the real one.
   process.env.CLAUDE_CONFIG_DIR = join(temp, "host-process-claude");
-  host = await startHandoffHost(flags, undefined, undefined, undefined, env);
+  host = await startHandoffHost(flags, undefined, undefined, timing, env);
   return host;
 }
 
@@ -163,6 +169,56 @@ describe("an Antigravity bot", () => {
       isError: false,
       text: "main",
     });
+  });
+
+  test("the agent rewrites the bot's memory, which its next session starts with", async () => {
+    const h = await start();
+    const id = await antigravityBot(h);
+    const text = "Answer in one line.";
+    h.acpScript({
+      mcp: { server: "host", tool: "rewrite_memory", args: { scope: "bot", text } },
+    });
+    await send(h, "keep it short");
+    expect(h.acpCalls().find((c) => c.type === "mcp")?.result).toEqual({
+      isError: false,
+      text: "bot memory rewritten",
+    });
+    h.acpScript();
+    expect((await h.ui("/api/session/new", {})).status).toBe(200);
+    await h.until(() => !h.server.isWorking(id));
+    await send(h, "hello");
+    expect(JSON.stringify(requests(h, "session/new").at(-1)?.params)).toContain(text);
+  });
+
+  test("a Google tool runs once the owner allows the call and what Google asks about it", async () => {
+    const google = fakeGoogle();
+    try {
+      const h = await start([], {}, { google: google.endpoints });
+      await connectGoogle(h, google, "gmail");
+      await antigravityBot(h);
+      const mail = { to: ["anna@example.test"], subject: "Hi", body: "Hello Anna" };
+      google.mcp.needsApproval("send_message", {
+        message: "**Send** this email?",
+        question: "Do you want to send this email?",
+      });
+      h.acpScript({ mcp: { server: "gmail", tool: "send_message", args: mail } });
+      expect((await h.ui("/api/send", { text: "write to Anna" })).status).toBe(200);
+
+      for (const type of ["approve", "google_confirmation"]) {
+        await h.until(() => of(type).length === 1, 8000);
+        expect(google.mcp.gmail.sent()).toEqual([]);
+        const card = of(type)[0]!;
+        expect((await h.ui("/api/answer", { id: card.id, value: "allow" })).status).toBe(200);
+      }
+      await h.until(() => h.acpCalls().some((c) => c.type === "mcp"), 8000);
+      expect(h.acpCalls().find((c) => c.type === "mcp")?.result).toMatchObject({ isError: false });
+      expect(google.mcp.gmail.sent()).toEqual([{ tool: "send_message", args: mail }]);
+      expect(JSON.stringify(requests(h, "session/new").at(-1)?.params)).toContain(
+        "## Google tools",
+      );
+    } finally {
+      await google.stop();
+    }
   });
 
   test("after a restart the page is replayed the conversation and the agent resumes its own session", async () => {

@@ -2,7 +2,18 @@ import { expect, test } from "bun:test";
 
 import type { CatalogCategory, Integration, IntegrationTool } from "@tomte/contract/events";
 
-import { byCategory, health, listSections, needsAttention, toolGroups } from "./model.ts";
+import {
+  ago,
+  byCategory,
+  effort,
+  endpoint,
+  health,
+  host,
+  listSections,
+  needsAttention,
+  policyCounts,
+  toolGroups,
+} from "./model.ts";
 
 const tool = (
   name: string,
@@ -119,4 +130,37 @@ test("built-ins to connect group by category in catalog order, and search filter
   ]);
   expect(groups("pages")).toEqual([["Productivity", ["Notion"]]]);
   expect(groups("issues")).toEqual([["Engineering", ["Linear", "Sentry"]]]);
+});
+
+test("a server the host calls itself is named without an address", () => {
+  const google = integration("Google Calendar", {
+    transport: { type: "google", service: "google-calendar" },
+  });
+  expect([host(google), endpoint(google)]).toEqual(["Google", "Google's MCP server"]);
+  expect(host(integration("Notion"))).toBe("x.test");
+});
+
+test("policies are counted per setting, also the ones no tool has", () => {
+  expect(policyCounts([tool("a"), tool("b"), { ...tool("c"), policy: "auto" }])).toEqual({
+    off: 0,
+    ask: 2,
+    auto: 1,
+  });
+});
+
+test("the age of a state change grows from minutes to hours to days", () => {
+  const now = Date.now();
+  expect(ago(now - 59_000, now)).toBe("just now");
+  // A clock that ran ahead is not a time in the future.
+  expect(ago(now + 5_000, now)).toBe("just now");
+  expect(ago(now - 5 * 60_000, now)).toContain("5");
+  expect(ago(now - 3 * 3_600_000, now)).toContain("3");
+  expect(ago(now - 4 * 86_400_000, now)).toContain("4");
+});
+
+test("the effort of connecting counts the steps of an own client", () => {
+  expect(effort({ kind: "none" })).toBe("No sign-in");
+  expect(
+    effort({ kind: "oauth", client: "own", ownClient: { appLabel: "app", steps: ["a", "b"] } }),
+  ).toContain("2 steps");
 });

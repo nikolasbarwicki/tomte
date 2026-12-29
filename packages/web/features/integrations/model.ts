@@ -17,7 +17,7 @@ export const CUSTOM_TRANSPORT_LABEL = {
 
 export const TRANSPORT_LABEL: Record<IntegrationTransport["type"], string> = {
   ...CUSTOM_TRANSPORT_LABEL,
-  builtin: "Built in",
+  google: "Google MCP",
 };
 
 /** Switched on but failed or signed out: what the sidebar badge counts and the list sorts first. */
@@ -82,13 +82,13 @@ export const endpoint = (i: Integration) =>
         ...i.transport.args,
         ...i.transport.envKeys.map((k) => `${k}=•••`),
       ].join(" ")
-    : i.transport.type === "builtin"
-      ? "Runs inside Tomte"
+    : i.transport.type === "google"
+      ? "Google's MCP server"
       : i.transport.url;
 
 export const host = (i: Integration) => {
   if (i.transport.type === "stdio") return i.transport.command;
-  if (i.transport.type === "builtin") return "Built in";
+  if (i.transport.type === "google") return "Google";
   try {
     return new URL(i.transport.url).host;
   } catch {
@@ -155,7 +155,7 @@ export type ToolKind = "read" | "write" | "destructive";
 const TOOL_KINDS: { kind: ToolKind; label: string; hint: string }[] = [
   { kind: "read", label: "Read", hint: "Only look things up" },
   { kind: "write", label: "Write", hint: "Create or change things" },
-  { kind: "destructive", label: "Destructive", hint: "May delete or overwrite" },
+  { kind: "destructive", label: "Destructive", hint: "May delete, overwrite or send" },
 ];
 
 const toolKind = (t: IntegrationTool): ToolKind =>

@@ -11,6 +11,7 @@ import {
   modelLabel,
   needsYouItems,
   needsYouRows,
+  recipientsLine,
   rowLabels,
 } from "./model.ts";
 
@@ -111,6 +112,49 @@ test("a request row carries its card's own buttons", () => {
   expect(requests[0]?.title).toBe("A CAPTCHA blocks the page");
 });
 
+const google: Item = {
+  kind: "google_confirmation",
+  id: "g1",
+  tool: "mcp__google-calendar__create_event",
+  question: "Do you want to create this event?",
+  message: "**Create** the event?",
+  input: "{}",
+  actions: [
+    { id: "allow", label: "Allow once" },
+    { id: "deny", label: "Don't allow" },
+  ],
+};
+
+test("Google's own approval request is an Approval row with Google's question and the card's two buttons, until it is answered", () => {
+  expect(needsYouRows(undefined, "b1", [google])).toEqual([
+    {
+      type: "request",
+      request: {
+        kind: "google_confirmation",
+        id: "g1",
+        label: "Approval",
+        title: "Google asks: Do you want to create this event?",
+        actions: [
+          { label: "Allow once", value: "allow" },
+          { label: "Don't allow", value: "deny" },
+        ],
+      },
+    },
+  ]);
+  expect(needsYouRows(undefined, "b1", [{ ...google, answer: "deny" } as Item])).toEqual([]);
+});
+
+test("the row of an approval names who gets the mail, also for a saved draft", () => {
+  const recipients = (item: object) =>
+    needsYouRows(undefined, "b1", [item as Item]).map(
+      (r) => r.type === "request" && r.request.recipients,
+    );
+  const draft = JSON.stringify({ draftId: "r1", expected: { to: ["a@example.test"] } });
+  expect(recipients({ ...approve, input: draft })).toEqual(["To: a@example.test"]);
+  expect(recipients({ ...google, input: draft })).toEqual(["To: a@example.test"]);
+  expect(recipients({ ...google, input: "{}" })).toEqual([undefined]);
+});
+
 test("answered, resolved and expired cards are not rows", () => {
   expect(
     needsYouRows(undefined, "b1", [
@@ -145,6 +189,35 @@ test("an approval card's buttons come from the host's actions, the first is the 
     },
     { id: "deny", label: "Deny", main: false, takesNote: true },
   ]);
+});
+
+test.each<[string, unknown, string | undefined]>([
+  [
+    "a new mail, Bcc included",
+    { to: ["a@example.test", "d@example.test"], cc: ["b@example.test"], bcc: ["c@example.test"] },
+    "To: a@example.test, d@example.test · Cc: b@example.test · Bcc: c@example.test",
+  ],
+  ["only a Bcc", { bcc: ["c@example.test"], body: "Hi" }, "Bcc: c@example.test"],
+  ["an address that is no list", { to: "a@example.test" }, "To: a@example.test"],
+  [
+    "a saved draft",
+    { draftId: "r1", expected: { to: ["a@example.test"], bcc: ["c@example.test"] } },
+    "To: a@example.test · Bcc: c@example.test",
+  ],
+  [
+    "a reply, without the people of the message it is about",
+    { to: ["a@example.test"], original: { to: ["me@example.test"], cc: ["x@example.test"] } },
+    "To: a@example.test",
+  ],
+  ["empty fields", { to: [], cc: "", bcc: [" "] }, undefined],
+  ["a call without recipients", { summary: "Lunch", expected: "text" }, undefined],
+  ["an input that is no object", null, undefined],
+])("the recipients of %s", (_name, input, line) => {
+  expect(recipientsLine(JSON.stringify(input, null, 2))).toBe(line);
+});
+
+test("an input that is not JSON has no recipients line", () => {
+  expect(recipientsLine('{"to": ["a@example.test"')).toBeUndefined();
 });
 
 test("an answered approval card reads Allowed, Always allowed or Denied, and the host's words otherwise", () => {

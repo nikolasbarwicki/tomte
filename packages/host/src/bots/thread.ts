@@ -86,8 +86,6 @@ export interface ThreadOptions {
   meter?: UsageMeter;
   /** The bot this thread belongs to, saved with the usage mark of its session. */
   botId?: string;
-  /** The bot's files folder, handed to built-in integrations so a tool can save a file where the bot and the owner see it. */
-  filesDir?: string;
 }
 
 /** A bot session on Claude Code, through the Agent SDK. */
@@ -131,13 +129,16 @@ export class Thread implements BotThread {
   private async open() {
     const inbox = new Inbox();
     await this.o.claude.requireSignIn();
-    const session = await this.o.integrations?.session(this.o.filesDir);
+    const session = await this.o.integrations?.session({
+      confirmations: this.o.delegate.confirmations,
+    });
     const lease = this.o.hostServers?.();
     const launch = claudeHarness.launch({
       hostServers: lease?.servers ?? [],
       integrations: session,
       systemPromptAppend: systemPromptAppend({
         leaseInstructions: lease?.instructions,
+        integrationInstructions: session?.instructions,
         persona: this.o.persona?.(),
         memory: this.o.memory,
       }),
@@ -161,7 +162,7 @@ export class Thread implements BotThread {
             includePartialMessages: true,
             canUseTool: this.canUseTool,
             mcpServers: {
-              ...session?.builtinServers,
+              ...session?.googleServers,
               host: createHostMcpServer({
                 delegate: this.o.delegate,
                 memory: this.o.memory,

@@ -63,8 +63,6 @@ export interface AcpThreadOptions {
   persona?: () => string;
   memory: MemoryPaths;
   onMemory?: (scope: MemoryScope, text: string) => void;
-  /** The bot's files folder, handed to built-in integrations. */
-  filesDir?: string;
 }
 
 type Live = {
@@ -141,10 +139,12 @@ export class AcpThread implements BotThread {
         );
       const path = this.o.path();
       if (!path) throw new Error(`${profile.name} is not installed. ${profile.connect}`);
-      const session = await this.o.integrations?.session(this.o.filesDir);
+      const session = await this.o.integrations?.session({
+        confirmations: this.o.delegate.confirmations,
+      });
       bridge = await bridgeMcpServers({
         ...Object.fromEntries(
-          Object.entries(session?.builtinServers ?? {}).map(([name, s]) => [name, s.instance]),
+          Object.entries(session?.googleServers ?? {}).map(([name, s]) => [name, s.instance]),
         ),
         host: createHostMcpServer({
           delegate: this.o.delegate,
@@ -193,6 +193,7 @@ export class AcpThread implements BotThread {
             _meta: profile.sessionMeta(
               systemPromptAppend({
                 leaseInstructions: lease?.instructions,
+                integrationInstructions: session?.instructions,
                 persona: this.o.persona?.(),
                 memory: this.o.memory,
               }),

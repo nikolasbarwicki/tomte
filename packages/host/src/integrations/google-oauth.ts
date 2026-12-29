@@ -1,18 +1,20 @@
 import { createHash, randomBytes } from "node:crypto";
 
 import { OAuthTokensSchema, type OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
+import type { GoogleService } from "@tomte/contract/events";
 
-/** Where the host reaches Google: sign-in, tokens and the Gmail API. Tests and smokes point these at a loopback fake. */
+/** Where the host reaches Google: sign-in, tokens and the hosted MCP servers. Tests and smokes point these at a loopback fake. */
 export interface GoogleEndpoints {
   authorizationUrl: string;
   tokenUrl: string;
-  gmailApiBase: string;
+  /** MCP servers used in place of those the service definitions name. */
+  mcpUrls: Partial<Record<GoogleService, string>>;
 }
 
 export const GOOGLE_ENDPOINTS: GoogleEndpoints = {
   authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth",
   tokenUrl: "https://oauth2.googleapis.com/token",
-  gmailApiBase: "https://gmail.googleapis.com/gmail/v1",
+  mcpUrls: {},
 };
 
 const TOKEN_TIMEOUT_MS = 20_000;
@@ -82,10 +84,15 @@ export class GrantRevoked extends Error {}
 /**
  * Trades a refresh token for a new access token. Google usually leaves the refresh token out of the answer, so the caller keeps the
  * one it has. `invalid_grant` is `GrantRevoked`; any other failure is a plain Error that carries Google's error code only, never the request.
+ * `label` names the service in the error.
  */
 export async function refreshTokens(
   endpoints: GoogleEndpoints,
-  o: { client: { client_id: string; client_secret?: string | undefined }; refreshToken: string },
+  o: {
+    client: { client_id: string; client_secret?: string | undefined };
+    refreshToken: string;
+    label: string;
+  },
 ): Promise<OAuthTokens> {
   let res: Response;
   try {
@@ -101,15 +108,15 @@ export async function refreshTokens(
       signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
     });
   } catch {
-    throw new Error("Google could not be reached to refresh the Gmail sign-in");
+    throw new Error(`Google could not be reached to refresh the ${o.label} sign-in`);
   }
   const body: unknown = await res.json().catch(() => undefined);
   if (!res.ok) {
     const code = (body as { error?: unknown } | undefined)?.error;
     if (code === "invalid_grant")
-      throw new GrantRevoked("Google no longer accepts the Gmail sign-in (invalid_grant)");
+      throw new GrantRevoked(`Google no longer accepts the ${o.label} sign-in (invalid_grant)`);
     throw new Error(
-      `Google refused to refresh the Gmail sign-in${typeof code === "string" ? ` (${code})` : ""}`,
+      `Google refused to refresh the ${o.label} sign-in${typeof code === "string" ? ` (${code})` : ""}`,
     );
   }
   const tokens = OAuthTokensSchema.safeParse(body);

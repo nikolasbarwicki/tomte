@@ -140,7 +140,7 @@ async function openBot(name = "Planner") {
   return botId;
 }
 
-/** Restarts the host with the integration's send tool locked, as a built-in integration's definition would lock it. */
+/** Restarts the host with the integration's send tool locked, as a Google service's tool table locks one. */
 async function lockSend() {
   await host.stop();
   host = await startHandoffHost([], undefined, undefined, { lockedTools: new Set([TOOL]) });

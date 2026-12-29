@@ -3,12 +3,12 @@ import type { Database } from "bun:sqlite";
 import { recordMessage, type ThreadEnv, type TurnResult } from "../bots/index.ts";
 import {
   parkingDelegate,
+  type ParkingWaits,
   runHeadless,
   type Executor,
   type RoutineJob,
   type RoutineTurnResult,
 } from "../routines/index.ts";
-import type { Waits } from "../waits/index.ts";
 
 /** A routine turn waiting for its bot; it runs in the bot's chat once that is idle, or headless if the bot has no chat or the run has a session of its own. */
 type QueuedRoutine = {
@@ -22,8 +22,8 @@ type QueuedRoutine = {
 type ChatRoutineTurn = { done: Promise<TurnResult | Error>; stop: (reason: string) => void };
 
 export interface RoutineTurnsDeps extends ThreadEnv {
-  /** Where a headless run's questions and approvals park. */
-  waits: Pick<Waits, "open" | "consumeApproval">;
+  /** Where a headless run's questions, approvals and Google confirmations park. */
+  waits: ParkingWaits;
   db: Database;
   announceBots: () => void;
   /** A headless run in the bot's current session ended; the bot's chat, if any, may now show it. */

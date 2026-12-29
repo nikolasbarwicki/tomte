@@ -155,13 +155,14 @@ export type DiscoveredTool = {
   policy?: ToolPolicy;
 };
 
-/** Inserts new tools with a default policy; an existing tool keeps its policy and only refreshes what the server says about it. */
+/** Inserts new tools with a default policy; an existing tool keeps its policy and only refreshes what the server says about it. An empty description keeps the stored one. */
 export function upsertTools(db: Database, id: string, found: DiscoveredTool[], now: number) {
   const q = db.query(
     `INSERT INTO integration_tools (integration_id, tool_name, description, read_only, destructive, policy, last_seen)
      VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (integration_id, tool_name) DO UPDATE SET
-       description = excluded.description, read_only = excluded.read_only, destructive = excluded.destructive, last_seen = excluded.last_seen`,
+       description = CASE excluded.description WHEN '' THEN description ELSE excluded.description END,
+       read_only = excluded.read_only, destructive = excluded.destructive, last_seen = excluded.last_seen`,
   );
   db.transaction(() => {
     for (const t of found)
@@ -175,6 +176,13 @@ export function upsertTools(db: Database, id: string, found: DiscoveredTool[], n
         now,
       );
   })();
+}
+
+/** Deletes the integration's stored tools that are not in `names`. */
+export function keepTools(db: Database, id: string, names: string[]) {
+  db.query(
+    "DELETE FROM integration_tools WHERE integration_id = ? AND tool_name NOT IN (SELECT value FROM json_each(?))",
+  ).run(id, JSON.stringify(names));
 }
 
 export function setToolPolicy(db: Database, id: string, name: string, policy: ToolPolicy) {
