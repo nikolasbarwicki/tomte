@@ -57,7 +57,13 @@ import {
   type GoogleEndpoints,
 } from "./google-oauth.ts";
 import { GoogleError, createGoogleClient } from "./google/client.ts";
-import { createGoogleServer, createGoogleToolList, googleRefusal } from "./google/server.ts";
+import {
+  createGoogleServer,
+  createGoogleToolList,
+  GOOGLE_INSTRUCTIONS,
+  googleRefusal,
+  type GoogleConfirmations,
+} from "./google/server.ts";
 import {
   GOOGLE_LOCKED_TOOLS,
   GOOGLE_SERVICES,
@@ -68,7 +74,7 @@ import { buildPlugin, gitClone, scanSkills, type GitClone } from "./skills.ts";
 import * as store from "./store.ts";
 import type { DiscoveredTool, IntegrationRecord } from "./store.ts";
 
-export type { GoogleEndpoints, ToolPolicy };
+export type { GoogleConfirmations, GoogleEndpoints, ToolPolicy };
 export type ServerName = string & { readonly __brand: "ServerName" };
 export type ToolDecision = "deny" | "ask" | "allow";
 
@@ -83,14 +89,23 @@ export type SessionIntegrations = {
   plugins: SdkPluginConfig[];
   /** Policy of an integration tool by its `mcp__<server>__<tool>` name; undefined when no integration owns it. */
   policyOf(toolName: string): ToolPolicy | undefined;
+  /** Rules for these integrations' tools, for the prompt of whoever gets them; undefined when there are none. */
+  instructions?: string | undefined;
   /** Epoch ms after which this configuration must be rebuilt. */
   expiresAt?: number | undefined;
 };
 
+/** What a session's host gives the in-process integration servers. */
+interface SessionOptions {
+  /** The bot's files folder, which a built-in integration's tools may save files in. */
+  filesDir?: string | undefined;
+  /** Shows Google's own approval requests to the owner. Without it a call Google wants approved is an error. */
+  confirmations?: GoogleConfirmations | undefined;
+}
+
 /** What a thread needs from the integrations module. */
 export interface IntegrationsSource {
-  /** `filesDir` is the bot's files folder, which a built-in integration's tools may save files in. */
-  session(filesDir?: string): Promise<SessionIntegrations>;
+  session(o?: SessionOptions): Promise<SessionIntegrations>;
   /** undefined: not an integration tool, so the caller's own rules apply. */
   decide(toolName: string): ToolDecision | undefined;
   /**
@@ -873,6 +888,15 @@ export function createIntegrations(deps: {
     return o && effective(toolName, store.toolPolicy(db, o.r.id, o.tool) ?? "ask");
   };
 
+  /** Called live on every tool call, so Off and Ask hold on the very next call. */
+  function decide(toolName: string): ToolDecision | undefined {
+    if (!toolName.startsWith("mcp__")) return undefined;
+    const o = owner(toolName);
+    if (!o || !o.r.enabled || o.r.state !== "connected") return "deny";
+    const policy = effective(toolName, store.toolPolicy(db, o.r.id, o.tool) ?? "ask");
+    return policy === "off" ? "deny" : policy === "auto" ? "allow" : "ask";
+  }
+
   return {
     list: (): Integration[] => [...store.list(db).map(view), ...unadded().map(browse)],
 
@@ -986,12 +1010,13 @@ export function createIntegrations(deps: {
     },
 
     /** Everything a new live query needs: only enabled, connected integrations contribute. */
-    async session(filesDir?: string): Promise<SessionIntegrations> {
+    async session({ filesDir, confirmations }: SessionOptions = {}): Promise<SessionIntegrations> {
       const mcpServers: Record<ServerName, McpServerConfig> = {};
       const builtinServers: Record<ServerName, McpSdkServerConfigWithInstance> = {};
       const disallowedTools: string[] = [];
       const plugins: SdkPluginConfig[] = [];
       let expiresAt: number | undefined;
+      let instructions: string | undefined;
       for (const r of store.list(db)) {
         const active = r.enabled && r.state === "connected";
         const source = skillsSource(r);
@@ -1019,6 +1044,7 @@ export function createIntegrations(deps: {
             signInLost: () => needsSignIn(r.id),
             log,
           };
+          if (r.transport.type === "google") instructions = GOOGLE_INSTRUCTIONS;
           builtinServers[r.name as ServerName] =
             r.transport.type === "google"
               ? createGoogleServer({
@@ -1027,6 +1053,8 @@ export function createIntegrations(deps: {
                   service: r.transport.service,
                   label: labelOf(r.id),
                   tools: googleToolList(r.transport.service),
+                  offered: (tool) => decide(toolId(r.name, tool)) !== "deny",
+                  confirmations,
                 })
               : createBuiltinServer(r.transport.service, {
                   ...shared,
@@ -1061,7 +1089,15 @@ export function createIntegrations(deps: {
         for (const t of store.tools(db, r.id))
           if (t.policy === "off") disallowedTools.push(toolId(r.name, t.name));
       }
-      return { mcpServers, builtinServers, disallowedTools, plugins, policyOf, expiresAt };
+      return {
+        mcpServers,
+        builtinServers,
+        disallowedTools,
+        plugins,
+        policyOf,
+        instructions,
+        expiresAt,
+      };
     },
 
     policyOf,
@@ -1106,14 +1142,7 @@ export function createIntegrations(deps: {
       if (changed) onChange();
     },
 
-    /** Called live on every tool call, so Off and Ask hold on the very next call. */
-    decide(toolName: string): ToolDecision | undefined {
-      if (!toolName.startsWith("mcp__")) return undefined;
-      const o = owner(toolName);
-      if (!o || !o.r.enabled || o.r.state !== "connected") return "deny";
-      const policy = effective(toolName, store.toolPolicy(db, o.r.id, o.tool) ?? "ask");
-      return policy === "off" ? "deny" : policy === "auto" ? "allow" : "ask";
-    },
+    decide,
 
     locked: isLocked,
 

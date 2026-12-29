@@ -35,11 +35,12 @@ import type { Events, ExternalRow } from "../events/index.ts";
 import type { Handoffs, Mention } from "../handoffs/index.ts";
 import type { HostServersSource } from "../harness/index.ts";
 import { openFront, type FrontSession, type LoopStore } from "../loop/index.ts";
-import { parkingDelegate, type Executor } from "../routines/index.ts";
+import { parkingDelegate, type Executor, type ParkingWaits } from "../routines/index.ts";
 import type { RunGate } from "../upkeep/index.ts";
 import {
   approvalActions,
   canonicalInput,
+  googleConfirmation,
   isApproved,
   type Wait,
   type WaitKind,
@@ -69,8 +70,9 @@ export interface ChatsDeps extends ThreadEnv {
     acted(botId: string, id: string, answer: string): void;
   };
   transcript: (bot: Bot) => Promise<Transcript>;
-  /** The human waits: their cards are replayed into a rebuilt chat, and questions and approvals of the bot's sessions are opened and answered through them. */
-  waits: Pick<Waits, "open" | "cards" | "list" | "find" | "answer" | "resolve" | "consumeApproval">;
+  /** The human waits: their cards are replayed into a rebuilt chat, and questions, approvals and Google confirmations of the bot's sessions are opened and answered through them. */
+  waits: ParkingWaits &
+    Pick<Waits, "cards" | "list" | "find" | "answer" | "resolve" | "restoreConfirmation">;
   /** The name of the routine a run belongs to, for the sidebar's Needs-you sources. */
   routineName(runId: string): string | undefined;
   routinesEvent(botId: string): RoutinesEvent;
@@ -552,10 +554,10 @@ export function createChats(deps: ChatsDeps): Chats {
       }
   }
 
-  /** Answers an open question or approval, then closes the external event a question was linked to, relaying `said` (the answer when omitted) to its sender, and cancels queued answers to that event, which the question's answer replaces. */
+  /** Answers an open question, approval or Google confirmation, then closes the external event a question was linked to, relaying `said` (the answer when omitted) to its sender, and cancels queued answers to that event, which the question's answer replaces. */
   function answerAsk(id: string, value: string, said = value, note?: string): boolean {
     const wait = deps.waits.find(id);
-    if (!wait || (wait.kind !== "question" && wait.kind !== "tool_approval")) return false;
+    if (!wait || wait.kind === "takeover") return false;
     if (!deps.waits.answer(id, value, note)) return false;
     if (wait.kind === "question" && wait.payload.eventId !== undefined) {
       const chat = chats.get(wait.botId);
@@ -595,11 +597,12 @@ export function createChats(deps: ChatsDeps): Chats {
   /**
    * Opens a wait for a tool call of this chat's session and resolves, with the text the bot would have been sent, once the wait
    * closes in this process. It belongs to no run: a background-tasks front can ask while a routine run of the bot is parked or working
-   * in a session of its own.
+   * in a session of its own. Once `signal` aborts the call is gone, so the answer reaches the session as a message.
    */
   function waitFor<K extends WaitKind>(
     chat: Chat,
     spec: WaitSpec<K>,
+    signal?: AbortSignal,
   ): Promise<{ wait: Wait; text: string }> {
     const { promise, resolve } = Promise.withResolvers<{ wait: Wait; text: string }>();
     const { id } = deps.waits.open(chat.bot.id, {
@@ -608,6 +611,9 @@ export function createChats(deps: ChatsDeps): Chats {
       sessionId: currentSession(chat.bot),
     });
     chat.awaiting.set(id, (wait, text) => resolve({ wait, text }));
+    const gone = () => void chat.awaiting.delete(id);
+    if (signal?.aborted) gone();
+    else signal?.addEventListener("abort", gone, { once: true });
     return promise;
   }
 
@@ -634,8 +640,12 @@ export function createChats(deps: ChatsDeps): Chats {
     },
     askApproval: async ({ tool, input, reason }) => {
       const c = chat();
-      // An earlier `allow` the bot has not used yet covers exactly this call.
-      if (deps.waits.consumeApproval(c.bot.id, tool, input))
+      // An earlier `allow` the bot has not used yet covers exactly this call. So does Google's own approval of it, which the owner gave
+      // after this card and the call uses up.
+      if (
+        deps.waits.consumeApproval(c.bot.id, tool, input) ||
+        deps.waits.admitConfirmed(c.bot.id, tool, input)
+      )
         return { behavior: "allow", updatedInput: input };
       const { wait, text } = await waitFor(c, {
         kind: "tool_approval",
@@ -649,6 +659,12 @@ export function createChats(deps: ChatsDeps): Chats {
         behavior: "deny",
         message: declined ? `user declined${wait.note ? `: ${wait.note}` : ""}` : text,
       };
+    },
+    askConfirmation: async ({ signal, ...c }) => {
+      const { wait, text } = await waitFor(chat(), googleConfirmation(c), signal);
+      return isApproved(wait.outcome)
+        ? { allowed: true, restore: () => deps.waits.restoreConfirmation(wait.id) }
+        : { allowed: false, message: text };
     },
   });
 
@@ -674,7 +690,10 @@ export function createChats(deps: ChatsDeps): Chats {
       changed: () => tasksChanged(chat()),
       dispatch: (text) => pushToFront(chat(), text, true),
       onMessage: (m) => onFrontMessage(chat(), m),
-      onEnd: (e) => frontFailed(chat(), e),
+      onEnd: (e) => {
+        dropAwaiting(chat());
+        frontFailed(chat(), e);
+      },
     });
   };
 

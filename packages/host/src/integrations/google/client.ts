@@ -60,6 +60,9 @@ const MISSING_SCOPE = new Set([
 
 /** A failure of a Google call. `message` and `detail` are safe to show a bot; `status` is 0 when no answer came. */
 export class GoogleError extends Error {
+  /** The call failed before it was sent, so Google never saw it or the approval it carried. */
+  readonly unsent: boolean = false;
+
   constructor(
     readonly status: number,
     message: string,
@@ -223,11 +226,18 @@ class NotRun extends GoogleError {
   constructor(cause: GoogleError) {
     super(
       cause.status,
-      cause.signInLost ? cause.message : `${cause.message}; nothing was run`,
+      cause.signInLost || cause instanceof NotRun
+        ? cause.message
+        : `${cause.message}; nothing was run`,
       cause.reason,
       cause.detail,
     );
   }
+}
+
+/** A failure before the call was sent: no connection, or no token to send it with. */
+class Unsent extends NotRun {
+  override readonly unsent = true;
 }
 
 /** Google's approval form, exactly: one `approval_choice` that can be answered with Allow once, and the state to send back. */
@@ -309,11 +319,11 @@ export function createGoogleClient(o: {
     try {
       return await o.accessToken?.(rejected);
     } catch (e) {
-      throw new NotRun(
+      const cause =
         e instanceof GoogleError
           ? e
-          : new GoogleError(0, "The stored Google sign-in could not be read"),
-      );
+          : new GoogleError(0, "The stored Google sign-in could not be read");
+      throw rejected === undefined ? new Unsent(cause) : new NotRun(cause);
     }
   };
 
@@ -365,7 +375,7 @@ export function createGoogleClient(o: {
     } catch (e) {
       await transport.close();
       const cause = toGoogleError(e);
-      throw cause instanceof NotRun ? cause : new NotRun(cause);
+      throw cause instanceof Unsent ? cause : new Unsent(cause);
     }
     return client;
   };

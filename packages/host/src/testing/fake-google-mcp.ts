@@ -34,6 +34,8 @@ export interface FakeMcpCall {
 export interface FakeMcp {
   /** Scripts the next `times` answers to `op`, a tool name or a method such as `tools/list`. */
   answer(op: string, a: FakeMcpAnswer, times?: number): void;
+  /** From now on every call of `tool` gets Google's approval form with this text, until it carries the answer to one. */
+  needsApproval(tool: string, form: { message: string; question: string }): void;
   /** What a tool answers from now on: its text, or a whole tool result. */
   result(tool: string, r: string | object): void;
   /** Adds a tool to the list of every service. */
@@ -67,6 +69,8 @@ export function fakeGoogleMcp(): FakeMcp & {
 } {
   const scripts: { op: string; answer: FakeMcpAnswer; left: number }[] = [];
   const results = new Map<string, object>();
+  /** The approval form each call of a tool gets, by tool. */
+  const approvals = new Map<string, { message: string; question: string }>();
   const extra: object[] = [];
   const ran: FakeMcpCall[] = [];
   /** The approval forms sent and not answered yet, by requestState. */
@@ -125,6 +129,7 @@ export function fakeGoogleMcp(): FakeMcp & {
     answer(op, answer, times = 1) {
       scripts.push({ op, answer, left: times });
     },
+    needsApproval: (tool, form) => void approvals.set(tool, form),
     result(tool, r) {
       results.set(tool, typeof r === "string" ? text(r) : r);
     },
@@ -195,7 +200,10 @@ export function fakeGoogleMcp(): FakeMcp & {
         });
       if (method !== "tools/call") return rpcError({ code: -32601, message: "Method not found" });
 
-      if (params?.requestState !== undefined) {
+      const needed = approvals.get(call.tool);
+      if (params?.requestState === undefined) {
+        if (needed) return reply(form(call, needed));
+      } else {
         const asked = forms.get(params.requestState);
         // Changed arguments or an unknown state make Google ask again.
         if (
@@ -203,7 +211,7 @@ export function fakeGoogleMcp(): FakeMcp & {
           !isDeepStrictEqual(asked, call) ||
           !isDeepStrictEqual(params.inputResponses, ALLOWED)
         )
-          return reply(form(call, { message: "**Changed**", question: "Allow?" }));
+          return reply(form(call, needed ?? { message: "**Changed**", question: "Allow?" }));
         forms.delete(params.requestState);
       }
       ran.push(call);

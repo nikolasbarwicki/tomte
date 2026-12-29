@@ -41,6 +41,25 @@ test("cancelling removes only that queued message", () => {
   expect(items).toEqual([{ kind: "queued", id: "q2", text: "b", mentions: undefined }]);
 });
 
+test("Google's approval request is a card that keeps its text and closes with the answer, whoever gave it", () => {
+  const card = {
+    id: "g1",
+    tool: "mcp__google-calendar__create_event",
+    question: "Create this event?",
+    message: "**Create** the event?",
+    input: "{}",
+    actions: [{ id: "allow", label: "Allow once" }],
+  };
+  const items = play([
+    { type: "google_confirmation", ...card },
+    { type: "answered", id: "other", value: "deny" },
+  ]);
+  expect(items).toEqual([{ kind: "google_confirmation", ...card }]);
+  expect(reduce(items, { type: "answered", id: "g1", value: "allow" })).toEqual([
+    { kind: "google_confirmation", ...card, answer: "allow" },
+  ]);
+});
+
 const task = (state: "running" | "done" | "failed", goal = "research X") =>
   ({ type: "task", taskId: "t1", goal, state, startedAt: 1 }) as const;
 

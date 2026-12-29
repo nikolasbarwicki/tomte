@@ -1,11 +1,16 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
+import { migrate } from "../../platform/db.ts";
+import { parkingDelegate } from "../../routines/index.ts";
 import { defined } from "../../testing/defined.ts";
 import { fakeGoogle, type FakeGoogle } from "../../testing/fake-google.ts";
 import calendar from "../../testing/google-calendar-tools.json" with { type: "json" };
+import { createWaits } from "../../waits/index.ts";
+import { GoogleError } from "./client.ts";
 import { createGoogleServer, createGoogleToolList, type GoogleConfirmations } from "./server.ts";
 
 // The in-process server a session gets for a Google service, called over an in-memory MCP link the way the CLI calls it.
@@ -38,15 +43,22 @@ const toolList = () =>
     now: () => clock,
   });
 
-async function session(confirmations?: GoogleConfirmations) {
+async function session(
+  confirmations?: GoogleConfirmations,
+  o: {
+    accessToken?: (rejected?: string) => Promise<string>;
+    offered?: (tool: string) => boolean;
+  } = {},
+) {
   const token = google.issueAccessToken();
   const { instance } = createGoogleServer({
     url: google.endpoints.mcpUrls["google-calendar"],
     service: "google-calendar",
     label: "Google Calendar",
     tools: toolList(),
-    accessToken: async () => token,
+    accessToken: o.accessToken ?? (async () => token),
     signInLost: async () => void lost++,
+    offered: o.offered ?? (() => true),
     ...(confirmations && { confirmations }),
     log: (l) => logged.push(l),
   });
@@ -255,7 +267,7 @@ describe("a call Google wants approved", () => {
       take: () => undefined,
       ask: async (c) => {
         shown.push(c);
-        return { allowed: true };
+        return { allowed: true, restore: () => {} };
       },
     });
     expect((await s.call("delete_event", remove)).isError).toBe(false);
@@ -279,15 +291,36 @@ describe("a call Google wants approved", () => {
     expect(google.mcp.ran()).toEqual([]);
   });
 
+  test("a stored Allow runs one of two calls made at once; Google asks again for the other", async () => {
+    const db = migrate(new Database(":memory:"));
+    const waits = createWaits({ db, emit: () => {}, deliver: () => {} });
+    google.mcp.needsApproval("delete_event", PROMPT);
+    const s = await session(parkingDelegate(waits, "bot", () => false).confirmations);
+    expect((await s.call("delete_event", remove)).text).toContain("Nothing was run");
+    const [asked] = waits.list("bot");
+    expect(waits.answer(defined(asked).id, "allow")).toBe(true);
+    expect(google.mcp.ran()).toEqual([]);
+
+    const both = await Promise.all([
+      s.call("delete_event", remove),
+      s.call("delete_event", remove),
+    ]);
+
+    expect(both.filter((r) => r.isError)).toHaveLength(1);
+    expect(google.mcp.ran()).toEqual([{ tool: "delete_event", args: remove }]);
+    expect(waits.list("bot")).toHaveLength(1);
+    db.close();
+  });
+
   test("uses an Allow given before without asking again, and asks again when Google does not take it", async () => {
     google.mcp.answer("delete_event", { confirm: PROMPT });
     let stored: string | undefined;
     let asked = 0;
     const s = await session({
       take: () => {
-        const state = stored;
+        const requestState = stored;
         stored = undefined;
-        return state;
+        return requestState === undefined ? undefined : { requestState, restore: () => {} };
       },
       ask: async (c) => {
         asked++;
@@ -313,7 +346,7 @@ describe("a call Google wants approved", () => {
       take: () => undefined,
       ask: async () => {
         asked++;
-        return { allowed: true };
+        return { allowed: true, restore: () => {} };
       },
     });
     const r = await s.call("delete_event", remove);
@@ -321,5 +354,92 @@ describe("a call Google wants approved", () => {
     expect(r.text).toContain("keeps asking");
     expect(asked).toBe(3);
     expect(google.mcp.ran()).toEqual([]);
+  });
+
+  /** An Allow for every call, and how many of them were given back. */
+  function allowing() {
+    let restored = 0;
+    const restore = () => void restored++;
+    const confirmations: GoogleConfirmations = {
+      take: () => ({ requestState: "stored", restore }),
+      ask: async () => ({ allowed: true, restore }),
+    };
+    return { confirmations, restored: () => restored };
+  }
+
+  test("gives the Allow back when the call was never sent", async () => {
+    const { confirmations, restored } = allowing();
+    const s = await session(confirmations, {
+      accessToken: () => Promise.reject(new Error("keychain locked")),
+    });
+    expect((await s.call("delete_event", remove)).text).toContain("nothing was run");
+    expect(google.toolCalls()).toEqual([]);
+    expect(restored()).toBe(1);
+  });
+
+  test("gives the Allow back when Google's server cannot be reached to begin with", async () => {
+    const { confirmations, restored } = allowing();
+    const s = await session(confirmations);
+    await s.list();
+    google.mcp.answer("server/discover", { status: 503 });
+    expect((await s.call("delete_event", remove)).text).toContain("nothing was run");
+    expect(google.toolCalls()).toEqual([]);
+    expect(restored()).toBe(1);
+  });
+
+  test.each([
+    ["the answer was lost", { lost: "stream-ends" }],
+    ["Google's server failed", { status: 503 }],
+    ["Google refused the call", { status: 400 }],
+    ["Google asked in a form Tomte cannot show", { inputRequired: { inputRequests: {} } }],
+  ] as const)("keeps the Allow used when %s", async (_l, scripted) => {
+    const { confirmations, restored } = allowing();
+    google.mcp.answer("delete_event", scripted);
+    const s = await session(confirmations);
+    expect((await s.call("delete_event", remove)).isError).toBe(true);
+    expect(google.toolCalls()).toHaveLength(1);
+    expect(restored()).toBe(0);
+  });
+
+  test("keeps the Allow used when Google rejected the token and there is no new one", async () => {
+    const { confirmations, restored } = allowing();
+    const s = await session(confirmations, {
+      accessToken: async (rejected) => {
+        if (rejected !== undefined) throw new GoogleError(0, "Google could not be reached");
+        return "ya29.stale";
+      },
+    });
+    expect((await s.call("delete_event", remove)).text).toContain("nothing was run");
+    expect(google.toolCalls()).toHaveLength(1);
+    expect(restored()).toBe(0);
+  });
+
+  test("runs nothing once the tool is switched off, before the call and while Google's prompt waits", async () => {
+    google.mcp.answer("delete_event", { confirm: PROMPT });
+    let on = false;
+    const { confirmations, restored } = allowing();
+    const s = await session(
+      {
+        ...confirmations,
+        ask: async (c) => {
+          on = false;
+          return confirmations.ask(c);
+        },
+      },
+      { offered: (tool) => tool === "delete_event" && on },
+    );
+    const refused = {
+      isError: true,
+      text: "The owner switched this tool off, or Google Calendar is no longer connected. Nothing was run.",
+    };
+    expect(await s.call("delete_event", remove)).toEqual(refused);
+    expect(google.toolCalls()).toEqual([]);
+    expect(restored()).toBe(1);
+
+    on = true;
+    expect(await s.call("delete_event", remove)).toEqual(refused);
+    expect(google.toolCalls()).toHaveLength(1);
+    expect(google.mcp.ran()).toEqual([]);
+    expect(restored()).toBe(2);
   });
 });

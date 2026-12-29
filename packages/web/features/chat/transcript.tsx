@@ -53,6 +53,7 @@ import { bindMentions } from "./mentions.ts";
 import { approvalAnswerLabel, approvalButtons, cardElementId } from "./model.ts";
 import { Scroller, ScrollerItem } from "./scroller.tsx";
 import type { ToolItem } from "./tool-view.ts";
+import { UntrustedMarkdown } from "./untrusted-markdown.tsx";
 
 type QueuedItem = Extract<Item, { kind: "queued" }>;
 /** What the thread renders: items as they came, except back-to-back tool calls collapse into one line of steps. */
@@ -61,8 +62,13 @@ type Row = Exclude<Item, ToolItem | QueuedItem> | { kind: "steps"; tools: ToolIt
 /** Scroller items use `content-visibility: auto`, whose paint containment would clip the focus rings of a line that opens. */
 const UNCLIPPED = "[content-visibility:visible]";
 
-const isRequest = (row: Row): row is Extract<Row, { kind: "wait" | "approve" | "ask" }> =>
-  row.kind === "wait" || row.kind === "approve" || row.kind === "ask";
+const isRequest = (
+  row: Row,
+): row is Extract<Row, { kind: "wait" | "approve" | "google_confirmation" | "ask" }> =>
+  row.kind === "wait" ||
+  row.kind === "approve" ||
+  row.kind === "google_confirmation" ||
+  row.kind === "ask";
 
 /** Who a bubble row is from; anything else is not a bubble. */
 const author = (row: Row | undefined) =>
@@ -296,6 +302,8 @@ function RowView({
       return <AskCard item={row} />;
     case "approve":
       return <ApproveCard item={row} />;
+    case "google_confirmation":
+      return <GoogleConfirmationCard item={row} />;
   }
 }
 
@@ -618,6 +626,49 @@ function AskCard({ item }: { item: Extract<Item, { kind: "ask" }> }) {
           {form}
         </>
       )}
+    </Request>
+  );
+}
+
+/** Google's own approval request for a call: its question and message, then the call as Google would run it. */
+export function GoogleConfirmationCard({
+  item,
+}: {
+  item: Extract<Item, { kind: "google_confirmation" }>;
+}) {
+  const { pending, pressed, press } = useCardCommand();
+  return (
+    <Request
+      icon={<ShieldWarningIcon />}
+      title={item.question}
+      description={
+        <>
+          Google asks for your approval of <span className="font-mono">{item.tool}</span>
+        </>
+      }
+      answer={item.answer === undefined ? undefined : approvalAnswerLabel(item.answer)}
+      actions={item.actions.map((a, i) => (
+        <Button
+          key={a.id}
+          size="sm"
+          variant={i === 0 ? "default" : "outline"}
+          disabled={pending}
+          onClick={() => press(a.id, () => answer(item.id, a.id))}
+        >
+          {pending && pressed === a.id && <Spinner data-icon="inline-start" />}
+          {a.label}
+        </Button>
+      ))}
+    >
+      <div className="chat-prose bg-muted/60 max-h-80 w-full overflow-auto rounded-md p-3">
+        <UntrustedMarkdown text={item.message} />
+      </div>
+      <details open className="text-xs">
+        <summary className="text-muted-foreground cursor-pointer">Input</summary>
+        <pre className="bg-muted/60 mt-1 max-h-60 w-full overflow-auto rounded-md p-3 font-mono whitespace-pre-wrap">
+          {item.input}
+        </pre>
+      </details>
     </Request>
   );
 }

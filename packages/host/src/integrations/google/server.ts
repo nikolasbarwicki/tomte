@@ -24,16 +24,35 @@ const MAX_PROMPTS = 3;
 /** Arguments that send files, which no bot may do. */
 const HIDDEN_ARGUMENTS = new Set(["attachments", "addedAttachments"]);
 
+/** Google's own rules for its tools, for the prompt of a session that has any of them. */
+export const GOOGLE_INSTRUCTIONS = [
+  "## Google tools",
+  "Pick the Google tool that does what the user asked for. A tool that needs the owner's confirmation pauses by itself and asks them, so never pick another tool, such as a draft instead of a send, to avoid that.",
+  "When the owner does not allow a call, stop there: do not retry it and do not use another tool that writes to reach the same result. Say what was not done.",
+].join("\n");
+
+/** An Allow of the owner for one call, used up by whoever holds it. */
+interface GoogleApproval {
+  requestState: string;
+  /** Makes the Allow usable again, for a call that never left the host. */
+  restore(): void;
+}
+
 /** What the session's host does with Google's own approval request. */
 export interface GoogleConfirmations {
-  /** The requestState of an unused Allow for exactly this tool and input; using it up is part of the read. */
-  take(tool: string, input: Record<string, unknown>): string | undefined;
-  /** Shows the prompt. Attended: resolves with the answer. Unattended: resolves at once with what the bot is told. */
+  /** An unused Allow for exactly this tool and input; using it up is part of the read. */
+  take(tool: string, input: Record<string, unknown>): GoogleApproval | undefined;
+  /**
+   * Shows the prompt. Attended: resolves with the answer, and an Allow is then used up; `restore` is that of `GoogleApproval`.
+   * Unattended: resolves at once with what the bot is told. `signal` aborts when the CLI gives the call up: an answer must then not
+   * run it, because nobody would get its result.
+   */
   ask(c: {
     tool: string;
     input: Record<string, unknown>;
     prompt: GooglePrompt;
-  }): Promise<{ allowed: true } | { allowed: false; message: string }>;
+    signal: AbortSignal;
+  }): Promise<{ allowed: true; restore: () => void } | { allowed: false; message: string }>;
 }
 
 /** Google's tool as a bot may see it, without the arguments that send files. */
@@ -152,8 +171,10 @@ export function createGoogleServer(o: {
   tools: () => Promise<readonly GoogleTool[]>;
   accessToken: (rejected?: string) => Promise<string>;
   signInLost: () => Promise<void>;
+  /** Whether the owner lets a tool run now: it is not Off, and the integration is enabled and connected. Read before every call. */
+  offered: (tool: string) => boolean;
   /** Without it a call Google wants approved is an error. */
-  confirmations?: GoogleConfirmations;
+  confirmations?: GoogleConfirmations | undefined;
   log: (line: string) => void;
 }): McpSdkServerConfigWithInstance {
   const table = GOOGLE_SERVICES[o.service].tools;
@@ -177,12 +198,26 @@ export function createGoogleServer(o: {
     }),
   }));
 
-  /** Calls the tool, showing the owner each prompt Google answers with. Only an Allow leads to another request. */
-  async function run(tool: string, input: Record<string, unknown>) {
+  /**
+   * Calls the tool, showing the owner each prompt Google answers with. Only an Allow leads to another request. An Allow whose call was
+   * never sent is given back, so the owner is not asked for it again; after any other failure Google may have used it.
+   */
+  async function run(tool: string, input: Record<string, unknown>, signal: AbortSignal) {
     const id = `mcp__${o.service}__${tool}`;
-    let approved = o.confirmations?.take(id, input);
+    let approval = o.confirmations?.take(id, input);
     for (let prompts = 0; ; prompts++) {
-      const r = await google.call(tool, input, approved);
+      // The owner can switch the tool off after the CLI was allowed to call it, and while Google's card waits.
+      if (!o.offered(tool)) {
+        approval?.restore();
+        return answer(
+          `The owner switched this tool off, or ${o.label} is no longer connected. Nothing was run.`,
+          true,
+        );
+      }
+      const r = await google.call(tool, input, approval?.requestState).catch((e: unknown) => {
+        if (e instanceof GoogleError && e.unsent) approval?.restore();
+        throw e;
+      });
       if (r.type === "complete") return answer(wrap(o.service, r.text), r.isError);
       if (!o.confirmations)
         return answer(
@@ -191,18 +226,18 @@ export function createGoogleServer(o: {
         );
       if (prompts === MAX_PROMPTS)
         return answer(`${o.label} keeps asking for approval. Nothing was run.`, true);
-      const a = await o.confirmations.ask({ tool: id, input, prompt: r.prompt });
+      const a = await o.confirmations.ask({ tool: id, input, prompt: r.prompt, signal });
       if (!a.allowed) return answer(a.message, true);
-      approved = r.prompt.requestState;
+      approval = { requestState: r.prompt.requestState, restore: a.restore };
     }
   }
 
-  server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+  server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
     const input = params.arguments ?? {};
     const refused = googleRefusal(await o.tools(), params.name, input);
     if (refused !== undefined) return answer(refused, true);
     try {
-      return await run(params.name, input);
+      return await run(params.name, input, signal);
     } catch (e) {
       if (!(e instanceof GoogleError)) throw e;
       if (e.signInLost) await o.signInLost();

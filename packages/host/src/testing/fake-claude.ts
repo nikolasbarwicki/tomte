@@ -19,7 +19,7 @@
 // - `{ emit: <SDK message> }`: one stdout line; `session_id` and `uuid` are filled when missing. Use it for `system` `task_started` / `task_progress` / `task_notification`, `assistant` messages with `tool_use` blocks, `user` tool results, `rate_limit_event`.
 // - `{ text: "..." }`: `stream_event` deltas (message_start, content_block_start, one content_block_delta per word, content_block_stop, message_delta, message_stop), then the matching `assistant` message.
 // - `{ hook: "PreToolUse", input: {...}, tool_use_id?, ifDenied?: Step[] }`: sends a `hook_callback` control request to every callback id the initialize request registered for that event whose `matcher` (a regex against `tool_name`, else `agent_type`; none means all) matches, waits for the replies and appends one `{ hook, input, callback, response }` line per callback to `hook-results.jsonl` (`response` is the hook's output, or `{ error }`; `callback` is null, with a null `response`, when nothing is registered). `ifDenied` runs when a reply denies (`hookSpecificOutput.permissionDecision` "deny" or `decision` "block").
-// - `{ canUseTool: { tool_name, input?, agent_id?, tool_use_id?, ifDenied?: Step[] } }`: sends a `can_use_tool` control request, as the CLI does when a tool call needs the host's permission (`agent_id` is the background agent making the call, as the CLI names it for a subagent's calls), waits for the host's answer and appends `{ tool_name, agent_id, response }` to `permission-results.jsonl` (`response` is the answer, `{ behavior: "allow" | "deny", ... }`, or `{ error }`). `ifDenied` runs when the host denies. The step waits for the answer, which for a user's approval card takes as long as the user does.
+// - `{ canUseTool: { tool_name, input?, agent_id?, tool_use_id?, ifAllowed?: Step[], ifDenied?: Step[] } }`: sends a `can_use_tool` control request, as the CLI does when a tool call needs the host's permission (`agent_id` is the background agent making the call, as the CLI names it for a subagent's calls), waits for the host's answer and appends `{ tool_name, agent_id, response }` to `permission-results.jsonl` (`response` is the answer, `{ behavior: "allow" | "deny", ... }`, or `{ error }`). `ifAllowed` runs when the host allows (an `mcp` step in it calls with its own `args`, as the real CLI makes no call after a denial), `ifDenied` when it denies. The step waits for the answer, which for a user's approval card takes as long as the user does.
 // - `{ mcp: { server, tool, args?, tool_use_id? } }`: calls the in-process SDK MCP server named `server` with `args`, or, right after a `canUseTool` step for the same tool that the host allowed with an `updatedInput`, with that input, as the real CLI does (initialized once per server and launch; `tool_use_id` goes in the request's `_meta["claudecode/toolUseId"]`, as the CLI names the tool use), waits for the result and appends `{ server, tool, ...<MCP response message> }` to `tool-results.jsonl`.
 // - `{ httpTool: { server, tool, args?, agent_id? } }`: a tool call on a host HTTP MCP server (`bots`, `routines`, `browser`) as the real CLI makes it: first a `can_use_tool` control request for `mcp__<server>__<tool>` (its answer is appended to `permission-results.jsonl`), and only when the host allows it the JSON-RPC call, whose result is appended to `tool-results.jsonl` as `{ server, tool, result }`. A denial makes no call.
 // - `{ result: "text" }`: emits the turn's `result` message; steps may follow (background work that reports after the turn).
@@ -148,6 +148,7 @@ type Step = {
     input?: Record<string, unknown>;
     agent_id?: string;
     tool_use_id?: string;
+    ifAllowed?: Step[];
     ifDenied?: Step[];
   };
   mcp?: { server: string; tool: string; args?: Record<string, unknown>; tool_use_id?: string };
@@ -409,7 +410,7 @@ const runSteps = async (steps: Step[], vars: Substitutions): Promise<boolean> =>
       if (step.ifDenied && responses.some(denies))
         answered = (await runSteps(step.ifDenied, vars)) || answered;
     } else if (step.canUseTool) {
-      const { tool_name, input = {}, agent_id, tool_use_id, ifDenied } = step.canUseTool;
+      const { tool_name, input = {}, agent_id, tool_use_id, ifAllowed, ifDenied } = step.canUseTool;
       const reply = await ask({
         subtype: "can_use_tool",
         tool_name,
@@ -424,8 +425,9 @@ const runSteps = async (steps: Step[], vars: Substitutions): Promise<boolean> =>
         response as { behavior?: string; updatedInput?: Record<string, unknown> } | null
       )?.updatedInput;
       allowed = updated && { tool: tool_name, input: updated };
-      if (ifDenied && (response as { behavior?: string } | null)?.behavior === "deny")
-        answered = (await runSteps(ifDenied, vars)) || answered;
+      const behavior = (response as { behavior?: string } | null)?.behavior;
+      const next = behavior === "allow" ? ifAllowed : behavior === "deny" ? ifDenied : undefined;
+      if (next) answered = (await runSteps(next, vars)) || answered;
     } else if (step.httpTool) {
       const { server, tool, args = {}, agent_id } = step.httpTool;
       const tool_name = `mcp__${server}__${tool}`;

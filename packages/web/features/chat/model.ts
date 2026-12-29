@@ -53,9 +53,9 @@ export function needsYouItems(work: WorkEvent | undefined, botId: string): Needs
 /** A button of a request card: `value` is what the host's answer route takes (a wait's action id, "allow" or "deny", or an option's text). */
 export type RequestAction = { label: string; value: string };
 
-/** A card in the chat the bot is blocked on, unresolved: a `wait`, an `approve` or an `ask`. */
+/** A card in the chat the bot is blocked on, unresolved: a `wait`, an `approve`, a `google_confirmation` or an `ask`. */
 export type RequestRow = {
-  kind: "wait" | "approve" | "ask";
+  kind: "wait" | "approve" | "google_confirmation" | "ask";
   /** The card's id, also its wait's id on the host. */
   id: string;
   /** What kind of request it is: "Takeover", "Approval" or "Question". */
@@ -83,6 +83,16 @@ function requestOf(item: Item): RequestRow | undefined {
             id: item.id,
             label: "Approval",
             title: `Allow ${item.tool}?`,
+            actions: item.actions.map((a) => ({ label: a.label, value: a.id })),
+          };
+    case "google_confirmation":
+      return item.answer !== undefined
+        ? undefined
+        : {
+            kind: "google_confirmation",
+            id: item.id,
+            label: "Approval",
+            title: item.question,
             actions: item.actions.map((a) => ({ label: a.label, value: a.id })),
           };
     case "ask":

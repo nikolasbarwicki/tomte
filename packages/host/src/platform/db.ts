@@ -666,6 +666,44 @@ const SCHEMA_V31 = (db: Database) => {
     );
 };
 
+// The wait kind `google_confirmation`, Google's own approval of a call. The CHECK on `human_waits.kind` lists the kinds, so the table is
+// built again with its rows and rowids kept, unless its CHECK already has the kind; the indexes went with the old table and are made
+// again. 'credential' stays for the closed rows V28 kept.
+const REBUILD_HUMAN_WAITS = `
+CREATE TABLE human_waits_v32 (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('tool_approval','question','takeover','credential','google_confirmation')),
+  run_id TEXT,
+  session_id TEXT,
+  payload TEXT NOT NULL,               -- JSON, per kind
+  actions TEXT NOT NULL,               -- JSON array of { id, label }
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','answered','expired','cancelled')),
+  outcome TEXT,
+  note TEXT,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  resolved_at INTEGER,
+  consumed_at INTEGER,
+  delivered_at INTEGER
+);
+INSERT INTO human_waits_v32 (rowid, id, bot_id, kind, run_id, session_id, payload, actions, state, outcome, note, created_at, expires_at, resolved_at, consumed_at, delivered_at)
+  SELECT rowid, id, bot_id, kind, run_id, session_id, payload, actions, state, outcome, note, created_at, expires_at, resolved_at, consumed_at, delivered_at FROM human_waits ORDER BY rowid;
+DROP TABLE human_waits;
+ALTER TABLE human_waits_v32 RENAME TO human_waits;
+CREATE INDEX human_waits_open ON human_waits(bot_id, created_at) WHERE state = 'open';
+CREATE INDEX human_waits_by_run ON human_waits(run_id) WHERE run_id IS NOT NULL;
+`;
+
+const SCHEMA_V32 = (db: Database) => {
+  const sql = db
+    .query<{ sql: string }, []>(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'human_waits'",
+    )
+    .get()?.sql;
+  if (sql !== undefined && !sql.includes("'google_confirmation'")) db.run(REBUILD_HUMAN_WAITS);
+};
+
 const MIGRATIONS = [
   SCHEMA_V1,
   SCHEMA_V2,
@@ -698,6 +736,7 @@ const MIGRATIONS = [
   SCHEMA_V29,
   SCHEMA_V30,
   SCHEMA_V31,
+  SCHEMA_V32,
 ];
 
 /** The schema version this binary writes and the newest database it can open. */

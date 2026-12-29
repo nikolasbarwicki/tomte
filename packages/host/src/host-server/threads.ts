@@ -2,13 +2,14 @@ import type { PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import type { Bot, MemoryScope } from "@tomte/contract/events";
 
 import { openThread, type HostDelegate, type Thread, type ThreadEnv } from "../bots/index.ts";
+import type { GoogleConfirmations } from "../integrations/index.ts";
 
 export interface ThreadHooks {
   onMemory: (scope: MemoryScope, text: string) => void;
-  /** True while a routine turn runs: questions and approvals then park the run (`park`) instead of waiting for the user. */
+  /** True while a routine turn runs: questions, approvals and Google's confirmations then park the run (`park`) instead of waiting for the user. */
   unattended(): boolean;
-  /** Answers a question or approval during a routine turn, which parks the run. */
-  park: HostDelegate;
+  /** Answers a question, an approval or a Google confirmation during a routine turn, which parks the run. */
+  park: Required<HostDelegate>;
   /** The external event a question is about: `claimed` when this bot's session was given it and it is still open, else undefined. */
   ownedEvent(claimed: string | undefined): string | undefined;
   /** Shows the user a question and resolves with their answer. `eventId` links the question to the external event its answer closes. */
@@ -19,9 +20,11 @@ export interface ThreadHooks {
     input: Record<string, unknown>;
     reason: string;
   }): Promise<PermissionResult>;
+  /** Shows the user Google's own approval request for a call and resolves with their answer. */
+  askConfirmation: GoogleConfirmations["ask"];
 }
 
-/** Decisions a bot session hands the host: a question or approval becomes a card for the user, or is answered at once when no one is watching. */
+/** Decisions a bot session hands the host: a question, approval or Google confirmation becomes a card for the user, or is answered at once when no one is watching. */
 export function hostDelegate(hooks: ThreadHooks): HostDelegate {
   return {
     askUser: (question, options, claimed) => {
@@ -38,6 +41,10 @@ export function hostDelegate(hooks: ThreadHooks): HostDelegate {
       return hooks.askApproval({ tool, input, reason });
     },
     attended: () => !hooks.unattended(),
+    confirmations: {
+      take: (tool, input) => hooks.park.confirmations.take(tool, input),
+      ask: (c) => (hooks.unattended() ? hooks.park.confirmations.ask(c) : hooks.askConfirmation(c)),
+    },
   };
 }
 

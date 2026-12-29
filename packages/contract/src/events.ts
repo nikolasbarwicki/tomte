@@ -156,6 +156,19 @@ export const ServerEvent = z.discriminatedUnion("type", [
     /** The card's buttons, the main one first; answering one sends its `id` to `/api/answer`. */
     actions: z.array(WaitAction),
   }),
+  /**
+   * Google itself asks for the owner's approval of one call of its tool. `message` is Google's Markdown and can quote other people's
+   * text; `input` is the call's input as JSON. Answered through `/api/answer` and closed by `answered`, as an `approve` is.
+   */
+  z.object({
+    type: z.literal("google_confirmation"),
+    id: z.string(),
+    tool: z.string(),
+    question: z.string(),
+    message: z.string(),
+    input: z.string(),
+    actions: z.array(WaitAction),
+  }),
   z.object({ type: z.literal("answered"), id: z.string(), value: z.string() }),
   /** A question linked to an external event can no longer be answered, because its turn ended; the card stops offering answers. */
   z.object({ type: z.literal("ask_expired"), id: z.string() }),

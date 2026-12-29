@@ -103,6 +103,38 @@ test("a request row carries its card's own buttons", () => {
   expect(requests[0]?.title).toBe("A CAPTCHA blocks the page");
 });
 
+const google: Item = {
+  kind: "google_confirmation",
+  id: "g1",
+  tool: "mcp__google-calendar__create_event",
+  question: "Do you want to create this event?",
+  message: "**Create** the event?",
+  input: "{}",
+  actions: [
+    { id: "allow", label: "Allow once" },
+    { id: "deny", label: "Don't allow" },
+  ],
+};
+
+test("Google's own approval request is an Approval row with Google's question and the card's two buttons, until it is answered", () => {
+  expect(needsYouRows(undefined, "b1", [google])).toEqual([
+    {
+      type: "request",
+      request: {
+        kind: "google_confirmation",
+        id: "g1",
+        label: "Approval",
+        title: "Do you want to create this event?",
+        actions: [
+          { label: "Allow once", value: "allow" },
+          { label: "Don't allow", value: "deny" },
+        ],
+      },
+    },
+  ]);
+  expect(needsYouRows(undefined, "b1", [{ ...google, answer: "deny" } as Item])).toEqual([]);
+});
+
 test("answered, resolved and expired cards are not rows", () => {
   expect(
     needsYouRows(undefined, "b1", [

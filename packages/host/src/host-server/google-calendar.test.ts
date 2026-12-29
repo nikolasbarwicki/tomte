@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 // Google Calendar on a whole host: Connect through the HTTP routes against a loopback fake Google, then the fake Claude CLI calls the
 // in-process `google-calendar` server the way the real CLI does (a permission request, then the MCP call).
 import { setChatMode } from "../bots/index.ts";
+import { connectGoogle, googleCall } from "../testing/connect-google.ts";
 import { defined } from "../testing/defined.ts";
 import { fakeGoogle, type FakeGoogle } from "../testing/fake-google.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
@@ -56,38 +57,16 @@ const card = async () =>
     ).find((i) => i.catalogId === SERVER),
   );
 
-/** What the web page does on Connect, then what Google's redirect does. */
-async function connectCalendar() {
-  const { authorizeUrl } = await post<{ authorizeUrl: string }>("/api/integrations/connect-oauth", {
-    id: `catalog:${SERVER}`,
-    clientId: google.client.id,
-    clientSecret: google.client.secret,
-  });
-  const x = await google.approve(authorizeUrl);
-  const back = await fetch(
-    `${host.clientUrl}/oauth/callback?code=${x.code}&state=${encodeURIComponent(x.state)}`,
-  );
-  expect(back.status).toBe(200);
-  expect((await card()).state).toBe("connected");
-}
+const connectCalendar = () => connectGoogle(host, google, SERVER);
 
-/** A tool call as the real CLI makes it: it asks for permission first. */
-const calling = (tool: string, args: Record<string, unknown>, agent?: string) => [
-  {
-    canUseTool: {
-      tool_name: `mcp__${SERVER}__${tool}`,
-      input: args,
-      ...(agent !== undefined && { agent_id: agent }),
-    },
-  },
-  { mcp: { server: SERVER, tool, args } },
-];
+const calling = (tool: string, args: Record<string, unknown>, agent?: string) =>
+  googleCall(SERVER, tool, args, agent);
 
-async function send(text: string, steps: Record<string, unknown>[], mode?: "background_tasks") {
+async function send(text: string, step: Record<string, unknown>, mode?: "background_tasks") {
   const id = host.createBot("Calendar", "Keeps the owner's calendar");
   if (mode) setChatMode(host.dataRoot, id, mode);
   expect((await host.ui("/api/open", { id, botId: id })).status).toBe(200);
-  host.loopScript({ steps: [...steps, { result: "Done." }] });
+  host.loopScript({ steps: [step, { result: "Done." }] });
   expect((await host.ui("/api/send", { text })).status).toBe(200);
   return id;
 }
@@ -150,10 +129,7 @@ test("a call with an argument that sends files is refused without a card", async
   await connectCalendar();
   const page = await watchEvents(host);
   try {
-    await send(
-      "attach the file",
-      calling("create_event", { ...CREATE, attachments: [] }).slice(0, 1),
-    );
+    await send("attach the file", calling("create_event", { ...CREATE, attachments: [] }));
     await host.until(() => host.permissionResults().length === 1);
     expect(host.permissionResults()[0]?.response).toMatchObject({
       behavior: "deny",
@@ -163,16 +139,6 @@ test("a call with an argument that sends files is refused without a card", async
   } finally {
     page.stop();
   }
-});
-
-test("a call Google itself wants approved runs nothing", async () => {
-  await connectCalendar();
-  google.mcp.answer("list_events", { confirm: { message: SECRET_SUMMARY, question: "Allow?" } });
-  await send("what is on?", calling("list_events", {}));
-  await host.until(() => host.loopCalls().length === 1);
-  expect(host.toolResults()[0]).toContain("Nothing was run");
-  expect(google.mcp.ran().map((c) => c.tool)).toEqual(["list_calendars"]);
-  expect(logged.join("\n")).not.toContain(SECRET_SUMMARY);
 });
 
 test("a sign-in Google rejects mid-chat turns the card to needs-auth", async () => {

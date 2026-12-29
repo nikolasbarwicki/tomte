@@ -11,7 +11,7 @@ import type { MemoryScope } from "@tomte/contract/events";
 import { z } from "zod";
 
 import { VERSION } from "../harness/index.ts";
-import type { IntegrationsSource } from "../integrations/index.ts";
+import type { GoogleConfirmations, IntegrationsSource } from "../integrations/index.ts";
 import { ALWAYS_ASK_TOOLS } from "../waits/index.ts";
 import { appendMemory, readMemory, writeMemory, type MemoryPaths } from "./memory.ts";
 
@@ -35,6 +35,8 @@ export interface HostDelegate {
   ): Promise<PermissionResult>;
   /** False while nobody watches the session (a scheduled run). Absent means someone does. */
   attended?(): boolean;
+  /** Google's own approval requests for calls of its tools. Absent where they cannot be shown: such a call is then an error. */
+  confirmations?: GoogleConfirmations;
 }
 
 /** The CLI passes the id of the tool use that called an in-process MCP tool in the call's metadata. */

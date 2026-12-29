@@ -140,12 +140,16 @@ export class Thread {
   private async open() {
     const inbox = new Inbox();
     await this.o.claude.requireSignIn();
-    const session = await this.o.integrations?.session(this.o.filesDir);
+    const session = await this.o.integrations?.session({
+      filesDir: this.o.filesDir,
+      confirmations: this.o.delegate.confirmations,
+    });
     const lease = this.o.hostServers?.();
     const persona = this.o.persona?.();
     const append =
       HOST_INSTRUCTIONS +
       (lease?.instructions ? `\n\n${lease.instructions}` : "") +
+      (session?.instructions ? `\n\n${session.instructions}` : "") +
       (persona ? `\n\n${persona}` : "") +
       memorySections(this.o.memory);
     const launch = claudeHarness.launch({

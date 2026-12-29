@@ -190,7 +190,10 @@ export class FrontSession {
     const generation = this.generation;
     const input = new Inbox();
     await this.o.claude.requireSignIn();
-    const session = await this.o.integrations.session(this.o.files);
+    const session = await this.o.integrations.session({
+      filesDir: this.o.files,
+      confirmations: this.o.delegate.confirmations,
+    });
     const lease = this.o.hostServers();
     // An integration named like one of the host's own servers would shadow it, so it is left out of this session.
     const integrationServers = Object.entries(session.mcpServers).filter(
@@ -202,7 +205,10 @@ export class FrontSession {
     const worker: WorkerSetup = {
       shell: lease.isolation?.shell !== "disabled",
       integrationServers: [...integrationServers, ...builtinServers].map(([name]) => name),
-      context: this.o.workerPersona() + memorySections(this.o.memory),
+      context:
+        (session.instructions ? `${session.instructions}\n\n` : "") +
+        this.o.workerPersona() +
+        memorySections(this.o.memory),
     };
     const agents = agentDefinitions(this.settings, worker);
     const append =

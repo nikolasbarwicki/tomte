@@ -52,6 +52,16 @@ export type Item =
       answer?: string;
     }
   | {
+      kind: "google_confirmation";
+      id: string;
+      tool: string;
+      question: string;
+      message: string;
+      input: string;
+      actions: WaitAction[];
+      answer?: string;
+    }
+  | {
       kind: "wait";
       id: string;
       waitKind: string;
@@ -164,9 +174,25 @@ function reduceLive(
           actions: e.actions,
         },
       ];
+    case "google_confirmation":
+      return [
+        ...items,
+        {
+          kind: "google_confirmation",
+          id: e.id,
+          tool: e.tool,
+          question: e.question,
+          message: e.message,
+          input: e.input,
+          actions: e.actions,
+        },
+      ];
     case "answered":
       return items.map((i) =>
-        (i.kind === "ask" || i.kind === "approve") && i.id === e.id ? { ...i, answer: e.value } : i,
+        (i.kind === "ask" || i.kind === "approve" || i.kind === "google_confirmation") &&
+        i.id === e.id
+          ? { ...i, answer: e.value }
+          : i,
       );
     case "ask_expired":
       return items.map((i) => (i.kind === "ask" && i.id === e.id ? { ...i, expired: true } : i));
