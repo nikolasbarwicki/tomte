@@ -9,7 +9,7 @@ import type { Attachment } from "@tomte/contract/events";
 import { botFilesPath } from "../bots/index.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
 import { uploadFile } from "../testing/upload-file.ts";
-import { eventsOf } from "../testing/watch-events.ts";
+import { pageEvents } from "../testing/watch-events.ts";
 
 let host: HandoffHost;
 let botId: string;
@@ -55,26 +55,7 @@ async function saveFolder(
   return { path: top, folder: true };
 }
 
-async function userEvents(): Promise<unknown[]> {
-  const ctl = new AbortController();
-  const res = await fetch(`${host.clientUrl}/api/events`, {
-    signal: ctl.signal,
-    headers: host.authHeaders,
-  });
-  const reader = res.body!.getReader();
-  let text = "";
-  const deadline = Date.now() + 400;
-  while (Date.now() < deadline) {
-    const r = await Promise.race([reader.read(), Bun.sleep(100).then(() => undefined)]);
-    if (r?.value) text += new TextDecoder().decode(r.value);
-  }
-  ctl.abort();
-  return text
-    .split("\n\n")
-    .filter((l) => l.startsWith("data: "))
-    .flatMap((l) => eventsOf(l.slice(6)) as { type: string }[])
-    .filter((e) => e.type === "user");
-}
+const userEvents = async () => (await pageEvents(host)).filter((e) => e.type === "user");
 
 describe("sending with attachments", () => {
   beforeEach(async () => {
