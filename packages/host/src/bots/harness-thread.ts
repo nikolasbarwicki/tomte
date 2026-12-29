@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 
 import type { McpSdkServerConfigWithInstance } from "@anthropic-ai/claude-agent-sdk";
 import type { MemoryScope } from "@tomte/contract/events";
@@ -10,18 +10,20 @@ import {
   type HarnessSession,
   type HarnessTraits,
   type HostServerLease,
+  type McpGatewayOptions,
   type SessionHost,
   type ToolCall,
   type TurnEvent,
   type TurnUsage,
+  projectFile,
 } from "../harness/index.ts";
 import type { IntegrationsSource } from "../integrations/index.ts";
-import { canonicalInput } from "../waits/index.ts";
 import type { BotThread, TurnResult } from "./bot-thread.ts";
 import type { MemoryPaths } from "./memory.ts";
 import {
   createHostMcpServer,
   createToolRules,
+  isHostTool,
   systemPromptAppend,
   type HostDelegate,
 } from "./session-kit.ts";
@@ -31,6 +33,7 @@ import {
   startSessionLog,
   type SessionRecord,
 } from "./session-log.ts";
+import { skillsPrompt } from "./skills-prompt.ts";
 import { TurnError } from "./usage.ts";
 
 type IntegrationSession = Awaited<ReturnType<IntegrationsSource["session"]>>;
@@ -52,14 +55,30 @@ export interface SessionOpening {
   env: Record<string, string>;
 }
 
+/** What a binding gets of the thread: the host's side of a session, and what its MCP gateway needs besides. */
+export type ThreadHost = SessionHost &
+  Pick<McpGatewayOptions, "offers" | "deadlineMs"> & {
+    /** The agent itself was told that a call may not run, which its protocol gives no reason for. */
+    denied: (call: ToolCall, message: string) => void;
+    /** Records how an integration's server answered, for its card. */
+    reconcile: IntegrationsSource["reconcile"];
+  };
+
 /** How `HarnessThread` runs on one harness. */
 export interface HarnessBinding {
   /** The harness's name, as the log and errors say it. */
   name: string;
   traits: HarnessTraits;
+  /** `HarnessInfo.projectFiles`. */
+  projectFiles?: readonly string[] | undefined;
+  /**
+   * Whether the harness loads the integrations' skill plugins and connects to their servers itself, as Claude Code does. It then holds
+   * their tokens, so its session is reopened before one expires. For any other the host does both.
+   */
+  takesIntegrations: boolean;
   /** Rejects when the harness cannot start now, such as signed out; runs before anything is leased. */
   ready(): Promise<void>;
-  open(o: SessionOpening, host: SessionHost): Promise<HarnessSession>;
+  open(o: SessionOpening, host: ThreadHost): Promise<HarnessSession>;
   /** Sees the failure of a turn or an open and returns what the user is told. */
   failed(e: Error): Error;
 }
@@ -101,8 +120,8 @@ export interface HarnessThreadOptions extends SessionOptions {
   logFile?: string | undefined;
   /** For a harness without a `logFile`: true when this session id already has a transcript on disk. */
   resume?: boolean | undefined;
-  /** How long a question holds its tool call open before it is parked; a little under the harness's own limit when omitted. */
-  parkQuestionsAfterMs?: number | undefined;
+  /** How long an MCP call may wait for the owner before what it asks is parked; a little under the harness's own limit when omitted. */
+  parkAfterMs?: number | undefined;
 }
 
 type Turn = {
@@ -118,7 +137,7 @@ type Turn = {
 /** How many times one turn goes on after a denial ended it; each needs another call to be denied, but a tool that is off is denied at once. */
 const DENIAL_FOLLOW_UPS = 3;
 
-/** How long before the harness gives up on a call a question is parked, so that the reply still reaches it. */
+/** How long before the harness gives up on a call what it asks the owner is parked, so that the reply still reaches it. */
 const PARK_MARGIN_MS = 10_000;
 
 /** What the agent is told after a denial ended its turn, for a harness whose protocol has no field for the reason. */
@@ -152,7 +171,9 @@ export class HarnessThread implements BotThread {
   private effort: string;
   private readonly rules: (call: ToolCall) => Promise<CallDecision>;
   private readonly log: (l: string) => void;
-  private readonly host: SessionHost;
+  private readonly host: ThreadHost;
+  /** The folders of the integrations' skills, for a harness that reads them as files. */
+  private skillDirs: string[] = [];
 
   constructor(private readonly o: HarnessThreadOptions) {
     this.sessionId = o.sessionId ?? randomUUID();
@@ -163,15 +184,23 @@ export class HarnessThread implements BotThread {
     this.rules = createToolRules({
       cwd: o.cwd,
       roots: [o.cwd, ...(o.additionalDirectories ?? [])].map((d) => resolve(d)),
+      readable: () => this.skillDirs,
+      guarded: o.harness.projectFiles?.map((f) => dirname(f)),
       integrations: o.integrations,
       approveAll: o.approveAll,
       allows: o.allows,
       delegate: o.delegate,
     });
     this.log = o.log ?? ((l) => console.error(l));
+    const { mcpCallLimitMs } = o.harness.traits;
     this.host = {
       emit: (e) => this.show(e),
-      decide: (call) => this.decide(call),
+      decide: this.rules,
+      denied: (call, message) => this.turn?.denied.push(`${call.name}: ${message}`),
+      offers: (tool) => isHostTool(tool) || o.integrations?.decide(tool) !== "deny",
+      deadlineMs:
+        mcpCallLimitMs === null ? undefined : (o.parkAfterMs ?? mcpCallLimitMs - PARK_MARGIN_MS),
+      reconcile: (statuses) => o.integrations?.reconcile(statuses),
       log: this.log,
     };
   }
@@ -187,6 +216,8 @@ export class HarnessThread implements BotThread {
     const integrations = await this.o.integrations?.session({
       confirmations: delegate.confirmations,
     });
+    const skills = harness.takesIntegrations ? [] : (integrations?.skills ?? []);
+    this.skillDirs = skills.map((s) => s.path);
     const lease = this.o.hostServers?.();
     let session: HarnessSession | undefined;
     try {
@@ -203,6 +234,7 @@ export class HarnessThread implements BotThread {
           instructions: systemPromptAppend({
             leaseInstructions: lease?.instructions,
             integrationInstructions: integrations?.instructions,
+            skills: skillsPrompt(skills),
             persona: this.o.persona?.(),
             memory: this.o.memory,
           }),
@@ -210,10 +242,6 @@ export class HarnessThread implements BotThread {
             delegate,
             memory: this.o.memory,
             onMemory: this.o.onMemory,
-            parkQuestionsAfterMs:
-              traits.mcpCallLimitMs === null
-                ? undefined
-                : (this.o.parkQuestionsAfterMs ?? traits.mcpCallLimitMs - PARK_MARGIN_MS),
             log: this.log,
           }),
           integrations,
@@ -227,7 +255,11 @@ export class HarnessThread implements BotThread {
         startSessionLog(this.o.logFile, session.nativeId);
       // A model or effort picked while the harness was starting.
       await session.configure({ model: this.model, effort: this.effort });
-      this.live = { session, expiresAt: integrations?.expiresAt, lease };
+      this.live = {
+        session,
+        expiresAt: harness.takesIntegrations ? integrations?.expiresAt : undefined,
+        lease,
+      };
       this.log(
         `[host] ${harness.name} query opened (${session.resumed ? "resume" : "new"}) session=${this.sessionId}${session.nativeId === this.sessionId ? "" : ` native=${session.nativeId}`}`,
       );
@@ -270,26 +302,6 @@ export class HarnessThread implements BotThread {
     t.onEvent?.(e);
   }
 
-  private async decide(call: ToolCall): Promise<CallDecision> {
-    let d = await this.rules(call);
-    // What the owner approves is what runs: where the agent runs its own input, an approval of another one is refused.
-    if (
-      d.allow &&
-      !this.o.harness.traits.changesInput &&
-      canonicalInput(d.input) !== canonicalInput(call.input)
-    ) {
-      this.log(
-        `[host] ${call.name} approved with a changed input, which ${this.o.harness.name} cannot run; denied`,
-      );
-      d = {
-        allow: false,
-        message: "approved with a changed input, which this agent cannot run",
-      };
-    }
-    if (!d.allow) this.turn?.denied.push(`${call.name}: ${d.message}`);
-    return d;
-  }
-
   async send(text: string, onEvent?: (e: TurnEvent) => void): Promise<TurnResult> {
     if (this.busy) throw new Error("a turn is already running on this thread");
     this.busy = true;
@@ -300,6 +312,12 @@ export class HarnessThread implements BotThread {
         this.close("integration token expiring");
         this.closedMidSend = false;
       }
+      const { name, projectFiles = [] } = this.o.harness;
+      const file = projectFile(this.o.cwd, projectFiles);
+      if (file !== undefined)
+        throw new Error(
+          `${name} would run what ${file} names without asking you, so Tomte does not start a turn there. Move or delete it, or use another harness for this bot.`,
+        );
       if (!this.live) await this.open();
       const live = this.live;
       if (this.closedMidSend || !live) throw new Error("thread closed while opening");

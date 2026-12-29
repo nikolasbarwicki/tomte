@@ -43,6 +43,9 @@ const LINUX: HostSystem = { platform: "linux", home: tmpdir() };
 export type ToolResult = { isError: boolean; text: string };
 export type BotCaller = (name: string, args?: Record<string, unknown>) => Promise<ToolResult>;
 
+/** An MCP call the fake Antigravity CLI makes; with `asks: false` it asks for no permission first. */
+type AcpMcpCall = { server: string; tool: string; args?: Record<string, unknown>; asks?: false };
+
 export interface HandoffHost {
   server: HostServer;
   /** The workspace directory the host runs every bot's Claude CLI in. */
@@ -189,7 +192,7 @@ export interface HandoffHost {
   /** Scripts what the fake Antigravity CLI does per prompt (see the header of `fake-acp.ts`); `undefined` goes back to echoing. */
   acpScript(script?: {
     execute?: string;
-    mcp?: { server: string; tool: string; args?: Record<string, unknown> };
+    mcp?: AcpMcpCall | AcpMcpCall[];
     reply?: string;
     stopReason?: string;
     error?: string;
@@ -220,7 +223,7 @@ export async function startHandoffHost(
     | "lockedTools"
     | "google"
     | "claudeRecheckMs"
-    | "parkQuestionsAfterMs"
+    | "parkAfterMs"
     | "upkeep"
   >,
   /** The environment the host's configuration is read from, such as `TOMTE_ASK_APPROVAL`. */

@@ -17,13 +17,14 @@ Tomte has no server of its own, no account and no telemetry. Everything it store
 
 Web search and web fetch tools run inside the Claude CLI, so those requests are the CLI's and Anthropic's, not Tomte's.
 
-### Installing the Claude CLI and the browser
+### Installing agent CLIs and the browser
 
-| To                                     | What is fetched                                             | When                                                                                   | Code                |
-| -------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------- |
-| `registry.npmjs.org`                   | The pinned version of the Claude Code CLI package           | `install-cli`, and the desktop app's first launch when no CLI is found                 | `harness/cli.ts`    |
-| `github.com/vercel-labs/agent-browser` | The pinned browser engine, checked against a pinned SHA-256 | `install-browser`, and the desktop app's host when the browser is missing from the app | `browser/engine.ts` |
-| Google's Chrome for Testing downloads  | Chrome for Testing, through the engine's own installer      | Right after the engine is installed                                                    | `browser/engine.ts` |
+| To                                                                                                                                            | What is fetched                                                     | When                                                                                   | Code                 |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------- |
+| `registry.npmjs.org`                                                                                                                          | The newest Claude Code CLI package                                  | `install-cli`, and the desktop app's first launch when no CLI is found                 | `harness/install.ts` |
+| `registry.npmjs.org`, or `github.com` (which serves the files from `objects.githubusercontent.com` or `release-assets.githubusercontent.com`) | Another harness's CLI, in the version Tomte pins, with its checksum | Only when you press Install on its card or run `install-cli <harness>`                 | `harness/install.ts` |
+| `github.com/vercel-labs/agent-browser`                                                                                                        | The pinned browser engine, checked against a pinned SHA-256         | `install-browser`, and the desktop app's host when the browser is missing from the app | `browser/engine.ts`  |
+| Google's Chrome for Testing downloads                                                                                                         | Chrome for Testing, through the engine's own installer              | Right after the engine is installed                                                    | `browser/engine.ts`  |
 
 The desktop app ships the browser engine and Chrome inside the app, so it normally downloads neither.
 

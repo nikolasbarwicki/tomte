@@ -5,9 +5,12 @@ import {
   ClaudeLoginStart,
   ClaudeTokenSaved,
   ClaudeUsage,
+  type HarnessInstall,
   Instructions,
   ModelProviders,
+  type ModelProvidersAsk,
 } from "@tomte/contract/api";
+import type { HarnessId } from "@tomte/contract/events";
 import type { UpdateAction } from "@tomte/contract/update";
 import { toast } from "sonner";
 
@@ -24,12 +27,18 @@ export async function loadInstructions(): Promise<string> {
 export const saveInstructions = (text: string) =>
   act("/api/instructions/update", { text } satisfies Instructions);
 
-/** The model providers with their sign-in as the host sees it now; throws the host's error message when the request fails. */
-export async function loadProviders(): Promise<ModelProviders["providers"]> {
-  const res = await post("/api/providers", {});
+/** The model providers as the host knows them now, while it asks the CLIs in `check` again; throws the host's error message when the request fails. */
+export async function loadProviders(
+  check: NonNullable<ModelProvidersAsk["check"]>,
+): Promise<ModelProviders["providers"]> {
+  const res = await post("/api/providers", { check } satisfies ModelProvidersAsk);
   if (!res.ok) throw new Error(await errorOf(res));
   return (await readJson(res, ModelProviders)).providers;
 }
+
+/** Starts installing a harness's CLI on the host; resolves to whether it started (a failure is shown as a toast). */
+export const installHarness = (id: HarnessId) =>
+  act("/api/providers/install", { id } satisfies HarnessInstall);
 
 /** The Claude subscription's session and weekly usage as the CLI reports it now; throws the host's error message when it cannot tell. */
 export async function loadClaudeUsage(): Promise<ClaudeUsage> {

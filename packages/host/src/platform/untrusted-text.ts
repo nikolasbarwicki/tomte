@@ -6,6 +6,14 @@ const INVISIBLE =
 /** Text from outside the host (a web page, an external process) without the characters that hide or reorder it. */
 export const stripInvisible = (s: string) => s.replace(INVISIBLE, "");
 
+/** The same characters made visible as escapes, for text the owner decides on: what is shown must be what runs. In JSON it stays valid. */
+export const showInvisible = (s: string) =>
+  s.replace(INVISIBLE, (c) =>
+    [...Array(c.length).keys()]
+      .map((i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`)
+      .join(""),
+  );
+
 /** The first `max` characters of `text`; one fewer when the cut would leave half of a surrogate pair. */
 export function firstChars(text: string, max: number): string {
   if (text.length <= max) return text;

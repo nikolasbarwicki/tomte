@@ -7,10 +7,27 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { DEFAULT_EFFORT, DEFAULT_MODEL, type HarnessId } from "@tomte/contract/events";
 
-import { HARNESSES, harnessHome, looksSignedOut, type HarnessAdapter } from "../harness/index.ts";
+import {
+  HARNESSES,
+  harnessHome,
+  hostEndpoint,
+  inProcess,
+  looksSignedOut,
+  openMcpGateway,
+  type HarnessAdapter,
+  type HarnessSession,
+  type McpGateway,
+  type UpstreamStatus,
+} from "../harness/index.ts";
 import type { BotThread, ThreadEnv } from "./bot-thread.ts";
 import { claudeBinding, type ClaudeSessionOptions } from "./claude-session.ts";
-import { HarnessThread, type HarnessBinding, type SessionOptions } from "./harness-thread.ts";
+import {
+  HarnessThread,
+  type HarnessBinding,
+  type SessionOpening,
+  type SessionOptions,
+  type ThreadHost,
+} from "./harness-thread.ts";
 import { readSessionLog, sessionLogFile, type SessionRecord } from "./session-log.ts";
 import type { UsageMeter } from "./usage.ts";
 
@@ -37,6 +54,72 @@ export const openClaudeThread = (
     harness: claudeBinding(o),
   });
 
+/** What an integration's card records of how its server answered the gateway. */
+const cardStatus = (name: string, s: UpstreamStatus) =>
+  "error" in s
+    ? // `reconcile` reads a lost grant from the status in the text, which a server's own message seldom has.
+      {
+        name,
+        status: "failed",
+        error: s.code === undefined ? s.error : `HTTP ${s.code}: ${s.error}`,
+      }
+    : {
+        name,
+        status: "connected",
+        tools: s.tools.map((t) => ({
+          name: t.name,
+          description: t.description ?? "",
+          annotations: {
+            readOnly: t.annotations?.readOnlyHint === true,
+            destructive: t.annotations?.destructiveHint !== false,
+          },
+        })),
+      };
+
+/** The gateway in front of every MCP server of a session: the leased endpoints, the in-process servers and the integrations. */
+function sessionGateway(
+  { lease, hostServer, integrations }: SessionOpening,
+  host: ThreadHost,
+): Promise<McpGateway> {
+  const { googleServers = {}, mcpServers = {} } = integrations ?? {};
+  return openMcpGateway({
+    ...host,
+    servers: {
+      ...(integrations &&
+        Object.fromEntries(
+          Object.keys(mcpServers).map((name) => [name, () => integrations.connect(name)]),
+        )),
+      ...Object.fromEntries(
+        Object.entries(googleServers).map(([name, s]) => [name, inProcess(s.instance)]),
+      ),
+      ...Object.fromEntries((lease?.servers ?? []).map((s) => [s.name, hostEndpoint(s)])),
+      host: inProcess(hostServer.instance),
+    },
+    status: (server, s) => {
+      if (server in mcpServers) host.reconcile([cardStatus(server, s)]);
+    },
+  });
+}
+
+/** A session together with its gateway: a decision no call used ends with its turn. */
+const behindGateway = (session: HarnessSession, gateway: McpGateway): HarnessSession => ({
+  nativeId: session.nativeId,
+  resumed: session.resumed,
+  prompt: async (text) => {
+    try {
+      return await session.prompt(text);
+    } finally {
+      gateway.forget();
+    }
+  },
+  configure: (o) => session.configure(o),
+  contextUsage: () => session.contextUsage(),
+  close() {
+    session.close();
+    gateway.close();
+  },
+});
+
 /** A harness behind an adapter; `path` is where its CLI is, undefined while it is not installed. */
 export const adapterBinding = (
   adapter: HarnessAdapter,
@@ -50,28 +133,41 @@ export const adapterBinding = (
   return {
     name: adapter.name,
     traits: adapter.traits,
+    projectFiles: adapter.projectFiles,
+    takesIntegrations: false,
     ready: async () => void installed(),
-    open: ({ hostServer, integrations, lease, ...opening }, host) =>
-      adapter.open(
-        {
-          ...opening,
-          path: installed(),
-          home: o.home,
-          cwd: o.cwd,
-          servers: lease?.servers ?? [],
-          inProcess: {
-            ...Object.fromEntries(
-              Object.entries(integrations?.googleServers ?? {}).map(([name, s]) => [
-                name,
-                s.instance,
-              ]),
-            ),
-            host: hostServer.instance,
+    async open(opening, host) {
+      const gateway = await sessionGateway(opening, host);
+      try {
+        const { resume, model, effort, instructions, env } = opening;
+        const session = await adapter.open(
+          {
+            path: installed(),
+            home: o.home,
+            cwd: o.cwd,
+            resume,
+            model,
+            effort,
+            instructions,
+            servers: gateway.servers,
+            env,
           },
-          integrations: integrations?.mcpServers ?? {},
-        },
-        host,
-      ),
+          {
+            emit: host.emit,
+            log: host.log,
+            async decide(call) {
+              const d = await gateway.permit(call);
+              if (!d.allow) host.denied(call, d.message);
+              return d;
+            },
+          },
+        );
+        return behindGateway(session, gateway);
+      } catch (e) {
+        gateway.close();
+        throw e;
+      }
+    },
     failed: (e) =>
       looksSignedOut(e.message) && !e.message.includes(adapter.connect)
         ? new Error(`${e.message}. ${adapter.connect}`)
@@ -95,7 +191,7 @@ export const openHarnessThread = (
           path: () => env.harnesses.path(harness),
         }),
         logFile: sessionLogFile(o.sessionsDir, o.sessionId),
-        parkQuestionsAfterMs: env.parkQuestionsAfterMs,
+        parkAfterMs: env.parkAfterMs,
       });
 
 /** Whether the app wrote a user message, not the user: such a message carries another origin than `human` in the session file. The field is not in the SDK's type. */

@@ -35,11 +35,11 @@ import type { Events, ExternalRow } from "../events/index.ts";
 import type { Handoffs, Mention } from "../handoffs/index.ts";
 import type { HarnessDirectory, HostServersSource, TurnEvent } from "../harness/index.ts";
 import { openFront, type FrontSession, type LoopStore } from "../loop/index.ts";
+import { canonicalInput } from "../platform/canonical.ts";
 import { parkingDelegate, type Executor, type ParkingWaits } from "../routines/index.ts";
 import type { RunGate } from "../upkeep/index.ts";
 import {
   approvalActions,
-  canonicalInput,
   googleConfirmation,
   isApproved,
   type Wait,
@@ -116,6 +116,9 @@ export type MessageRefs = { mentions: Mention[]; attachments: Attachment[] };
 /** What `ask_user` returns when the owner has not answered by the time the harness would give up on the call. */
 const LATE_ANSWER =
   "Your question was sent to the owner, who has not answered yet. The answer will arrive later as a message in this conversation. End your turn now: do not guess, do not ask again and do not wait.";
+
+const lateApproval = (tool: string) =>
+  `The request to use ${tool} was sent to the owner, who has not answered yet. Nothing was run. The answer will arrive later as a message in this conversation. End your turn now: do not retry and do not work around it.`;
 
 /** A message that carries nothing besides its text. */
 export const NO_REFS: MessageRefs = { mentions: [], attachments: [] };
@@ -656,7 +659,7 @@ export function createChats(deps: ChatsDeps): Chats {
       if (!closed) return LATE_ANSWER;
       return closed.wait.state === "answered" ? (closed.wait.outcome ?? "") : closed.text;
     },
-    askApproval: async ({ tool, input, reason }) => {
+    askApproval: async ({ tool, input, reason, once, parked }) => {
       const c = chat();
       // An earlier `allow` the bot has not used yet covers exactly this call. So does Google's own approval of it, which the owner gave
       // after this card and the call uses up.
@@ -665,11 +668,20 @@ export function createChats(deps: ChatsDeps): Chats {
         deps.waits.admitConfirmed(c.bot.id, tool, input)
       )
         return { allow: true, input };
-      const { wait, text } = await waitFor(c, {
-        kind: "tool_approval",
-        payload: { tool, input, canonical: canonicalInput(input), reason },
-        actions: approvalActions(tool, deps.integrations.locked(tool)),
-      });
+      const late = Promise.withResolvers<undefined>();
+      const answer = waitFor(
+        c,
+        {
+          kind: "tool_approval",
+          payload: { tool, input, canonical: canonicalInput(input), reason },
+          actions: approvalActions(tool, once || deps.integrations.locked(tool)),
+        },
+        parked,
+        () => late.resolve(undefined),
+      );
+      const closed = await Promise.race([answer, late.promise]);
+      if (!closed) return { allow: false, message: lateApproval(tool) };
+      const { wait, text } = closed;
       if (isApproved(wait.outcome)) return { allow: true, input };
       // A denial the user made keeps its short wording; a cancelled or expired wait says why.
       const declined = wait.state === "answered";
@@ -678,8 +690,17 @@ export function createChats(deps: ChatsDeps): Chats {
         message: declined ? `user declined${wait.note ? `: ${wait.note}` : ""}` : text,
       };
     },
-    askConfirmation: async ({ signal, ...c }) => {
-      const { wait, text } = await waitFor(chat(), googleConfirmation(c), signal);
+    askConfirmation: async ({ signal, ...c }, parked) => {
+      const late = Promise.withResolvers<undefined>();
+      const answer = waitFor(
+        chat(),
+        googleConfirmation(c),
+        parked ? AbortSignal.any([signal, parked]) : signal,
+        () => parked && late.resolve(undefined),
+      );
+      const closed = await Promise.race([answer, late.promise]);
+      if (!closed) return { allowed: false, message: lateApproval(c.tool) };
+      const { wait, text } = closed;
       return isApproved(wait.outcome)
         ? { allowed: true, restore: () => deps.waits.restoreConfirmation(wait.id) }
         : { allowed: false, message: text };

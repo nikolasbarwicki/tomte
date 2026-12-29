@@ -139,8 +139,8 @@ export interface HostServerOptions {
   google?: Partial<GoogleEndpoints>;
   /** How often the Claude sign-in is checked when nothing else asks; 10 minutes when omitted. */
   claudeRecheckMs?: number;
-  /** How long a question holds its tool call open before it is parked, on a harness that limits calls; the harness's own time when omitted. */
-  parkQuestionsAfterMs?: number;
+  /** How long an MCP call may wait for the owner before what it asks is parked, on a harness that limits calls; the harness's own time when omitted. */
+  parkAfterMs?: number;
   /** The CLIs of the harnesses besides Claude Code, one left out counting as not installed; the installed ones when omitted. Tests point them at fakes, so a test host never runs a real one. */
   harnessPaths?: Partial<Record<AdapterId, string>>;
   /** The update helper's configuration file, how often the release feed is asked and the HTTP client it uses; the real ones when omitted. Tests point them at a fake release directory. */
@@ -410,7 +410,7 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
       (await secrets.get(claudeTokenRejectedSecretName)) ?? undefined,
     );
   const chats = createChats({
-    parkQuestionsAfterMs: o.parkQuestionsAfterMs,
+    parkAfterMs: o.parkAfterMs,
     cwd,
     dataRoot,
     cli,

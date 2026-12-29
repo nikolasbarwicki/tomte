@@ -239,7 +239,7 @@ describe("an Antigravity bot", () => {
   );
 
   test("a question answered after the limit reaches the agent as a message", async () => {
-    const h = await start([], {}, { parkQuestionsAfterMs: 50 });
+    const h = await start([], {}, { parkAfterMs: 50 });
     await antigravityBot(h);
     h.acpScript({
       mcp: { server: "host", tool: "ask_user", args: { question: "Which branch?" } },
@@ -261,7 +261,7 @@ describe("an Antigravity bot", () => {
   });
 
   test("a question about an event answered after the limit reaches the agent and closes the event", async () => {
-    const h = await start([], {}, { parkQuestionsAfterMs: 50 });
+    const h = await start([], {}, { parkAfterMs: 50 });
     const id = await antigravityBot(h);
     h.acpScript({
       mcp: {
@@ -286,7 +286,7 @@ describe("an Antigravity bot", () => {
 
   /** A bot whose question about an event was parked, with the event's id and the question's card. */
   async function parkedAboutEvent() {
-    const h = await start([], {}, { parkQuestionsAfterMs: 50 });
+    const h = await start([], {}, { parkAfterMs: 50 });
     const id = await antigravityBot(h);
     h.acpScript({
       mcp: {
@@ -350,7 +350,7 @@ describe("an Antigravity bot", () => {
     expect(modeSets()).toBe(2);
   });
 
-  test("ask_user reaches the owner through the host's MCP bridge, and the answer reaches the agent", async () => {
+  test("ask_user reaches the owner through the MCP gateway, and the answer reaches the agent", async () => {
     const h = await start();
     await antigravityBot(h);
     h.acpScript({ mcp: { server: "host", tool: "ask_user", args: { question: "Which branch?" } } });

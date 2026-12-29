@@ -8,6 +8,7 @@ const HOST_SUBCOMMANDS = [
   "install-cli",
   "install-browser",
   "browser-smoke",
+  "login",
   "auth-status",
   "auth-login",
 ];

@@ -15,7 +15,7 @@ import { join } from "node:path";
 
 import { installManagedCli, loginShellPath, resolveCli } from "./cli.ts";
 
-const envKeys = ["CLAUDE_PATH", "PATH"] as const;
+const envKeys = ["CLAUDE_PATH", "PATH", "SHELL"] as const;
 const realFetch = globalThis.fetch;
 
 describe("managed Claude CLI", () => {
@@ -58,6 +58,12 @@ describe("managed Claude CLI", () => {
     const gzip = Bun.which("gzip");
     if (gzip) symlinkSync(gzip, join(dir, "tools", "gzip"));
     process.env.PATH = join(dir, "tools");
+    // Without a terminal the login shell is asked for PATH: one that answers the same, not the developer's own.
+    const shell = join(dir, "shell");
+    writeFileSync(shell, `#!/bin/sh\nprintf %s ${JSON.stringify(join(dir, "tools"))}\n`, {
+      mode: 0o755,
+    });
+    process.env.SHELL = shell;
   });
   afterEach(() => {
     globalThis.fetch = realFetch;

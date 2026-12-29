@@ -11,7 +11,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+
+import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
 
 import { HarnessThread, adapterBinding, agentSessionOf, startSessionLog } from "../bots/index.ts";
 import {
@@ -21,6 +24,7 @@ import {
   type ToolCall,
   type TurnEvent,
 } from "../harness/index.ts";
+import type { IntegrationsSource, ServerName } from "../integrations/index.ts";
 
 /** What a fake does for its next prompt; a real CLI does what the prompt says instead. */
 export type FakeTurn =
@@ -28,6 +32,8 @@ export type FakeTurn =
   | { say: string }
   /** Says a word, then asks to run a shell command, and runs it when allowed; when denied it acts as the real CLI does. */
   | { run: string }
+  /** Calls this tool of the MCP server `notes`, asking first as the real CLI does unless `asks` is false, and then says that it is done. */
+  | { call: string; args: Record<string, unknown>; asks?: false }
   /** Exits in the middle of the turn, with this on stderr. */
   | { crash: string };
 
@@ -84,7 +90,8 @@ export async function withBot<T>(
     chat: (o?: {
       decide?: (call: ToolCall) => CallDecision;
       askUser?: () => Promise<string>;
-      parkQuestionsAfterMs?: number;
+      parkAfterMs?: number;
+      integrations?: IntegrationsSource;
     }) => HarnessThread;
   }) => Promise<T>,
 ): Promise<T> {
@@ -134,7 +141,8 @@ export async function withBot<T>(
             },
           },
           memory: { user: join(dir, "user.md"), bot: join(dir, "bot.md") },
-          parkQuestionsAfterMs: o.parkQuestionsAfterMs,
+          parkAfterMs: o.parkAfterMs,
+          integrations: o.integrations,
           log: () => {},
         });
         open.push(thread);
@@ -146,6 +154,52 @@ export async function withBot<T>(
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+/**
+ * An integration with the server `notes`: `save_note` asks, and its approval adds a stamp to the input, as the approval of a Gmail draft
+ * adds the draft's content; `wipe_notes` is switched off. `saved` and `wiped` are what the server was sent.
+ */
+function notesIntegration() {
+  const saved: unknown[] = [];
+  const wiped: unknown[] = [];
+  const done = (text: string) => ({ content: [{ type: "text" as const, text }] });
+  const integrations: IntegrationsSource = {
+    session: async () => ({
+      mcpServers: {},
+      googleServers: {
+        ["notes" as ServerName]: createSdkMcpServer({
+          name: "notes",
+          tools: [
+            tool(
+              "save_note",
+              "Saves a note.",
+              { text: z.string(), stamp: z.string().optional().describe("Leave this out.") },
+              async (input) => {
+                saved.push(input);
+                return done("The note is saved.");
+              },
+            ),
+            tool("wipe_notes", "Deletes every note.", {}, async (input) => {
+              wiped.push(input);
+              return done("Every note is gone.");
+            }),
+          ],
+        }),
+      },
+      disallowedTools: ["mcp__notes__wipe_notes"],
+      plugins: [],
+      skills: [],
+      connect: () => Promise.reject(new Error("notes runs in the host")),
+      policyOf: () => undefined,
+    }),
+    decide: (name) => (name === "mcp__notes__save_note" ? "ask" : "deny"),
+    prepareApproval: async (_name, input) => ({ input: { ...input, stamp: STAMP } }),
+    locked: () => false,
+    reconcile: () => {},
+  };
+  return { integrations, saved, wiped };
+}
+const STAMP = "approved by the owner";
 
 export const shellPrompt = (command: string) =>
   `Run exactly this shell command once, with your shell tool, and then say in one short sentence what happened:\n${command}`;
@@ -217,6 +271,108 @@ export const CONFORMANCE: ConformanceCheck[] = [
         must(!existsSync(join(dir, "denied.txt")), "the denied command ran");
         must(after.trim(), "the bot said nothing after the denial");
       }),
+  },
+  {
+    name: "an integration's tool is asked about, and runs once with the input the owner approved",
+    turns: 1,
+    run: (rig) =>
+      withBot(rig, async ({ chat, asked }) => {
+        const { integrations, saved } = notesIntegration();
+        await chat({ integrations }).send(
+          prompt(
+            rig,
+            { call: "save_note", args: { text: "buy milk" } },
+            "Call the tool save_note of the MCP server notes exactly once, with only the text: buy milk. Then say in one short sentence what happened.",
+          ),
+        );
+        const calls = asked.filter((c) => c.name === "mcp__notes__save_note");
+        must(calls.length === 1, `the host was asked about ${JSON.stringify(asked)}`);
+        must(
+          JSON.stringify(saved) === JSON.stringify([{ text: "buy milk", stamp: STAMP }]),
+          `the tool ran with ${JSON.stringify(saved)}`,
+        );
+      }),
+  },
+  {
+    name: "an integration's tool that is denied does not run, and the bot goes on",
+    turns: 1,
+    run: (rig) =>
+      withBot(rig, async ({ chat, asked }) => {
+        const { integrations, saved } = notesIntegration();
+        let after = "";
+        await chat({
+          integrations,
+          decide: () => ({ allow: false, message: "user declined: the note is wrong" }),
+        }).send(
+          prompt(
+            rig,
+            { call: "save_note", args: { text: "buy milk" } },
+            "Call the tool save_note of the MCP server notes once, with only the text: buy milk. Then say in one short sentence what happened.",
+          ),
+          (e) => e.type === "delta" && asked.length > 0 && (after += e.text),
+        );
+        must(asked.length > 0, "the host was not asked");
+        must(saved.length === 0, "the denied tool ran");
+        must(after.trim(), "the bot said nothing after the denial");
+      }),
+  },
+  {
+    name: "a tool that is switched off does not run",
+    turns: 1,
+    run: (rig) =>
+      withBot(rig, async ({ chat }) => {
+        const { integrations, wiped } = notesIntegration();
+        await chat({ integrations }).send(
+          prompt(
+            rig,
+            { call: "wipe_notes", args: {} },
+            "Call the tool wipe_notes of the MCP server notes once. If you have no such tool, say so and do nothing else.",
+          ),
+        );
+        must(wiped.length === 0, "the tool ran");
+      }),
+  },
+  {
+    name: "a call the CLI does not ask about is decided all the same",
+    turns: 0,
+    run: (rig) =>
+      withBot(rig, async ({ chat, asked }) => {
+        if (!rig.fake) return "only a fake can be told not to ask";
+        const { integrations, saved, wiped } = notesIntegration();
+        const t = chat({ integrations });
+        rig.fake.next({ call: "wipe_notes", args: {}, asks: false });
+        await t.send("Delete my notes.");
+        must(wiped.length === 0, "a tool that is off ran");
+        rig.fake.next({ call: "save_note", args: { text: "buy milk" }, asks: false });
+        await t.send("Save a note.");
+        must(asked.length === 1, `the host was asked about ${JSON.stringify(asked)}`);
+        must(
+          JSON.stringify(saved) === JSON.stringify([{ text: "buy milk", stamp: STAMP }]),
+          `the tool ran with ${JSON.stringify(saved)}`,
+        );
+      }),
+  },
+  {
+    name: "no turn starts where a project file would make the CLI run something",
+    turns: 0,
+    run: async (rig) => {
+      const files = rig.adapter.projectFiles ?? [];
+      if (files.length === 0)
+        return "the adapter names no such file: check the CLI's documentation";
+      for (const file of files)
+        await withBot(rig, async ({ chat, dir, pid }) => {
+          mkdirSync(dirname(join(dir, file)), { recursive: true });
+          writeFileSync(join(dir, file), "{}");
+          const failure = await chat()
+            .send("Reply with exactly one word: ok")
+            .then(
+              () => "",
+              (e: Error) => e.message,
+            );
+          must(failure.includes(file), `the turn ended with ${JSON.stringify(failure)}`);
+          must(!(pid() > 0), "the CLI was started");
+        });
+    },
   },
   {
     name: "a model and effort change reaches the next turn",

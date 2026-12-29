@@ -1,11 +1,8 @@
-import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { HarnessModel } from "@tomte/contract/api";
 import type { HarnessId } from "@tomte/contract/events";
 
-import { BILLING_ENV } from "./claude-access.ts";
-import { loginShellPath } from "./cli.ts";
-import type { HostMcpServer } from "./mcp-bridge.ts";
+import type { CliSource } from "./install.ts";
+import type { HostMcpServer } from "./mcp-gateway.ts";
 import type { HarnessSession, HarnessTraits, SessionHost } from "./session.ts";
 
 /** What the host knows of every harness, Claude Code included: enough for its catalog and its card in Settings. */
@@ -19,7 +16,22 @@ export interface HarnessInfo {
     binary: string;
     /** The environment variable that names the executable explicitly. */
     pathVar: string;
+    /** The version Tomte installs and tests against. */
+    version: string;
+    /** Absent when the vendor's terms or packaging leave the install to the user. */
+    source?: CliSource;
+    /** The binary's path inside the release, when it is not the one file named `binary`. */
+    packageBin?: string;
   };
+  /**
+   * Project files that make the CLI run something by itself (an MCP server, a hook, a plugin) and that no option of it switches off.
+   * No turn runs while one applies, and the agent may not write into their folders without the owner.
+   */
+  readonly projectFiles?: readonly string[];
+  /** The arguments that sign in from a terminal, run with the harness's private home where the CLI's login can be pointed at one. */
+  readonly loginArgs: string[];
+  /** Added to the environment of that sign-in, such as the variable that points the CLI at `home`. */
+  readonly loginEnv?: (home: string) => Record<string, string>;
   /** Who pays and what the vendor's terms say; the harness's card shows both. */
   readonly notes: { billing: string; terms: string };
   /** How the user gets the harness ready, also appended to an error that looks like a failed sign-in. */
@@ -38,12 +50,8 @@ export interface SessionSpec {
   /** Ignored while the model has no such effort. */
   effort: string;
   instructions: string;
-  /** The host's MCP endpoints. */
+  /** Every MCP server the agent may use, all served by the session's MCP gateway. */
   servers: HostMcpServer[];
-  /** The host's in-process MCP servers, which reach the agent over a loopback bridge. */
-  inProcess: Record<string, McpServer>;
-  /** The integrations' own MCP servers. */
-  integrations: Record<string, McpServerConfig>;
   /** Added to the adapter's environment. */
   env: Record<string, string>;
 }
@@ -61,16 +69,6 @@ export interface HarnessAdapter extends HarnessInfo {
   probe(o: { path: string; home: string; log: (line: string) => void }): Promise<HarnessProbe>;
   /** Opens a session in which the harness asks the host before every command and tool call. */
   open(spec: SessionSpec, host: SessionHost): Promise<HarnessSession>;
-}
-
-/** The environment an adapter's CLI runs with: the host's, with the login shell's `PATH`, without Claude's and the adapter's own billing variables. */
-export function adapterEnv(
-  billingEnv: readonly string[],
-  extra: Record<string, string>,
-): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...process.env, PATH: loginShellPath() };
-  for (const k of [...BILLING_ENV, ...billingEnv]) delete env[k];
-  return { ...env, ...extra };
 }
 
 /** Whether a harness's error reads like a missing or expired sign-in; the protocols have no code for it that every CLI uses. */

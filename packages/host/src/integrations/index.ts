@@ -26,6 +26,7 @@ import {
   type OAuthClientInformationMixed,
   type OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js";
+import type { FetchLike, Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { OAuthStart } from "@tomte/contract/api";
 import type {
   CatalogInfo,
@@ -82,6 +83,13 @@ export type SessionIntegrations = {
   googleServers: Record<ServerName, McpSdkServerConfigWithInstance>;
   disallowedTools: string[];
   plugins: SdkPluginConfig[];
+  /** The skills those plugins hold, for a harness that does not load plugins; `path` is the skill's folder. */
+  skills: IntegrationSkill[];
+  /**
+   * Connects to one of `mcpServers` from the host. The token never leaves the host and is read for every request, so the connection
+   * outlives it.
+   */
+  connect(server: string): Promise<Transport>;
   /** Policy of an integration tool by its `mcp__<server>__<tool>` name; undefined when no integration owns it. */
   policyOf(toolName: string): ToolPolicy | undefined;
   /** Rules for these integrations' tools, for the prompt of whoever gets them; undefined when there are none. */
@@ -89,6 +97,12 @@ export type SessionIntegrations = {
   /** Epoch ms after which this configuration must be rebuilt. */
   expiresAt?: number | undefined;
 };
+
+interface IntegrationSkill {
+  name: string;
+  description: string;
+  path: string;
+}
 
 /** What a session's host gives the in-process integration servers. */
 interface SessionOptions {
@@ -132,6 +146,9 @@ export type ServerStatus = {
 export class NameTaken extends Error {}
 
 const NAME = /^[a-z][a-z0-9_]{0,31}$/;
+/** With such a name `mcp__<server>__<tool>` no longer says where the server's name ends, so another server's rule could apply. */
+const AMBIGUOUS = /__|_$/;
+const AMBIGUOUS_NAME = "a name cannot contain two underscores in a row or end with one";
 const RESERVED = new Set(["host", "browser", "bots", "routines", "gmail"]);
 const DISCOVERY_TIMEOUT_MS = 15_000;
 const SIGN_IN_TTL_MS = 10 * 60_000;
@@ -211,6 +228,7 @@ class OAuthState implements OAuthClientProvider {
 function parseServerName(raw: string): ServerName {
   if (!raw) throw new InvalidInput("name required");
   if (RESERVED.has(raw)) throw new InvalidInput(`"${raw}" is reserved`);
+  if (AMBIGUOUS.test(raw)) throw new InvalidInput(AMBIGUOUS_NAME);
   if (!NAME.test(raw))
     throw new InvalidInput(
       "name must start with a lowercase letter and use only lowercase letters, digits and _ (max 32)",
@@ -291,9 +309,41 @@ function requireScopes(requested: string, granted: string | undefined) {
     );
 }
 
+type ServerTransport = Exclude<IntegrationTransport, { type: "google" }>;
+
+/** Adds the server's current token to every request to it; a request to another origin goes without one. */
+const withToken =
+  (server: string, token: () => Promise<string | undefined>): FetchLike =>
+  async (url, init) => {
+    const headers = new Headers(init?.headers);
+    if (new URL(url).origin === new URL(server).origin)
+      for (const [k, v] of Object.entries(bearerHeaders(await token()))) headers.set(k, v);
+    return fetch(url, { ...init, headers });
+  };
+
+/** The host's own connection to an integration's server. */
+function openTransport(
+  t: ServerTransport,
+  token: () => Promise<string | undefined>,
+  env: Record<string, string> | undefined,
+): Transport {
+  if (t.type === "stdio")
+    return new StdioClientTransport({
+      command: t.command,
+      args: t.args,
+      env: { ...getDefaultEnvironment(), ...env },
+      stderr: "ignore",
+    });
+  const o = { fetch: withToken(t.url, token) };
+  return t.type === "sse"
+    ? new SSEClientTransport(new URL(t.url), o)
+    : // Its `sessionId` is a getter that may be undefined, which `Transport` does not allow for under exactOptionalPropertyTypes.
+      (new StreamableHTTPClientTransport(new URL(t.url), o) as Transport);
+}
+
 /** Lists a remote server's tools straight through the MCP client; Claude Code is not involved. */
 async function discover(
-  t: Exclude<IntegrationTransport, { type: "google" }>,
+  t: ServerTransport,
   token?: string,
   env?: Record<string, string>,
 ): Promise<DiscoveredTool[]> {
@@ -301,25 +351,10 @@ async function discover(
   const timer = new AbortController();
   const timeout = setTimeout(() => timer.abort(), DISCOVERY_TIMEOUT_MS);
   try {
-    const headers = bearerHeaders(token);
-    const transport =
-      t.type === "stdio"
-        ? new StdioClientTransport({
-            command: t.command,
-            args: t.args,
-            env: { ...getDefaultEnvironment(), ...env },
-            stderr: "ignore",
-          })
-        : t.type === "sse"
-          ? new SSEClientTransport(new URL(t.url), {
-              requestInit: { headers },
-              eventSourceInit: {
-                fetch: (u, init) =>
-                  fetch(u, { ...init, headers: { ...init?.headers, ...headers } }),
-              },
-            })
-          : new StreamableHTTPClientTransport(new URL(t.url), { requestInit: { headers } });
-    await client.connect(transport, { signal: timer.signal });
+    await client.connect(
+      openTransport(t, async () => token, env),
+      { signal: timer.signal },
+    );
     const found: DiscoveredTool[] = [];
     let cursor: string | undefined;
     do {
@@ -476,7 +511,12 @@ export function createIntegrations(deps: {
     }
   }
 
-  for (const r of store.list(db)) syncSkills(r);
+  for (const r of store.list(db)) {
+    syncSkills(r);
+    // Names were not checked for this before.
+    if (AMBIGUOUS.test(r.name) && r.state === "connected")
+      store.setState(db, r.id, "failed", `${AMBIGUOUS_NAME}; add it again under another`, now());
+  }
 
   /** A catalog entry's auth is catalog data, so rows made by an earlier release follow it. */
   for (const c of catalog) {
@@ -513,8 +553,18 @@ export function createIntegrations(deps: {
     )
   >();
 
-  /** The bearer credential to present: a stored token, or an OAuth access token refreshed when it is about to expire. */
-  async function readToken(
+  const reading = new Map<string, ReturnType<typeof readTokenOnce>>();
+  /** The bearer credential to present: a stored token, or an OAuth access token refreshed when it is about to expire. One refresh at a time, as each uses up the refresh token. */
+  function readToken(id: string) {
+    let shared = reading.get(id);
+    if (!shared) {
+      shared = readTokenOnce(id).finally(() => reading.delete(id));
+      reading.set(id, shared);
+    }
+    return shared;
+  }
+
+  async function readTokenOnce(
     id: string,
   ): Promise<{ token?: string; expiresAt?: number | undefined }> {
     const s = await readSecret(id);
@@ -523,11 +573,18 @@ export function createIntegrations(deps: {
     if (!o?.tokens) return {};
     if (o.expiresAt !== undefined && now() >= o.expiresAt - EXPIRY_MARGIN_MS) {
       const r = need(id);
-      const provider = new OAuthState(deps.oauthRedirectUrl, "", o, now, async (x) =>
-        secrets.set(secretName(id), JSON.stringify({ oauth: x } satisfies Secret)),
-      );
+      const used = o.tokens.refresh_token;
+      let kept = true;
+      const provider = new OAuthState(deps.oauthRedirectUrl, "", o, now, async (x) => {
+        // A sign-in that ended or was replaced meanwhile owns the entry now.
+        kept = (await readSecret(id)).oauth?.tokens?.refresh_token === used;
+        if (kept) await secrets.set(secretName(id), JSON.stringify({ oauth: x } satisfies Secret));
+      });
       try {
-        if ((await mcpAuth(provider, { serverUrl: remoteUrl(r.transport) })) !== "AUTHORIZED")
+        if (
+          (await mcpAuth(provider, { serverUrl: remoteUrl(r.transport) })) !== "AUTHORIZED" ||
+          !kept
+        )
           return {};
       } catch {
         return {};
@@ -668,6 +725,7 @@ export function createIntegrations(deps: {
   /** Connects with `token` when given, else with the stored one. The token is stored only once the server accepts it. */
   async function connect(id: string, token?: string): Promise<Integration> {
     const r = need(id);
+    if (AMBIGUOUS.test(r.name)) throw new InvalidInput(AMBIGUOUS_NAME);
     syncSkills(r);
     const pasted = token !== undefined;
     if (r.auth.kind !== "none" && !token) {
@@ -990,6 +1048,7 @@ export function createIntegrations(deps: {
       const googleServers: Record<ServerName, McpSdkServerConfigWithInstance> = {};
       const disallowedTools: string[] = [];
       const plugins: SdkPluginConfig[] = [];
+      const skills: IntegrationSkill[] = [];
       let expiresAt: number | undefined;
       let instructions: string | undefined;
       for (const r of store.list(db)) {
@@ -999,13 +1058,19 @@ export function createIntegrations(deps: {
           if (active) syncSkills(r);
           const enabled =
             active && !skillsErrors.has(r.id)
-              ? store
-                  .skills(db, r.id)
-                  .filter((k) => k.enabled)
-                  .map((k) => k.name)
+              ? store.skills(db, r.id).filter((k) => k.enabled)
               : [];
-          const path = buildPlugin(pluginsDir, r.name, source, enabled);
-          if (path) plugins.push({ type: "local", path, skipMcpDiscovery: true });
+          const path = buildPlugin(
+            pluginsDir,
+            r.name,
+            source,
+            enabled.map((k) => k.name),
+          );
+          if (path) {
+            plugins.push({ type: "local", path, skipMcpDiscovery: true });
+            for (const { name, description } of enabled)
+              skills.push({ name, description, path: join(path, "skills", name) });
+          }
         }
         if (!r.enabled || r.state !== "connected") continue;
         if (r.transport.type === "google") {
@@ -1059,6 +1124,13 @@ export function createIntegrations(deps: {
         googleServers,
         disallowedTools,
         plugins,
+        skills,
+        async connect(name) {
+          const r = store.list(db).find((x) => x.name === name);
+          if (!r || r.transport.type === "google") throw new NotFound("no such integration");
+          const env = r.transport.type === "stdio" ? (await readSecret(r.id)).env : undefined;
+          return openTransport(r.transport, async () => (await readToken(r.id)).token, env);
+        },
         policyOf,
         instructions,
         expiresAt,

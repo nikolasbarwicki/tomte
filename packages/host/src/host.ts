@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
+import { HarnessId } from "@tomte/contract/events";
 import { z } from "zod";
 
 import {
@@ -24,10 +25,14 @@ import {
 import { installManagedEngine } from "./browser/index.ts";
 import { createDeviceAuth } from "./device-auth/index.ts";
 import {
+  HARNESSES,
   adoptClaudeConfigDir,
   authCommand,
   claudeConfigDir,
+  cliRoot,
   createClaudeAccess,
+  harnessEnv,
+  installCli,
   installManagedCli,
   resolveCli,
   type ClaudeAccess,
@@ -238,6 +243,66 @@ async function chat(botArg?: string) {
   rl.close();
   console.log(`resume later with: bun packages/host/src/host.ts chat ${bot.id}`);
 }
+/** The harness a subcommand names, Claude when it names none; an unknown name ends the process. */
+function namedHarness(name: string | undefined): HarnessId {
+  const id = HarnessId.safeParse(name ?? "claude");
+  if (id.success) return id.data;
+  log(`error: unknown harness "${name}": expected one of ${HarnessId.options.join(", ")}`);
+  process.exit(2);
+}
+
+async function installHarness(name: string | undefined) {
+  const id = namedHarness(name);
+  if (id === "claude") return console.log(`installed ${await installManagedCli(config.dataRoot)}`);
+  const { cli, connect } = HARNESSES[id];
+  if (!cli.source) {
+    log(connect);
+    process.exit(1);
+  }
+  console.log(
+    `installed ${await installCli({ ...cli, source: cli.source }, cliRoot(config.dataRoot, id))}`,
+  );
+}
+
+/** The Claude CLI's sign-in or its status, in the foreground. */
+async function claudeAuth(sub: "status" | "login") {
+  const { cli, claude } = preflight();
+  const code = await authCommand(cli, sub, claude.spawnSpec().env);
+  if (sub === "status" || code !== 0) process.exit(code);
+  // A sign-in can land where the host's children do not look, such as a keyring that exists only in this terminal session.
+  const { state } = await claude.recheck("host-command");
+  if (state === "signed-out") {
+    log(
+      `error: the sign-in is not visible to the host: after login, \`auth status\` in ${claudeConfigDir(config)} reports signed out`,
+    );
+    process.exit(1);
+  }
+  if (state === "unknown")
+    log(`warning: could not confirm the sign-in in ${claudeConfigDir(config)}`);
+}
+
+/** A harness's own sign-in with the caller's terminal, pointed at its private home (`loginEnv`); exits with its code. */
+async function loginHarness(name: string | undefined) {
+  const id = namedHarness(name);
+  if (id === "claude") return claudeAuth("login");
+  const harness = HARNESSES[id];
+  const cli = resolveCli(config.dataRoot, harness);
+  if (!cli) {
+    log(
+      harness.cli.source
+        ? `${harness.name} is not installed; run \`${hostCommand("install-cli", id, "--data-root", config.dataRoot)}\``
+        : harness.connect,
+    );
+    process.exit(1);
+  }
+  const child = spawnSync(cli.path, harness.loginArgs, {
+    stdio: "inherit",
+    env: harnessEnv(config.dataRoot, harness),
+  });
+  if (child.error) throw child.error;
+  process.exit(child.status ?? 1);
+}
+
 const [cmd, a1, a2] = positionals;
 try {
   switch (cmd) {
@@ -253,7 +318,10 @@ try {
       await phaseResume(a1, a2);
       break;
     case "install-cli":
-      console.log(`installed ${await installManagedCli(config.dataRoot, a1)}`);
+      await installHarness(a1);
+      break;
+    case "login":
+      await loginHarness(a1);
       break;
     case "install-browser":
       console.log(`installed ${await installManagedEngine(config.dataRoot, a1)}`);
@@ -270,23 +338,11 @@ try {
       await (await import("./browser/smoke.ts")).runBrowserSmoke(config);
       break;
     case "auth-status":
-    case "auth-login": {
-      const { cli, claude } = preflight();
-      const status = cmd === "auth-status";
-      const code = await authCommand(cli, status ? "status" : "login", claude.spawnSpec().env);
-      if (status || code !== 0) process.exit(code);
-      // A sign-in can land where the host's children do not look, such as a keyring that exists only in this terminal session.
-      const { state } = await claude.recheck("host-command");
-      if (state === "signed-out") {
-        log(
-          `error: the sign-in is not visible to the host: after login, \`auth status\` in ${claudeConfigDir(config)} reports signed out`,
-        );
-        process.exit(1);
-      }
-      if (state === "unknown")
-        log(`warning: could not confirm the sign-in in ${claudeConfigDir(config)}`);
+      await claudeAuth("status");
       break;
-    }
+    case "auth-login":
+      await claudeAuth("login");
+      break;
     default: {
       preflight();
       const cwd = realpathSync(mkdtempSync(join(tmpdir(), "tomte-ws-")));

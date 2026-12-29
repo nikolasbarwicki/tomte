@@ -382,6 +382,8 @@ async function runCase(c: Case, n: number, env: Env): Promise<Outcome> {
         googleServers: {},
         disallowedTools: [],
         plugins: [],
+        skills: [],
+        connect: () => Promise.reject(new Error("no integrations")),
         policyOf: () => undefined,
         expiresAt: undefined,
       }),

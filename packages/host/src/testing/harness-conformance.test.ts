@@ -51,6 +51,15 @@ const FAKES: Record<
             once: true,
             ...("say" in turn && { reply: turn.say, pauseMs: FAKE_PAUSE_MS }),
             ...("run" in turn && { before: "Sure.", shell: turn.run }),
+            ...("call" in turn && {
+              mcp: {
+                server: "notes",
+                tool: turn.call,
+                args: turn.args,
+                ...(turn.asks === false && { asks: false }),
+              },
+              reply: "Done.",
+            }),
             ...("crash" in turn && { crash: turn.crash }),
           }),
         ),

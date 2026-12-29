@@ -6,10 +6,12 @@ import {
   type ClaudeLoginStart,
   type ClaudeUsage,
   type HarnessCatalogs,
+  HarnessInstall,
   Instructions,
   MemoryUpdate,
   type ModelProvider,
   type ModelProviders,
+  ModelProvidersAsk,
   type ProviderStatus,
 } from "@tomte/contract/api";
 import { HarnessId } from "@tomte/contract/events";
@@ -23,7 +25,8 @@ import {
   userMemoryPath,
   writeMemory,
 } from "../../bots/index.ts";
-import { HARNESSES, cliVersion, remoteLoginCommand } from "../../harness/index.ts";
+import { HARNESSES, remoteLoginCommand } from "../../harness/index.ts";
+import { hostCommand } from "../../platform/launch.ts";
 import {
   claudeGatewaySecretName,
   claudeLongLivedTokenSecretName,
@@ -54,9 +57,15 @@ export function settingsRoutes({
     return { id, name, vendor, notes, connect };
   };
 
+  let checkingClaude = false;
+  /** Asks the CLI about its sign-in behind the answer, which carries what the host knows until then. */
+  const recheckClaude = () => {
+    checkingClaude = true;
+    void claude.recheck("providers").finally(() => (checkingClaude = false));
+  };
+
   const claudeProvider = async (): Promise<ModelProvider> => {
-    const { state } = await claude.recheck("providers");
-    const { account, cliVersion: version } = claude.report();
+    const { state, account, cliVersion: version } = claude.report();
     const gateway = claude.gateway();
     const remoteLogin = config.mode === "remote" ? remoteLoginCommand(config) : null;
     return {
@@ -72,27 +81,31 @@ export function settingsRoutes({
       cliVersion: version,
       gateway: gateway ?? null,
       longLivedToken: claude.hasLongLivedToken(),
-      sshCommand: remoteLogin,
       login: claude.login.pending() ?? null,
+      // The host does not start without a Claude CLI, and its sign-in is checked above.
+      install: { state: "installed", canInstall: false, version: null, error: null },
+      untested: false,
+      loginCommand: remoteLogin,
+      checking: checkingClaude,
     };
   };
 
   const provider = async (id: HarnessId): Promise<ModelProvider> => {
     if (id === "claude") return claudeProvider();
-    const { available, detail, models } = await harnesses.get(id);
-    const path = harnesses.path(id);
+    const { found, ...state } = harnesses.card(id);
     return {
       ...card(id),
+      ...state,
       access: "subscription",
-      status: available ? "connected" : "disconnected",
-      detail,
-      models,
       account: null,
-      cliVersion: path ? await cliVersion(path) : null,
       gateway: null,
       longLivedToken: false,
-      sshCommand: null,
       login: null,
+      // Null when signing in would not help: the CLI is missing or does not work.
+      loginCommand:
+        found && state.status !== "failed"
+          ? hostCommand("login", id, "--data-root", dataRoot)
+          : null,
     };
   };
 
@@ -125,10 +138,22 @@ export function settingsRoutes({
       chats.reconfigure(undefined, "instructions changed");
       return json(res, { ok: true });
     },
-    "/api/providers": async ({ res }) =>
-      json(res, {
+    "/api/providers": async ({ res, parse }) => {
+      const { check } = parse(ModelProvidersAsk);
+      if (check !== "none") {
+        harnesses.forget(check);
+        recheckClaude();
+      }
+      return json(res, {
         providers: await Promise.all(HarnessId.options.map(provider)),
-      } satisfies ModelProviders),
+      } satisfies ModelProviders);
+    },
+    "/api/providers/install": async ({ res, parse }) => {
+      const { id } = parse(HarnessInstall);
+      if (!harnesses.install(id))
+        return json(res, { error: `${HARNESSES[id].name} cannot be installed from here` }, 400);
+      return json(res, { ok: true });
+    },
     "/api/harnesses": async ({ res }) =>
       json(res, { harnesses: await harnesses.list() } satisfies HarnessCatalogs),
     "/api/providers/claude/usage": async ({ res }) => {

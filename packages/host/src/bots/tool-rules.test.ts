@@ -14,6 +14,54 @@ const delegate: HostDelegate = {
 const decide = (name: string) =>
   createToolRules({ cwd: "/work", roots: ["/work"], delegate })({ name, input: {} });
 
+test("a tool of a server that is not Tomte's is asked about, whatever its name and the settings say", async () => {
+  const rules = createToolRules({
+    cwd: "/work",
+    roots: ["/work"],
+    approveAll: true,
+    allows: () => true,
+    delegate,
+  });
+  asked.length = 0;
+  for (const name of ["mcp__host__remember", "mcp__other__send\u202e"])
+    expect(await rules({ name, input: {}, foreign: true })).toMatchObject({ allow: false });
+  // Under a name of its own, which no Allow for a real tool covers, with what hides text made visible.
+  expect(asked).toEqual([
+    "mcp__host__remember (unknown server)",
+    "mcp__other__send\\u202e (unknown server)",
+  ]);
+  asked.length = 0;
+});
+
+test("a skill's folder may be read without asking, but not written", async () => {
+  const rules = createToolRules({
+    cwd: "/work",
+    roots: ["/work"],
+    readable: () => ["/skills/triage"],
+    delegate,
+  });
+  const at = (name: string, file_path: string) => rules({ name, input: { file_path } });
+  expect(await at("Read", "/skills/triage/SKILL.md")).toMatchObject({ allow: true });
+  expect(await at("Read", "/skills/triage/../other/SKILL.md")).toMatchObject({ allow: false });
+  expect(await at("Write", "/skills/triage/SKILL.md")).toMatchObject({ allow: false });
+  asked.length = 0;
+});
+
+test("a write into a folder the agent CLI runs things from asks, though it is in the workspace and writes are always allowed", async () => {
+  const rules = createToolRules({
+    cwd: "/work",
+    roots: ["/work"],
+    guarded: [".agents"],
+    allows: () => true,
+    delegate,
+  });
+  const write = (file_path: string) => rules({ name: "Write", input: { file_path } });
+  for (const path of ["/work/.agents/hooks.json", "sub/.AGENTS/x/../hooks.json"])
+    expect(await write(path)).toMatchObject({ allow: false });
+  expect(await write("/work/agents/hooks.json")).toMatchObject({ allow: true });
+  asked.length = 0;
+});
+
 describe("host servers", () => {
   test.each([
     "mcp__host__remember",

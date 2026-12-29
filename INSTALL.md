@@ -27,7 +27,7 @@ Detect the platform: `uname -sm` (macOS/Linux) or `$env:OS` (Windows).
 1. Open the [latest release](https://github.com/nikolasbarwicki/tomte/releases/latest) and download the installer for the platform (macOS: `.dmg`, choose `arm64` on Apple silicon, check with `uname -m`; Windows: `Tomte-Setup-<version>.exe`; Linux: `.AppImage` or `.deb`).
 2. Optional integrity check: download `SHA256SUMS` from the same release and compare (`shasum -a 256 <file>` on macOS, `sha256sum <file>` on Linux).
 3. Install it. Builds are not signed yet, so **ASK** the person to approve the OS warning: macOS, right-click Tomte.app → Open; Windows, SmartScreen → More info → Run anyway.
-4. Launch Tomte. On first launch it installs the Claude CLI and the browser engine in the background; wait until Settings → Models shows the CLI version.
+4. Launch Tomte. On first launch it installs the browser engine, and the Claude CLI unless your login shell already finds a `claude`, in the background; wait until Settings → Models shows the CLI version.
 5. **ASK** the person to sign in: the sign-in on the Models page in Settings. They open the URL shown, approve, and paste the code back. You cannot do this for them.
 6. Verify (below). Then create a bot and say hello.
 
@@ -55,6 +55,16 @@ Undo: deploy/README.md, "Uninstall". The installer has no uninstall mode; the da
 3. `bun run host install-cli` (the managed Claude CLI).
 4. `bun run build:web`, then `bun run ui` starts the host (it stops with "no web UI build" without the first). **ASK** the person to sign in under Settings → Models.
 5. Optional: `bun run check` runs every gate (needs several minutes).
+
+## Other agent CLIs (harnesses)
+
+Settings → Models has a card per harness: whether its CLI is missing, signed out or ready, who pays and what the vendor's terms say. Only if the person wants one besides Claude:
+
+1. **From the page.** Press Install on the card, where it has one: Tomte downloads the version it is tested with, checks it against the published checksum and keeps it in the data root. Without the button, the card says how to install the CLI yourself (Antigravity: install it from Google, so that `agy` is on `PATH`, or set `AGY_PATH`).
+2. **Sign in.** **ASK** the person to run the command the card shows, in a terminal on the host, and follow the vendor's prompts. Then press Refresh on the page.
+3. **From a terminal instead.** `bun run host install-cli <harness>` then `bun run host login <harness>` (on a server or installed binary: `tomte-host install-cli <harness>` and `tomte-host login <harness>`), with the same `--data-root` as the host, run as the host's user. An unknown name lists the valid ones; `install-cli` with no name installs the Claude CLI, and refuses a CLI Tomte does not download (Antigravity). On a server, sign Claude in with the `auth-login` command its card shows instead, which carries the server's own flags.
+
+A harness's CLI is looked up in this order: its path variable (such as `AGY_PATH`), Tomte's own copy, then the `PATH` of your login shell. A version other than the tested one works, and its card says so.
 
 ## Verify
 

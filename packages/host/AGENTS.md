@@ -21,7 +21,12 @@ Module layering rules live in `.dependency-cruiser.cjs` and `docs/adr/0003-featu
 - Adding a harness: decision 3 of `docs/adr/0016-harness-adapter-layer.md`. Its fake must pass `src/testing/harness-conformance.ts`; tests never run the real CLI.
 - Before moving an adapter to a new CLI version, run `bun run probe:harness <id>` (real CLI and model turns; prints the count and needs `--yes`).
 - Antigravity bots run `agy acp` signed in with the user's Google account; its child gets `BILLING_ENV` stripped too, plus Google's API-key variables (`src/harness/antigravity.ts`). It cannot confine a bot's shell, so a bot that needs shell isolation (remote mode) fails its turn on Antigravity rather than run unconfined.
-- Re-run `bun run probe:credential-fd` (real CLI) and `bun run eval:loop-routing` (ask first—uses the user's real Claude sign-in) whenever bumping the managed CLI version in `src/harness/cli.ts`.
+- Re-run `bun run probe:credential-fd` (real CLI) and `bun run eval:loop-routing` (ask first—uses the user's real Claude sign-in) when a new Claude CLI release may change what they check (the managed copy follows npm's `latest`, `src/harness/claude.ts`).
+
+## Installing and signing in to harnesses
+
+- `harness/install.ts` is the one installer (npm `dist.integrity`, or a GitHub release's `SHA256SUMS`) and `resolveCli` the one lookup: path variable, managed copy (`claude-cli/` for Claude, else `harness/<id>/cli/`), then the login shell's `PATH`. A new harness only declares `cli.source`, `cli.version`, `loginArgs` and `loginEnv` on its adapter, and in `projectFiles` what its CLI would run from a project without asking (ADR 0018).
+- `HarnessDirectory.card` never waits for a CLI (`/api/providers` answers `checking`, and asks only the CLIs in its `check` again); `get`/`list` do (`/api/harnesses`). Tests pass their own adapters as `createHarnessDirectory({ harnesses })` and their own `fetch`; they never download.
 
 ## Security and persistence invariants
 

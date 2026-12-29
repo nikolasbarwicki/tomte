@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 
 import type { ServerEvent, WaitAction } from "@tomte/contract/events";
 
-import { stripInvisible } from "../platform/untrusted-text.ts";
+import { canonicalInput } from "../platform/canonical.ts";
+import { showInvisible, stripInvisible } from "../platform/untrusted-text.ts";
 import {
   createWaitStore,
   type GoogleConfirmation,
@@ -199,21 +200,6 @@ export const googleConfirmation = (c: {
 export const isApproved = (outcome: string | null): boolean =>
   outcome === "allow" || outcome === "allow_always";
 
-/** An input as JSON with the keys of every object in order, so two inputs compare equal exactly when they hold the same data. */
-export function canonicalInput(input: unknown): string {
-  const sort = (v: unknown): unknown =>
-    Array.isArray(v)
-      ? v.map(sort)
-      : v && typeof v === "object"
-        ? Object.fromEntries(
-            Object.entries(v)
-              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-              .map(([k, x]) => [k, sort(x)]),
-          )
-        : v;
-  return JSON.stringify(sort(input));
-}
-
 /** The event that closes a `wait` card. */
 export function waitResolvedCard(w: Wait): ServerEvent {
   const label =
@@ -244,7 +230,7 @@ const approval: WaitHandler<"tool_approval"> = {
     id: w.id,
     tool: w.payload.tool,
     reason: w.payload.reason,
-    input: JSON.stringify(w.payload.input, null, 2),
+    input: showInvisible(JSON.stringify(w.payload.input, null, 2)),
     actions: w.actions,
   }),
   closing: (w) => ({
@@ -266,7 +252,7 @@ const confirmation: WaitHandler<"google_confirmation"> = {
     tool: w.payload.tool,
     question: w.payload.question,
     message: w.payload.message,
-    input: JSON.stringify(w.payload.input, null, 2),
+    input: showInvisible(JSON.stringify(w.payload.input, null, 2)),
     actions: w.actions,
   }),
   closing: (w) => ({ type: "answered", id: w.id, value: w.outcome ?? w.state }),

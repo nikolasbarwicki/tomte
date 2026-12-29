@@ -46,6 +46,7 @@ export const permissionResult = (d: CallDecision): PermissionResult =>
 export const claudeBinding = (o: ClaudeSessionOptions): HarnessBinding => ({
   name: "Claude Code",
   traits: HARNESSES.claude.traits,
+  takesIntegrations: true,
   ready: () => o.claude.requireSignIn(),
   open: (opening, host) => openClaudeSession(o, opening, host),
   failed(e) {

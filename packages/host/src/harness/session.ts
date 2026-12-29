@@ -33,11 +33,13 @@ export const addUsage = (a: TurnUsage | null, b: TurnUsage | null): TurnUsage | 
 export interface ToolCall {
   name: string;
   input: Record<string, unknown>;
+  /** An `mcp__` name of a server that is not one of Tomte's: always asked about, whatever the name says. */
+  foreign?: true;
 }
 
-/** An allowed call runs with `input`, which the owner's approval can have changed. */
+/** An allowed call runs with `input`, which the owner's approval can have changed; `byOwner` when the owner approved this very call. */
 export type CallDecision =
-  | { allow: true; input: Record<string, unknown> }
+  | { allow: true; input: Record<string, unknown>; byOwner?: true }
   | { allow: false; message: string };
 
 /** What a running session asks of the host. */
@@ -73,9 +75,7 @@ export interface HarnessTraits {
   backgroundTasks: boolean;
   /** False: the host refuses to open a bot that must run isolated. */
   confinesShell: boolean;
-  /** Whether an approval can change what the call runs with; where it cannot, such an approval is refused. */
-  changesInput: boolean;
-  /** The longest an MCP call may stay open; null when it has no limit. */
+  /** How long the CLI waits for an MCP call before it gives up; null when it has no limit. */
   mcpCallLimitMs: number | null;
   /** `ends-turn`: a denied call ends the turn with no reply, so the host sends the reason as the next prompt. */
   denial: "continues" | "ends-turn";

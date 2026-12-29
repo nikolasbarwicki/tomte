@@ -3,7 +3,8 @@
 //   calls.jsonl    every launch (argv, cwd, env), request (method, params), permission outcome and MCP tool result, each with a `type`
 //   sessions/<id>  each session's model and effort, so a later launch can resume it
 //   script.json    what a prompt does, in this order (see `Script`): exit with `crash` on stderr, say `before`, ask to run `execute` (only recorded)
-//                  or `shell` (really run in the working directory when allowed), call the MCP tool `mcp`, reply `reply`
+//                  or `shell` (really run in the working directory when allowed), call the MCP tool `mcp` (a list: all at once; with `asks: false`
+//                  without a permission request, as a CLI that never asks), reply `reply`
 //                  (`echo: <message>` when left out) in two pieces `pauseMs` apart, end on `stopReason` (`end_turn`) or fail with `error`. `once` runs the script
 //                  for one prompt only
 // A rejected permission ends the turn with `end_turn` and no text, as agy 1.6.3 and 1.6.5 do.
@@ -31,13 +32,14 @@ if (args[0] === "--version") {
 }
 mkdirSync(join(dir, "sessions"), { recursive: true });
 
+type McpCall = { server: string; tool: string; args?: Record<string, unknown>; asks?: false };
 type Script = {
   crash?: string;
   shell?: string;
   before?: string;
   pauseMs?: number;
   execute?: string;
-  mcp?: { server: string; tool: string; args?: Record<string, unknown> };
+  mcp?: McpCall | McpCall[];
   reply?: string;
   stopReason?: string;
   error?: string;
@@ -127,10 +129,7 @@ async function permitted(sessionId: string, toolCall: Record<string, unknown>) {
   return answer.outcome.optionId === "proceed_once";
 }
 
-async function callTool(
-  servers: McpEntry[],
-  { server, tool, args = {} }: NonNullable<Script["mcp"]>,
-) {
+async function callTool(servers: McpEntry[], { server, tool, args = {} }: McpCall) {
   const entry = servers.find((s) => s.name === server);
   if (!entry?.url) return { isError: true, text: `no MCP server ${server}` };
   const client = new Client({ name: "fake-acp", version: "1.0.0" });
@@ -161,8 +160,8 @@ async function prompt(params: { sessionId: string; prompt: { text?: string }[] }
   const script: Script = existsSync(scriptFile) ? JSON.parse(readFileSync(scriptFile, "utf8")) : {};
   // `{event}` in a script is the id of the external event the message delivers.
   const event = /<<<EXTERNAL_EVENT[^>]*\bid=(\S+)/.exec(text)?.[1];
-  if (event && script.mcp?.args)
-    script.mcp.args = JSON.parse(JSON.stringify(script.mcp.args).replaceAll("{event}", event));
+  if (event && script.mcp)
+    script.mcp = JSON.parse(JSON.stringify(script.mcp).replaceAll("{event}", event)) as McpCall;
   if (script.once) rmSync(scriptFile);
   if (script.error) throw new Error(script.error);
   if (script.crash !== undefined) {
@@ -188,18 +187,24 @@ async function prompt(params: { sessionId: string; prompt: { text?: string }[] }
     if (script.shell !== undefined) spawnSync("sh", ["-c", script.shell]);
     record({ type: "ran", command });
   }
-  if (script.mcp) {
-    const call = script.mcp;
-    const allowed = await permitted(sessionId, {
-      toolCallId: randomUUID(),
-      name: "call_mcp_tool",
-      title: `${call.server}/${call.tool}`,
-      kind: "other",
-      rawInput: { ServerName: call.server, ToolName: call.tool, Arguments: call.args ?? {} },
-    });
-    if (!allowed) return { stopReason: "end_turn", usage: USAGE };
-    record({ type: "mcp", ...call, result: await callTool(session.mcpServers, call) });
-  }
+  const calls = script.mcp ? [script.mcp].flat() : [];
+  const refused = await Promise.all(
+    calls.map(async (call) => {
+      const allowed =
+        call.asks === false ||
+        (await permitted(sessionId, {
+          toolCallId: randomUUID(),
+          name: "call_mcp_tool",
+          title: `${call.server}/${call.tool}`,
+          kind: "other",
+          rawInput: { ServerName: call.server, ToolName: call.tool, Arguments: call.args ?? {} },
+        }));
+      if (allowed)
+        record({ type: "mcp", ...call, result: await callTool(session.mcpServers, call) });
+      return !allowed;
+    }),
+  );
+  if (refused.includes(true)) return { stopReason: "end_turn", usage: USAGE };
   const reply = script.reply ?? `echo: ${text}`;
   const half = Math.ceil(reply.length / 2);
   const messageId = randomUUID();

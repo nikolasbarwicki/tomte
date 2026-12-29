@@ -1,7 +1,7 @@
 import type { Bot, MemoryScope } from "@tomte/contract/events";
 
 import { openThread, type BotThread, type HostDelegate, type ThreadEnv } from "../bots/index.ts";
-import type { CallDecision } from "../harness/index.ts";
+import { servedCall, type CallDecision } from "../harness/index.ts";
 import type { GoogleConfirmations } from "../integrations/index.ts";
 
 export interface ThreadHooks {
@@ -25,30 +25,39 @@ export interface ThreadHooks {
     tool: string;
     input: Record<string, unknown>;
     reason: string;
+    /** Offers no lasting rule. */
+    once: boolean;
+    parked: AbortSignal | undefined;
   }): Promise<CallDecision>;
   /** Shows the user Google's own approval request for a call and resolves with their answer. */
-  askConfirmation: GoogleConfirmations["ask"];
+  askConfirmation(
+    c: Parameters<GoogleConfirmations["ask"]>[0],
+    parked?: AbortSignal,
+  ): ReturnType<GoogleConfirmations["ask"]>;
 }
 
 /** Decisions a bot session hands the host: a question, approval or Google confirmation becomes a card for the user, or is answered at once when no one is watching. */
 export function hostDelegate(hooks: ThreadHooks): HostDelegate {
   return {
-    askUser: (question, options, claimed, _toolUseId, parked) => {
+    askUser: (question, options, claimed) => {
       if (hooks.unattended()) return hooks.park.askUser(question, options);
       const eventId = hooks.ownedEvent(claimed);
       return hooks.askQuestion(
         { question, ...(options && { options }), ...(eventId && { eventId }) },
-        parked,
+        servedCall(),
       );
     },
-    approve: async (tool, input, reason): Promise<CallDecision> => {
+    approve: async (tool, input, reason, once): Promise<CallDecision> => {
       if (hooks.unattended()) return hooks.park.approve(tool, input, reason);
-      return hooks.askApproval({ tool, input, reason });
+      return hooks.askApproval({ tool, input, reason, once: once === true, parked: servedCall() });
     },
     attended: () => !hooks.unattended(),
     confirmations: {
       take: (tool, input) => hooks.park.confirmations.take(tool, input),
-      ask: (c) => (hooks.unattended() ? hooks.park.confirmations.ask(c) : hooks.askConfirmation(c)),
+      ask: (c) =>
+        hooks.unattended()
+          ? hooks.park.confirmations.ask(c)
+          : hooks.askConfirmation(c, servedCall()),
     },
   };
 }

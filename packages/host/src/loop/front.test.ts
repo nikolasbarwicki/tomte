@@ -108,6 +108,8 @@ function openFront({
         googleServers: {},
         disallowedTools: [],
         plugins: [],
+        skills: [],
+        connect: () => Promise.reject(new Error("no integrations")),
         policyOf: () => undefined,
         expiresAt: await expiresAt?.(),
       }),

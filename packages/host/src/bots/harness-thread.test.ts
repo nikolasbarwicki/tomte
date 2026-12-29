@@ -34,10 +34,10 @@ function thread(logFile?: string) {
       traits: {
         backgroundTasks: false,
         confinesShell: false,
-        changesInput: false,
         mcpCallLimitMs: null,
         denial: "continues",
       },
+      takesIntegrations: true,
       ready: async () => {},
       open: async (o) => {
         const opened = session(o);

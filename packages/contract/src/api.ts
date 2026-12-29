@@ -299,7 +299,7 @@ export const ClaudeLoginCode = z.object({ code: z.string().trim().min(1) });
 export type ClaudeLoginCode = z.infer<typeof ClaudeLoginCode>;
 
 /** Whether the host can reach a model provider: `connected`, `disconnected`, or `unknown` when it could not tell. */
-export const ProviderStatus = z.enum(["connected", "disconnected", "unknown"]);
+export const ProviderStatus = z.enum(["connected", "disconnected", "failed", "unknown"]);
 export type ProviderStatus = z.infer<typeof ProviderStatus>;
 
 /** The `/api/providers/claude/token` response: the token is stored whatever `status` is, which is the CLI's answer to it. */
@@ -342,7 +342,7 @@ export type HarnessCatalogs = z.infer<typeof HarnessCatalogs>;
 /**
  * A model provider the host runs bots on: one per harness. `access` is how the host reaches it (`subscription`: a sign-in of the
  * provider's CLI; `api_key`: a custom provider). `connect` is the one step that signs the host in, shown while it is not connected.
- * `models` are what a bot may pick. The Claude-only fields (`gateway`, `longLivedToken`, `sshCommand`, `login`) are null or false
+ * `models` are what a bot may pick. The Claude-only fields (`gateway`, `longLivedToken`, `login`) are null or false
  * for another harness.
  */
 export const ModelProvider = z.object({
@@ -371,12 +371,39 @@ export const ModelProvider = z.object({
   gateway: z.object({ baseUrl: z.string(), auth: ClaudeGatewayAuth }).nullable(),
   /** Whether a long-lived token is stored and used instead of the sign-in (unless a custom provider is set); never carries the token. */
   longLivedToken: z.boolean(),
-  /** The command that signs the host in from a terminal on it, over SSH; null when the host is the user's own computer. */
-  sshCommand: z.string().nullable(),
   /** A sign-in started from the UI and still waiting for its code. */
   login: z.object({ url: z.string() }).nullable(),
+  /** Tomte's own install of the CLI. `state` is `installed` for any CLI found, however it got there. */
+  install: z.object({
+    state: z.enum(["missing", "installed", "installing", "failed"]),
+    /** Whether installing would change what bots run. */
+    canInstall: z.boolean(),
+    /** The version Tomte installs and tests against; null for Claude, which follows the newest release. */
+    version: z.string().nullable(),
+    /** Why the last install failed. */
+    error: z.string().nullable(),
+  }),
+  /** The CLI found is not the version Tomte tests against. */
+  untested: z.boolean(),
+  /** The command that signs the CLI in from a terminal on the host; null when there is none to run. */
+  loginCommand: z.string().nullable(),
+  /** The CLI has not answered yet; ask again. */
+  checking: z.boolean(),
 });
 export type ModelProvider = z.infer<typeof ModelProvider>;
+
+/**
+ * The `/api/providers` request, which never waits for a CLI. `check` is which of them are asked again: every one, those that were not
+ * ready (and Claude), or none, for a page that waits on a check already running.
+ */
+export const ModelProvidersAsk = z.object({
+  check: z.enum(["all", "unready", "none"]).default("unready"),
+});
+export type ModelProvidersAsk = z.input<typeof ModelProvidersAsk>;
+
+/** The `/api/providers/install` request: installs that harness's CLI in the background. */
+export const HarnessInstall = z.object({ id: HarnessId });
+export type HarnessInstall = z.infer<typeof HarnessInstall>;
 
 /** The `/api/providers` response. */
 export const ModelProviders = z.object({ providers: z.array(ModelProvider) });

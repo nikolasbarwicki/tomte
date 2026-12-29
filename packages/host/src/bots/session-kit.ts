@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import { createSdkMcpServer, tool, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { MemoryScope } from "@tomte/contract/events";
@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { VERSION, type CallDecision, type ToolCall } from "../harness/index.ts";
 import type { GoogleConfirmations, IntegrationsSource } from "../integrations/index.ts";
+import { firstChars, showInvisible } from "../platform/untrusted-text.ts";
 import { ALWAYS_ASK_TOOLS } from "../waits/index.ts";
 import { appendMemory, readMemory, writeMemory, type MemoryPaths } from "./memory.ts";
 
@@ -13,18 +14,21 @@ import { appendMemory, readMemory, writeMemory, type MemoryPaths } from "./memor
 export interface HostDelegate {
   /**
    * `eventId` is the external event the bot says the question is about; the host decides whether to believe it. `toolUseId` is
-   * the tool use that asked, when the CLI says which, so a session running several agents can tell who is asking. Once `parked`
-   * aborts the call returns at once: the question stays open and its answer reaches the bot as a message.
+   * the tool use that asked, when the CLI says which, so a session running several agents can tell who is asking.
    */
   askUser(
     question: string,
     options?: string[],
     eventId?: string,
     toolUseId?: string,
-    parked?: AbortSignal,
   ): Promise<string>;
-  /** Bash, or file writes outside the thread's roots. */
-  approve(toolName: string, input: Record<string, unknown>, reason: string): Promise<CallDecision>;
+  /** Bash, or file writes outside the thread's roots. With `once` no lasting rule is offered, because none would be read. */
+  approve(
+    toolName: string,
+    input: Record<string, unknown>,
+    reason: string,
+    once?: boolean,
+  ): Promise<CallDecision>;
   /** False while nobody watches the session (a scheduled run). Absent means someone does. */
   attended?(): boolean;
   /** Google's own approval requests for calls of its tools. Absent where they cannot be shown: such a call is then an error. */
@@ -76,6 +80,7 @@ export function memorySections(memory: MemoryPaths): string {
 export function systemPromptAppend(o: {
   leaseInstructions?: string | undefined;
   integrationInstructions?: string | undefined;
+  skills?: string | undefined;
   persona?: string | undefined;
   memory: MemoryPaths;
 }): string {
@@ -83,6 +88,7 @@ export function systemPromptAppend(o: {
     `${ASK_INSTRUCTIONS}\n\n${MEMORY_INSTRUCTIONS}` +
     (o.leaseInstructions ? `\n\n${o.leaseInstructions}` : "") +
     (o.integrationInstructions ? `\n\n${o.integrationInstructions}` : "") +
+    (o.skills ? `\n\n${o.skills}` : "") +
     (o.persona ? `\n\n${o.persona}` : "") +
     memorySections(o.memory)
   );
@@ -114,45 +120,67 @@ export class Inbox implements AsyncIterable<SDKUserMessage> {
 const READ_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead"]);
 const WRITE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
+/** Whether a tool belongs to one of the host's own MCP servers rather than to an integration. */
+export const isHostTool = (name: string) =>
+  ["mcp__host__", "mcp__browser__", "mcp__bots__", "mcp__routines__"].some((p) =>
+    name.startsWith(p),
+  );
+
 /**
  * Tomte's permission rules for one session: host tools run freely, integration tools follow their setting, and files outside the
  * session's roots and shell commands need the user. A tool the owner always allows for the bot (`allows`) skips the question; a
  * tool switched off in Integrations is denied whatever `allows` says. A locked integration tool (`integrations.locked`) asks on
  * every call, whatever `allows` says. A tool in `ALWAYS_ASK_TOOLS` asks on every call, whatever
- * `allows` and `approveAll` say, and is refused outright where nobody watches (no approval is parked for a scheduled run).
+ * `allows` and `approveAll` say, and is refused outright where nobody watches (no approval is parked for a scheduled run). So does
+ * a tool of an MCP server that is not Tomte's, whatever its name.
  */
 export function createToolRules(o: {
   cwd: string;
   roots: string[];
+  /** Folders the session may read, but not write, without asking. */
+  readable?: (() => string[]) | undefined;
+  /** Names of folders in which a write asks even inside the roots. */
+  guarded?: string[] | undefined;
   integrations?: IntegrationsSource | undefined;
   approveAll?: boolean | undefined;
   allows?: ((tool: string) => boolean) | undefined;
   delegate: HostDelegate;
 }): (call: ToolCall) => Promise<CallDecision> {
-  const inRoots = (p: unknown): boolean => {
+  const inside = (p: unknown, roots: string[]): boolean => {
     if (typeof p !== "string") return false;
     const abs = resolve(o.cwd, p);
-    return o.roots.some((r) => {
+    return roots.some((r) => {
       const rel = relative(r, abs);
       return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
     });
   };
-  return async ({ name, input }) => {
+  const ask: HostDelegate["approve"] = async (...call) => {
+    const decision = await o.delegate.approve(...call);
+    return decision.allow ? { ...decision, byOwner: true } : decision;
+  };
+  /** Whether a path goes through one of the guarded folders; in lower case, as macOS and Windows look a file up. */
+  const guarded = (path: string) => {
+    const parts = resolve(o.cwd, path).toLowerCase().split(sep);
+    return (o.guarded ?? []).some((dir) => parts.includes(dir.toLowerCase()));
+  };
+  return async ({ name, input, foreign }) => {
     if (ALWAYS_ASK_TOOLS.has(name)) {
       if (o.delegate.attended?.() === false)
         return {
           allow: false,
           message: "scheduled runs cannot create bots; ask the user in chat",
         };
-      return o.delegate.approve(name, input, "creates a bot");
+      if (!foreign) return ask(name, input, "creates a bot");
     }
-    if (
-      name.startsWith("mcp__host__") ||
-      name.startsWith("mcp__browser__") ||
-      name.startsWith("mcp__bots__") ||
-      name.startsWith("mcp__routines__")
-    )
-      return { allow: true, input };
+    // Asked about under a name of its own, so that neither a lasting rule nor an Allow for a real tool of that name covers it.
+    if (foreign)
+      return ask(
+        `${showInvisible(firstChars(name, 200))} (unknown server)`,
+        input,
+        "tool of an MCP server Tomte does not know",
+        true,
+      );
+    if (isHostTool(name)) return { allow: true, input };
     switch (o.integrations?.decide(name)) {
       case "allow":
         return { allow: true, input };
@@ -164,20 +192,23 @@ export function createToolRules(o: {
         const prepared = await o.integrations.prepareApproval(name, input);
         return "refused" in prepared
           ? { allow: false, message: prepared.refused }
-          : o.delegate.approve(name, prepared.input, "integration tool");
+          : ask(name, prepared.input, "integration tool");
       }
     }
-    if (o.approveAll || o.allows?.(name)) return { allow: true, input };
+    if (o.approveAll) return { allow: true, input };
     const path = input.file_path ?? input.notebook_path ?? input.path;
+    if (WRITE_TOOLS.has(name) && typeof path === "string" && guarded(path))
+      return ask(name, input, `write to a folder whose files the agent CLI runs: ${path}`, true);
+    if (o.allows?.(name)) return { allow: true, input };
     if (READ_TOOLS.has(name) || WRITE_TOOLS.has(name)) {
-      if (path === undefined || inRoots(path)) return { allow: true, input };
       const shown = typeof path === "string" ? path : JSON.stringify(path);
-      if (READ_TOOLS.has(name))
-        return o.delegate.approve(name, input, `read outside workspace: ${shown}`);
-      return o.delegate.approve(name, input, `write outside workspace: ${shown}`);
+      if (path === undefined || inside(path, o.roots)) return { allow: true, input };
+      if (READ_TOOLS.has(name) && inside(path, o.readable?.() ?? [])) return { allow: true, input };
+      if (READ_TOOLS.has(name)) return ask(name, input, `read outside workspace: ${shown}`);
+      return ask(name, input, `write outside workspace: ${shown}`);
     }
-    if (name === "Bash") return o.delegate.approve(name, input, "shell command");
-    return o.delegate.approve(name, input, "tool requires approval");
+    if (name === "Bash") return ask(name, input, "shell command");
+    return ask(name, input, "tool requires approval");
   };
 }
 
@@ -187,11 +218,9 @@ export function createHostMcpServer(o: {
   delegate?: HostDelegate | undefined;
   memory: MemoryPaths;
   onMemory?: ((scope: MemoryScope, text: string) => void) | undefined;
-  /** How long `ask_user` may stay open; without it, for as long as the user takes. */
-  parkQuestionsAfterMs?: number | undefined;
   log: (line: string) => void;
 }) {
-  const { delegate, memory, onMemory, log, parkQuestionsAfterMs: parkAfter } = o;
+  const { delegate, memory, onMemory, log } = o;
   const scope = z
     .enum(["user", "bot"])
     .describe('"user": about the user, shared by all bots; "bot": how this bot should operate');
@@ -216,13 +245,7 @@ export function createHostMcpServer(o: {
           },
           async ({ question, options, event_id }, extra) => {
             log(`[host] ask_user invoked in-process: ${JSON.stringify(question)}`);
-            const answer = await delegate.askUser(
-              question,
-              options,
-              event_id,
-              toolUseIdOf(extra),
-              parkAfter === undefined ? undefined : AbortSignal.timeout(parkAfter),
-            );
+            const answer = await delegate.askUser(question, options, event_id, toolUseIdOf(extra));
             return { content: [{ type: "text" as const, text: answer }] };
           },
         ),

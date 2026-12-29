@@ -4,12 +4,13 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 export type SkillInfo = { name: string; description: string };
 
@@ -52,6 +53,20 @@ export function scanSkills(source: string): SkillInfo[] {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Copies a skill's folder, its links as files. A link that leaves both the skill and its source is left out: bots read the copy without asking. */
+function copySkill(from: string, to: string, source: string) {
+  const homes = [realpathSync(from), realpathSync(source)];
+  const within = (path: string) => {
+    try {
+      const real = realpathSync(path);
+      return homes.some((h) => real === h || real.startsWith(h + sep));
+    } catch {
+      return false;
+    }
+  };
+  cpSync(from, to, { recursive: true, dereference: true, filter: within });
+}
+
 /**
  * Rebuilds `<pluginsDir>/<name>` holding copies of only `enabled` skill folders and returns its path.
  * With none enabled, removes the folder and returns undefined, so no plugin is passed to the session.
@@ -71,8 +86,7 @@ export function buildPlugin(
     join(dest, ".claude-plugin", "plugin.json"),
     JSON.stringify({ name, version: "0.0.0", description: `Skills of the ${name} integration` }),
   );
-  for (const skill of enabled)
-    cpSync(join(root, skill), join(dest, "skills", skill), { recursive: true, dereference: true });
+  for (const skill of enabled) copySkill(join(root, skill), join(dest, "skills", skill), source);
   return dest;
 }
 

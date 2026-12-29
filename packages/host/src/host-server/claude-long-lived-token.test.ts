@@ -3,10 +3,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { ModelProviders } from "@tomte/contract/api";
-
 import { BILLING_ENV } from "../harness/index.ts";
 import { defined } from "../testing/defined.ts";
+import { claudeIn, settledProviders } from "../testing/providers.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
 import { watchEvents, type EventsWatch } from "../testing/watch-events.ts";
 
@@ -49,9 +48,9 @@ async function start(mode: keyof typeof MODES) {
 }
 
 const claude = async () => {
-  const body = await (await host.ui("/api/providers", {})).text();
+  const body = await settledProviders(host);
   expect(body).not.toContain(TOKEN);
-  return defined(ModelProviders.parse(JSON.parse(body)).providers[0], "claude");
+  return claudeIn(body);
 };
 const setToken = (token = TOKEN) => host.ui("/api/providers/claude/token", { token });
 
@@ -218,9 +217,9 @@ describe.each(["remote", "local"] as const)("a long-lived token in %s mode", (mo
 
 test("the SSH command is offered by a remote host only", async () => {
   await start("remote");
-  expect((await claude()).sshCommand).toContain("auth-login");
+  expect((await claude()).loginCommand).toContain("auth-login");
   await host.stop();
   rmSync(temp, { recursive: true, force: true });
   await start("local");
-  expect((await claude()).sshCommand).toBeNull();
+  expect((await claude()).loginCommand).toBeNull();
 });

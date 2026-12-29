@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { McpServerConfig, Options, SdkPluginConfig } from "@anthropic-ai/claude-agent-sdk";
 
 import { GATEWAY_TOKEN_ENV } from "./claude-access.ts";
-import type { HostMcpServer } from "./mcp-bridge.ts";
+import type { HostMcpServer } from "./mcp-gateway.ts";
 
 export {
   BILLING_ENV,
@@ -18,16 +18,10 @@ export {
   remoteLoginCommand,
   type ClaudeAccess,
 } from "./claude-access.ts";
-export {
-  authCommand,
-  cliVersion,
-  findCli,
-  installManagedCli,
-  isMusl,
-  resolveCli,
-  type ResolvedCli,
-} from "./cli.ts";
+export { authCommand, cliVersion, installManagedCli, resolveCli, type ResolvedCli } from "./cli.ts";
+export { cliRoot, installCli, isMusl } from "./install.ts";
 export { spawnOptions } from "./spawn.ts";
+export { harnessEnv } from "./adapter-env.ts";
 export { looksSignedOut, type HarnessAdapter } from "./adapter.ts";
 export { HARNESSES, type AdapterId } from "./registry.ts";
 export { harnessHome } from "./home.ts";
@@ -42,6 +36,15 @@ export {
   type TurnEvent,
   type TurnUsage,
 } from "./session.ts";
+export {
+  hostEndpoint,
+  inProcess,
+  openMcpGateway,
+  servedCall,
+  type McpGateway,
+  type McpGatewayOptions,
+  type UpstreamStatus,
+} from "./mcp-gateway.ts";
 export { createHarnessDirectory, type HarnessDirectory } from "./directory.ts";
 
 /** The host servers one live harness session may use; `release` revokes their tokens when the session closes. */
@@ -186,3 +189,5 @@ export const claudeHarness: Harness = {
     };
   },
 };
+
+export { projectFile } from "./project-files.ts";

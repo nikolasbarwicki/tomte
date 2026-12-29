@@ -13,8 +13,8 @@ import { parseArgs } from "node:util";
 import {
   HARNESSES,
   cliVersion,
-  findCli,
   harnessHome,
+  resolveCli,
   type AdapterId,
 } from "../packages/host/src/harness/index.ts";
 import { parseHostConfig } from "../packages/host/src/platform/config.ts";
@@ -74,7 +74,7 @@ if (!values.yes) {
   process.exit(2);
 }
 
-const path = findCli(adapter.cli) ?? usage(`${adapter.cli.binary} is not installed`);
+const path = resolveCli(dataRoot, adapter)?.path ?? usage(`${adapter.cli.binary} is not installed`);
 const home = harnessHome(dataRoot, id);
 const found = await adapter.probe({ path, home, log: console.error });
 if (found.state !== "ready") {
@@ -143,8 +143,6 @@ await step("what a denial does", () =>
         resume: undefined,
         instructions: "",
         servers: [],
-        inProcess: {},
-        integrations: {},
         env: {},
       },
       {
@@ -179,7 +177,7 @@ await step("how long an MCP call may stay open", () =>
     let asked = 0;
     let gaveUp = 0;
     const turn = chat({
-      parkQuestionsAfterMs: hold * 2,
+      parkAfterMs: hold * 2,
       askUser() {
         asked ||= Date.now();
         return answer.promise;

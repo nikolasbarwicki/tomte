@@ -1,6 +1,13 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -196,7 +203,7 @@ test("remove forgets the tool policies", async () => {
 });
 
 test("empty, malformed names and malformed urls are rejected and save nothing", async () => {
-  for (const name of ["", "Bad", "1x", "has-dash", "a".repeat(33)]) {
+  for (const name of ["", "Bad", "1x", "has-dash", "a".repeat(33), "crm__eu", "crm_"]) {
     await expect(integrations.addCustom({ name, url, transport: "http" })).rejects.toBeInstanceOf(
       InvalidInput,
     );
@@ -223,6 +230,33 @@ test.each(["host", "browser", "bots", "routines", "gmail"])(
     expect(changes).toBe(0);
   },
 );
+
+test("a stored name in which a tool's name could begin stops working, and says why", async () => {
+  const db = migrate(new Database(":memory:"));
+  store.insert(db, {
+    id: "old",
+    catalogId: null,
+    name: "host__notes",
+    transport: { type: "http", url },
+    auth: { kind: "none" },
+    enabled: true,
+    state: "connected",
+    error: null,
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  const l = createIntegrations({
+    db,
+    secrets,
+    hostDir,
+    onChange: () => {},
+    oauthRedirectUrl: REDIRECT,
+  });
+  const card = l.list().find((i) => i.id === "old");
+  expect(card).toMatchObject({ state: "failed", error: expect.stringContaining("underscores") });
+  expect((await l.session()).mcpServers).toEqual({});
+  await expect(l.probe("old")).rejects.toBeInstanceOf(InvalidInput);
+});
 
 test("a duplicate name is rejected", async () => {
   await add();
@@ -555,6 +589,23 @@ test("a local skills folder lists every skill with its description and builds a 
   expect((await integrations.session()).mcpServers).toHaveProperty("fx");
 });
 
+test("a skill's link out of its source is left out of the copy bots read, one within it is not", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "skills-"));
+  const secret = join(mkdtempSync(join(tmpdir(), "outside-")), "key");
+  writeFileSync(secret, "private");
+  skillDir(dir, "alpha", "Does alpha");
+  skillDir(dir, "beta", "Does beta");
+  symlinkSync(secret, join(dir, "alpha", "ref"));
+  symlinkSync(join(dir, "beta", "extra.txt"), join(dir, "alpha", "shared.txt"));
+  await addWithSkills(dir);
+  const [plugin] = (await integrations.session()).plugins;
+  expect(readdirSync(join(plugin!.path, "skills", "alpha")).sort()).toEqual([
+    "SKILL.md",
+    "extra.txt",
+    "shared.txt",
+  ]);
+});
+
 test("skill switches survive a re-install over the same database and a new skill starts on", async () => {
   const dir = mkdtempSync(join(tmpdir(), "skills-"));
   skillDir(dir, "alpha", "Does alpha");
@@ -841,6 +892,51 @@ test("OAuth: a token 4 minutes from expiry is refreshed; 10 minutes out is left 
     const refreshed = await integrations.session();
     expect(JSON.stringify(refreshed.mcpServers["oa" as ServerName])).not.toBe(first);
     expect(refreshed.expiresAt).toBe(clock + 3600_000 - 5 * 60_000);
+  } finally {
+    await f.server.stop(true);
+  }
+});
+
+test("a connection of the host's own outlives its token: it refreshes once for the requests that need it", async () => {
+  const f = oauthFixture();
+  const client = new Client({ name: "gateway", version: "1" });
+  try {
+    const { id } = await integrations.addCustom({
+      name: "oa",
+      url: f.url,
+      transport: "http",
+      oauth: true,
+    });
+    const x = f.approve((await integrations.connectOAuth(id)).authorizeUrl);
+    await integrations.finishOAuth(x.state, { code: x.code });
+    await client.connect(await (await integrations.session()).connect("oa"));
+    // The old token is refused from here on, and the refresh token works once.
+    f.expireAll();
+    clock += 3600_000;
+    const lists = await Promise.all([client.listTools(), client.listTools(), client.listTools()]);
+    expect(lists.map((l) => l.tools.length)).toEqual([2, 2, 2]);
+  } finally {
+    await client.close();
+    await f.server.stop(true);
+  }
+});
+
+test("a disconnect during a token refresh stays disconnected: the new tokens are not stored", async () => {
+  const f = oauthFixture();
+  try {
+    const { id } = await integrations.addCustom({
+      name: "oa",
+      url: f.url,
+      transport: "http",
+      oauth: true,
+    });
+    const x = f.approve((await integrations.connectOAuth(id)).authorizeUrl);
+    await integrations.finishOAuth(x.state, { code: x.code });
+    clock += 3600_000;
+    const opening = integrations.session();
+    await integrations.disconnect(id);
+    await opening;
+    expect([...secrets.entries.values()].join()).not.toContain("refresh_token");
   } finally {
     await f.server.stop(true);
   }

@@ -20,8 +20,8 @@ export interface ThreadEnv {
   claude: ClaudeAccess;
   /** Where the CLIs of the other harnesses are; asked whenever a session opens. */
   harnesses: Pick<HarnessDirectory, "path">;
-  /** How long a question holds its tool call open before it is parked, on a harness that limits calls; the harness's own time when omitted. */
-  parkQuestionsAfterMs?: number | undefined;
+  /** How long an MCP call may wait for the owner before what it asks is parked, on a harness that limits calls; the harness's own time when omitted. */
+  parkAfterMs?: number | undefined;
   integrations: IntegrationsSource;
   hostServers: HostServersSource;
   /** Extra environment variables for the agent CLI of one bot, such as where it posts external events. Read whenever a session opens. */

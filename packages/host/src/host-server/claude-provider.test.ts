@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
-import { ClaudeLoginStart, ClaudeUsage, ModelProviders } from "@tomte/contract/api";
+import { ClaudeLoginStart, ClaudeUsage } from "@tomte/contract/api";
 
 import { defined } from "../testing/defined.ts";
+import { claudeIn, settledProviders } from "../testing/providers.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
 
 const FAKE_URL = "https://claude.example.test/oauth?state=fake";
@@ -16,9 +17,8 @@ afterEach(async () => {
   await host.stop();
 });
 
-const providersBody = async () => (await host.ui("/api/providers", {})).text();
-const claude = async () =>
-  defined(ModelProviders.parse(JSON.parse(await providersBody())).providers[0], "claude");
+const providersBody = () => settledProviders(host);
+const claude = async () => claudeIn(await providersBody());
 
 /** Opens a new bot and sends it one message, so the CLI is launched; resolves with that launch. */
 async function launch(name: string) {

@@ -12,7 +12,6 @@ import {
   type AcpProfile,
 } from "./acp.ts";
 import { looksSignedOut, type HarnessProbe, type SessionSpec } from "./adapter.ts";
-import { bridgeMcpServers, type McpBridge } from "./mcp-bridge.ts";
 import type { HarnessSession, SessionHost, TurnEnd } from "./session.ts";
 
 /** Asks an ACP agent for its models, on a throwaway session in the temp folder. */
@@ -44,9 +43,7 @@ export async function openAcpSession(
 ): Promise<HarnessSession> {
   const { cwd } = spec;
   let client: AcpClient | undefined;
-  let bridge: McpBridge | undefined;
   try {
-    bridge = await bridgeMcpServers(spec.inProcess);
     client = new AcpClient({
       name: profile.name,
       path: spec.path,
@@ -56,7 +53,7 @@ export async function openAcpSession(
       log: host.log,
     });
     const can = await client.initialize();
-    const mcpServers = acpMcpServers([...spec.servers, ...bridge.servers], spec.integrations);
+    const mcpServers = acpMcpServers(spec.servers);
     let opened: AcpSession | undefined;
     if (spec.resume !== undefined) {
       const method =
@@ -84,7 +81,6 @@ export async function openAcpSession(
     const live = new LiveAcpSession(
       profile,
       client,
-      bridge,
       resumed ? (spec.resume ?? "") : (opened.sessionId ?? ""),
       resumed,
       opened.configOptions,
@@ -95,7 +91,6 @@ export async function openAcpSession(
     return live;
   } catch (e) {
     client?.close();
-    void bridge?.close();
     throw e;
   }
 }
@@ -108,7 +103,6 @@ class LiveAcpSession implements HarnessSession {
   constructor(
     profile: AcpProfile,
     private readonly client: AcpClient,
-    private readonly bridge: McpBridge,
     readonly nativeId: string,
     readonly resumed: boolean,
     private config: AcpSession["configOptions"],
@@ -196,6 +190,5 @@ class LiveAcpSession implements HarnessSession {
 
   close() {
     this.client.close();
-    void this.bridge.close();
   }
 }

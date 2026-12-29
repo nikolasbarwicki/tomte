@@ -1,11 +1,10 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 
-import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessModel } from "@tomte/contract/api";
 import { z } from "zod";
 
-import type { HostMcpServer } from "./mcp-bridge.ts";
+import type { HostMcpServer } from "./mcp-gateway.ts";
 import type { ToolCall } from "./session.ts";
 
 export interface AcpLaunch {
@@ -307,36 +306,14 @@ export class AcpClient {
   }
 }
 
-/** An MCP server entry of `session/new`: a stdio command, or an HTTP endpoint with its headers. */
-export type AcpMcpServer =
-  | { name: string; command: string; args: string[]; env: { name: string; value: string }[] }
-  | { type: "http" | "sse"; name: string; url: string; headers: { name: string; value: string }[] };
-
-const pairs = (r: Record<string, string> | undefined) =>
-  Object.entries(r ?? {}).map(([name, value]) => ({ name, value }));
-
-/**
- * The MCP servers of a session in ACP's form: the host's own endpoints (`servers`), each with its bearer token as a header, and
- * the integrations' stdio and HTTP servers. An in-process server cannot be named by a config; it reaches the agent as one of `servers`.
- */
-export function acpMcpServers(
-  servers: HostMcpServer[],
-  integrations: Record<string, McpServerConfig> = {},
-): AcpMcpServer[] {
-  const out: AcpMcpServer[] = servers.map((s) => ({
+/** The session's MCP servers as `session/new` takes them, each with its bearer token as a header. */
+export const acpMcpServers = (servers: HostMcpServer[]) =>
+  servers.map((s) => ({
     type: "http",
     name: s.name,
     url: s.url,
     headers: [{ name: "Authorization", value: `Bearer ${s.token}` }],
   }));
-  for (const [name, c] of Object.entries(integrations)) {
-    if (c.type === "http" || c.type === "sse")
-      out.push({ type: c.type, name, url: c.url, headers: pairs(c.headers) });
-    else if (c.type === undefined || c.type === "stdio")
-      out.push({ name, command: c.command, args: c.args ?? [], env: pairs(c.env) });
-  }
-  return out;
-}
 
 /**
  * The models an ACP agent offers and the efforts of each: a throwaway session in `launch.cwd`, switched to every model in turn,

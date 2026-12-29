@@ -1,4 +1,5 @@
 import type { Answered, CardItem, CardSource } from "../channels/index.ts";
+import { showInvisible } from "../platform/untrusted-text.ts";
 import type { Wait, Waits } from "../waits/index.ts";
 import type { Chats } from "./chats.ts";
 
@@ -88,7 +89,7 @@ type Confirmation = Extract<Wait, { kind: "google_confirmation" }>;
 
 /** The exact input an approval or a Google confirmation covers, as the web UI shows it. */
 const inputOf = (w: Extract<Wait, { kind: "tool_approval" }> | Confirmation) =>
-  JSON.stringify(w.payload.input, null, 2);
+  showInvisible(JSON.stringify(w.payload.input, null, 2));
 
 /**
  * What the owner is told when the card cannot show all of what they would allow: the input of an approval, or Google's question and

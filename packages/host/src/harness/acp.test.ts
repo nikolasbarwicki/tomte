@@ -109,12 +109,9 @@ describe("an ACP agent", () => {
   });
 });
 
-test("an agent's MCP servers carry their credentials as headers and environment", () => {
+test("an agent's MCP servers carry their token as a header", () => {
   expect(
-    acpMcpServers([{ name: "host", url: "http://127.0.0.1:1/host", token: "secret" }], {
-      notes: { type: "http", url: "https://notes.example/mcp", headers: { "x-key": "k" } },
-      files: { type: "stdio", command: "files-mcp", args: ["--ro"], env: { ROOT: "/w" } },
-    }),
+    acpMcpServers([{ name: "host", url: "http://127.0.0.1:1/host", token: "secret" }]),
   ).toEqual([
     {
       type: "http",
@@ -122,12 +119,5 @@ test("an agent's MCP servers carry their credentials as headers and environment"
       url: "http://127.0.0.1:1/host",
       headers: [{ name: "Authorization", value: "Bearer secret" }],
     },
-    {
-      type: "http",
-      name: "notes",
-      url: "https://notes.example/mcp",
-      headers: [{ name: "x-key", value: "k" }],
-    },
-    { name: "files", command: "files-mcp", args: ["--ro"], env: [{ name: "ROOT", value: "/w" }] },
   ]);
 });
