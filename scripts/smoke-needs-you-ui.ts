@@ -295,7 +295,7 @@ try {
   );
   const calls = host.loopCalls().length;
   await box.fill("plan lunch");
-  await box.press("Enter");
+  await sendWithEnter(box);
   const googleCard = page.locator('[id^="card-"]', { hasText: question }).last();
   await googleCard.getByRole("button", { name: "Allow once", exact: true }).waitFor();
   await settled(1);
@@ -328,7 +328,7 @@ try {
   );
   await turnsOver();
   await box.fill("plan it again");
-  await box.press("Enter");
+  await sendWithEnter(box);
   await googleCard.getByRole("button", { name: "Don't allow", exact: true }).waitFor();
   await settled(1);
   await expand();
