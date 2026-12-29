@@ -105,6 +105,11 @@ The rollback paths of the script (an invalid `restoreSnapshot`, a confirmed rest
 
 It passed on 2026-11-19 in an OrbStack Debian 12 machine (aarch64, systemd 252) with two `linux-arm64` builds, `0.1.0` and `0.1.1-smoke.1`. OrbStack machines are LXC containers in which systemd does not populate `CREDENTIALS_DIRECTORY` (neither `LoadCredential` nor `LoadCredentialEncrypted`), so `tomte.service` and `pair` cannot read the secrets key there. That run added a drop-in, on the machine only, before the script: `/etc/systemd/system/tomte.service.d/90-orbstack-smoke.conf` with `LoadCredentialEncrypted=` emptied, an `ExecStartPre=+` that creates a key file under the data root and copies it to `/run/credentials/tomte.service/secrets-key`, and `ExecStart` pointing `--secrets-key-file` at that file. On a full VM or a real server none of this is needed. The managed Claude CLI install fetches the real CLI over the network; the browser engine install fails on arm64 (no Chrome for Testing build), which the script tolerates.
 
+## Writing a smoke
+
+- Send from a composer with `sendWithEnter(box)` or a click on Send, both of which wait for the chat to open. The composer drops Enter until then, and `smoke:ui` refuses a smoke that presses Enter on a locator.
+- Playwright's string `hasText` ignores case. Wait for a label to change case with a regex: `filter({ hasText: /Sonnet · Medium/ })`.
+
 ## Failures and artifacts
 
 A failed check throws, the smoke exits non-zero (and `smoke:ui` exits with the same status), and the **run directory is kept**; its path is the last line printed. It holds `checks.log` (every step and check), `page-console.log` (console, page errors and failed requests of every page), `host.log` (what the host wrote to stderr), `failure-page<N>.png` for every open page, `shots/` (screenshots taken at key steps), `error.txt`, and the smoke's own files: for `smoke:answers`, `herdr-argv.jsonl`, `relay.json` and the fake. A passing smoke removes its run directory and nothing else: it never touches a process or a file it did not start or create. `SMOKE_KEEP=1` keeps the directory of a passing run too, with the same logs.

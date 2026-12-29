@@ -60,12 +60,6 @@ async function start(hostFlags: string[] = []) {
       .query<{ state: string }, [string]>("SELECT state FROM external_events WHERE id = ?")
       .get(id)?.state;
   const delivered = new Map<string, number>();
-  /** The bot's status in the latest `bots` event the page saw. */
-  const statusOf = (botId: string) => {
-    const bots = page.events().filter((e) => e.type === "bots");
-    const latest = bots.at(-1) as { bots: { id: string; status: string }[] } | undefined;
-    return latest?.bots.find((b) => b.id === botId)?.status;
-  };
   const post = async (botId: string, p: Posted = {}) => {
     const { token } = (await (
       await host.ui("/api/bots/events-token", { botId })
@@ -90,7 +84,7 @@ async function start(hostFlags: string[] = []) {
     // The bot's turn on the event is over, so an answer starts a turn instead of queueing behind it.
     if (p.settle !== false)
       await host.until(
-        () => host.messagesOf(botId).length >= count && statusOf(botId) !== "working",
+        () => host.messagesOf(botId).length >= count && !host.server.isWorking(botId),
       );
     return id;
   };
