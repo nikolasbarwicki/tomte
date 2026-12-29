@@ -74,7 +74,7 @@ export function settingsRoutes({
         connect: `Sign in on this page, or run \`${remoteLogin}\` in a terminal on the host.`,
       }),
       ...(!cli && {
-        connect: "Install it here, or put claude on the host's PATH and press Refresh.",
+        connect: "Install it here, or put `claude` on the host's `PATH` and press Refresh.",
       }),
       access: gateway ? "api_key" : "subscription",
       status: cli ? PROVIDER_STATUS[state] : "disconnected",

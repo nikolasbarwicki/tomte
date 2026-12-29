@@ -27,6 +27,7 @@ import {
   startClaudeLogin,
   submitClaudeLoginCode,
 } from "./api.ts";
+import { CardHint } from "./card-hint.tsx";
 import { MethodNotes } from "./method-notes.tsx";
 
 const AUTH_LABEL: Record<ClaudeGatewayAuth, string> = {
@@ -105,9 +106,7 @@ export function SignIn({
   if (!p.login)
     return (
       <div className="flex flex-col gap-2">
-        {p.status !== "connected" && p.connect && (
-          <p className="text-muted-foreground text-xs break-words">{p.connect}</p>
-        )}
+        {p.status !== "connected" && p.connect && <CardHint text={p.connect} />}
         <div>
           <Button
             variant="outline"

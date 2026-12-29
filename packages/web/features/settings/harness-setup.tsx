@@ -6,6 +6,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { copyText } from "@/lib/clipboard.ts";
 
 import { installHarness } from "./api.ts";
+import { CardHint } from "./card-hint.tsx";
 
 /** What a card says about its harness's CLI between the account and the models: the version, installing it and signing it in. */
 export function HarnessSetup({
@@ -57,9 +58,7 @@ export function HarnessSetup({
           hint={p.loginHint}
         />
       )}
-      {p.status === "disconnected" && !p.loginCommand && p.connect && (
-        <p className="text-muted-foreground text-xs break-words">{p.connect}</p>
-      )}
+      {p.status === "disconnected" && !p.loginCommand && p.connect && <CardHint text={p.connect} />}
     </>
   );
 }
@@ -94,7 +93,7 @@ function LoginCommand({
           Copy
         </Button>
       </div>
-      {hint && <p className="text-muted-foreground text-xs">{hint}</p>}
+      {hint && <CardHint text={hint} />}
     </div>
   );
 }
