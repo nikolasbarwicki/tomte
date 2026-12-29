@@ -3,6 +3,7 @@
 // Usage: bun fake-acp.ts <state-dir> acp | --version. The state directory holds what it records and how a test scripts it:
 //   calls.jsonl    every launch (argv, cwd, env), request (method, params), permission outcome and MCP tool result, each with a `type`
 //   sessions/<id>  each session's model and effort, so a later launch can resume it
+//   no-category    when it exists, the effort option comes without a category
 //   script.json    what a prompt does, in this order (see `Script`): exit with `crash` on stderr, say `before`, ask to run `execute` (only recorded)
 //                  or `shell` (really run in the working directory when allowed), call the MCP tool `mcp` (a list: all at once; with `asks: false`
 //                  without a permission request, as a CLI that never asks), reply `reply`
@@ -129,7 +130,7 @@ const configOptions = (s: Session) => {
       ? [
           {
             id: EFFORT,
-            category: "thought_level",
+            ...(!existsSync(join(dir, "no-category")) && { category: "thought_level" }),
             currentValue: s.effort,
             options: model.efforts.map((value) => ({ value, name: value.toUpperCase() })),
           },

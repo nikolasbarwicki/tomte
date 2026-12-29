@@ -6,6 +6,7 @@ import {
   AcpPromptResult,
   AcpSession,
   discoverCatalog,
+  effortOf,
   optionOf,
   type AcpProfile,
   type AcpToolCall,
@@ -40,6 +41,7 @@ export async function probeAcp(
         path: o.path,
         args: profile.args(o.home),
         onlyVersion: profile.onlyVersion,
+        effortOption: profile.effortOption,
         env: profile.env(o.home),
         ...(profile.ownsGroup && { ownsGroup: true }),
         cwd: tmpdir(),
@@ -216,7 +218,7 @@ class LiveAcpSession implements HarnessSession {
   async configure(o: { model: string; effort: string }) {
     const model = optionOf(this.config, "model");
     if (model && model.currentValue !== o.model) await this.set(model.id, o.model);
-    const effort = optionOf(this.config, "thought_level");
+    const effort = effortOf(this.config, this.profile.effortOption);
     if (
       effort &&
       effort.currentValue !== o.effort &&

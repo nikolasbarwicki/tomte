@@ -228,4 +228,22 @@ describe("a session", () => {
     expect(() => refuseManaged([tmpdir()])).toThrow("whole computer");
     expect(() => refuseManaged([join(tmpdir(), "no-such-folder")])).not.toThrow();
   });
+
+  test("the effort is found by its id when OpenCode gives the option no category", async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "opencode-")));
+    writeFileSync(join(dir, "no-category"), "");
+    await open(true, { reply: "ok" });
+    expect(readFileSync(join(dir, "calls.jsonl"), "utf8")).toContain(
+      '"configId":"effort","value":"low"',
+    );
+
+    const found = await opencode.probe({ path: join(dir, "opencode"), home: dir, log: () => {} });
+    const models = found.state === "ready" ? found.models : [];
+    expect(models.find((m) => m.id === "fake-flash")?.efforts.map((e) => e.id)).toEqual([
+      "low",
+      "high",
+    ]);
+    // It has no effort option at all.
+    expect(models.find((m) => m.id === "fake-orchestrator")?.efforts).toEqual([]);
+  });
 });

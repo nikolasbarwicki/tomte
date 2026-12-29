@@ -38,6 +38,8 @@ export interface AcpProfile {
   tidy?(home: string): void;
   /** The only version whose way of asking the adapter was written for; any other is refused. */
   onlyVersion?: string;
+  /** The id of the effort option, for an agent that may send no category with it. */
+  effortOption?: string;
   /** The environment the agent runs with, read whenever it starts. */
   env(home: string): Record<string, string | undefined>;
   /** The mode in which the agent asks before every command and tool call. */
@@ -82,6 +84,10 @@ type AcpConfigOption = z.infer<typeof ConfigOption>;
 /** The option of a category (`model`, `thought_level`), if the agent offers one. */
 export const optionOf = (options: AcpConfigOption[], category: string) =>
   options.find((o) => o.category === category);
+
+/** The effort option, by its category or, from an agent that gives it none, by the `effortOption` id of the profile. */
+export const effortOf = (options: AcpConfigOption[], id: string | undefined) =>
+  optionOf(options, "thought_level") ?? options.find((o) => o.category == null && o.id === id);
 
 const Capabilities = z.object({
   agentCapabilities: z
@@ -147,8 +153,11 @@ const INITIALIZE = { protocolVersion: 1, clientCapabilities: {} };
 
 const ANSWER_TIMEOUT_MS = 60_000;
 
-/** `onlyVersion` as in the profile. */
-export type AcpLaunch = ChildLaunch & { onlyVersion?: string | undefined };
+/** `onlyVersion` and `effortOption` as in the profile. */
+export type AcpLaunch = ChildLaunch & {
+  onlyVersion?: string | undefined;
+  effortOption?: string | undefined;
+};
 
 /**
  * One ACP agent CLI. The agent's `session/update` notifications go to `onUpdate`, and its permission requests to `onPermission`. Any
@@ -302,7 +311,7 @@ export async function discoverCatalog(
     new Error(`${launch.name} did not list its models within ${timeoutMs / 1000} s`),
   );
   try {
-    return await Promise.race([listModels(client, launch.cwd), timedOut]);
+    return await Promise.race([listModels(client, launch), timedOut]);
   } finally {
     clearTimeout(timer);
     client.close();
@@ -314,7 +323,7 @@ const DISCOVERY_TIMEOUT_MS = 15_000;
 
 async function listModels(
   client: AcpClient,
-  cwd: string,
+  { cwd, effortOption }: AcpLaunch,
 ): Promise<{ models: HarnessModel[]; defaultModel: string | null }> {
   const can = await client.initialize();
   const session = AcpSession.parse(await client.request("session/new", { cwd, mcpServers: [] }));
@@ -330,7 +339,7 @@ async function listModels(
         value: choice.value,
       }),
     );
-    const effort = optionOf(configOptions, "thought_level");
+    const effort = effortOf(configOptions, effortOption);
     models.push({
       id: choice.value,
       name: choice.name,

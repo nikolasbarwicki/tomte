@@ -185,6 +185,7 @@ const VERSION = "2.7.0";
 const profile: AcpProfile = {
   name: "OpenCode",
   onlyVersion: VERSION,
+  effortOption: "effort",
   tidy,
   args: () => ["acp"],
   env: (home) => ({
