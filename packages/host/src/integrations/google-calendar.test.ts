@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import { migrate, openDb } from "../platform/db.ts";
+import { rewind } from "../platform/old-database.ts";
 import { memorySecrets, secretName, type SecretStore } from "../platform/secrets.ts";
 import { defined } from "../testing/defined.ts";
 import { fakeGoogle, type FakeGoogle } from "../testing/fake-google.ts";
@@ -331,7 +332,7 @@ describe("a database of the release that connected Calendar through the CLI", ()
         name,
         policy,
       );
-    db.run("PRAGMA user_version = 30");
+    rewind(db, 30);
     db.close();
   }
 
@@ -355,7 +356,7 @@ describe("a database of the release that connected Calendar through the CLI", ()
     for (let start = 0; start < 2; start++) {
       // The step finds nothing to do on a row it has converted.
       const again = new Database(join(scratch, "tomte.db"));
-      again.run("PRAGMA user_version = 30");
+      rewind(again, 30);
       again.close();
       const db = await openDb(scratch, secrets);
       expect(await secrets.get(secretName(ID))).toBe(secret);

@@ -1,11 +1,23 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { setChatMode } from "../bots/index.ts";
 import { createLoopStore } from "../loop/index.ts";
+import {
+  backgroundTasksBot,
+  calls,
+  frontCalls,
+  frontHeard,
+  pageEvents,
+  say,
+  startsTask,
+  taskDoes,
+  tasksHeard,
+  tasksOf,
+} from "../testing/background-tasks.ts";
 import { defined } from "../testing/defined.ts";
+import { writeSession } from "../testing/session-file.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
 import { watchEvents } from "../testing/watch-events.ts";
 
@@ -25,330 +37,228 @@ afterEach(async () => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-type Streamed = { type: string; [k: string]: unknown };
-
-async function backgroundTasksBot() {
-  const id = host.createBot("Dev");
-  setChatMode(host.dataRoot, id, "background_tasks");
-  expect((await host.ui("/api/open", { id, botId: id })).status).toBe(200);
-  return id;
-}
-
-const send = async (text: string) => {
-  const res = await host.ui("/api/send", { text });
-  expect(res.status).toBe(200);
-};
-
-const usage = { input_tokens: 1, output_tokens: 1 };
-const toolUse = (id: string, name: string, input: Record<string, unknown>) => ({
-  emit: {
-    type: "assistant",
-    message: {
-      id: `msg_${id}`,
-      type: "message",
-      role: "assistant",
-      model: "fake",
-      content: [{ type: "tool_use", id, name, input }],
-      stop_reason: "tool_use",
-      usage,
-    },
-    parent_tool_use_id: null,
-  },
-});
-const preToolUse = (id: string, name: string, input: Record<string, unknown>) => ({
-  hook: "PreToolUse",
-  tool_use_id: id,
-  input: { tool_name: name, tool_input: input, tool_use_id: id },
-});
-const toolResult = (id: string, content: string) => ({
-  emit: {
-    type: "user",
-    parent_tool_use_id: null,
-    message: {
-      role: "user",
-      content: [{ type: "tool_result", tool_use_id: id, content, is_error: false }],
-    },
-  },
-});
-const agentCall = (description: string) => ({
-  subagent_type: "researcher",
-  description,
-  prompt: `Find out: ${description}`,
-  run_in_background: true,
-});
-/** The CLI's `task_started`: for a new agent it names the Agent call, for a resumed one it does not. */
-const taskStarted = (taskId: string, description: string, toolUseId?: string) => ({
-  emit: {
-    type: "system",
-    subtype: "task_started",
-    task_id: taskId,
-    ...(toolUseId !== undefined && { tool_use_id: toolUseId }),
-    description,
-    subagent_type: "researcher",
-  },
-});
-const subagentStop = (taskId: string, report: string) => ({
-  hook: "SubagentStop",
-  input: {
-    agent_id: taskId,
-    agent_type: "researcher",
-    agent_transcript_path: "",
-    stop_hook_active: false,
-    last_assistant_message: report,
-  },
-});
-const completed = (taskId: string) => ({
-  emit: {
-    type: "system",
-    subtype: "task_notification",
-    task_id: taskId,
-    status: "completed",
-    output_file: "",
-    summary: "done",
-  },
-});
-/** The front starts a researcher for a message; `after` is what happens once it runs. */
-const startsAgent = (
-  match: string,
-  toolUseId: string,
-  taskId: string,
-  description: string,
-  after: Record<string, unknown>[] = [],
-) => ({
-  match,
-  steps: [
-    { text: "On it." },
-    toolUse(toolUseId, "Agent", agentCall(description)),
-    preToolUse(toolUseId, "Agent", agentCall(description)),
-    taskStarted(taskId, description, toolUseId),
-    { result: "On it." },
-    ...after,
-  ],
-});
-
-/** What the front does with the restart notice: it steers both agents back to work, which restarts them under their ids, and they report once the test lets them. */
-const resumeScript = {
-  match: "The app restarted",
-  steps: [
-    { text: "Picking both back up." },
-    ...["agent-1", "agent-2"].flatMap((id, i) => [
-      toolUse(`tu-resume-${i}`, "SendMessage", { to: id, message: "Continue where you stopped." }),
-      preToolUse(`tu-resume-${i}`, "SendMessage", {
-        to: id,
-        message: "Continue where you stopped.",
-      }),
-      toolResult(`tu-resume-${i}`, "Message queued for delivery"),
-      taskStarted(id, id === "agent-1" ? "research ALPHA" : "research BETA"),
-    ]),
-    { result: "Picking both back up." },
-    { waitFor: "finish-resumed" },
-    subagentStop("agent-1", "ALPHA costs $20."),
-    completed("agent-1"),
-    subagentStop("agent-2", "BETA costs $30."),
-    completed("agent-2"),
-    { text: "Both are done." },
-    { result: "Both are done." },
-  ],
-};
-
-const noticesOf = (bot: string) =>
-  host.messageRecords(bot).filter((m) => m.text.startsWith("The app restarted"));
-const reportsIn = (events: Streamed[]) => events.filter((e) => e.type === "report");
+const notices = (bot: string) =>
+  frontHeard(host, bot).filter((t) => t.startsWith("<app-restarted>"));
 
 /** The scripts a test has given the fake CLI so far; it records which it used by position, so a later script goes after them. */
-let base: { match?: string; steps: Record<string, unknown>[] }[] = [];
+const base = [
+  startsTask("research ALPHA"),
+  taskDoes("research ALPHA", [{ waitFor: "never" }]),
+  startsTask("research BETA"),
+  taskDoes("research BETA", [{ waitFor: "never" }]),
+];
 
-/** Two agents running for the bot, so each test starts from the same moment before the host or the CLI goes down. */
-async function twoAgentsRunning(bot: string, after: Record<string, unknown>[] = []) {
-  base = [
-    startsAgent("research ALPHA", "tu-a", "agent-1", "research ALPHA", after),
-    startsAgent("research BETA", "tu-b", "agent-2", "research BETA", after),
-  ];
+/** Two tasks running for the bot, so each test starts from the same moment before the host goes down. */
+async function twoTasksRunning(bot: string) {
   host.loopScript(...base);
-  const log = createLoopStore(host.db).session(bot, bot);
-  await send("research ALPHA");
-  await send("research BETA");
-  await host.until(
-    () =>
-      log.getTask("agent-1")?.status === "running" && log.getTask("agent-2")?.status === "running",
-  );
-  return log;
+  const tasks = tasksOf(host, bot);
+  await say(host, "research ALPHA");
+  const alpha = await tasks.running("research ALPHA");
+  await say(host, "research BETA");
+  const beta = await tasks.running("research BETA");
+  await host.until(() => tasksHeard(host, bot).length === 2);
+  return { alpha, beta };
 }
 
-describe("a host restart with two agents running", () => {
-  test("the front is told once which agents were cut off, resumes both under their ids and both report", async () => {
-    const bot = await backgroundTasksBot();
-    const log = await twoAgentsRunning(bot);
-    const startedAt = log.getTask("agent-1")?.startedAt;
-    host.loopScript(...base, resumeScript);
+describe("a host restart with two tasks running", () => {
+  test("the front is told once which tasks were cut off, resumes both under their ids and both report once", async () => {
+    const bot = await backgroundTasksBot(host);
+    const { alpha, beta } = await twoTasksRunning(bot);
+    const pids = host.launches().map((l) => l.pid);
+    const before = defined(tasksOf(host, bot).find("research ALPHA"));
+    const go = "Continue where you stopped.";
+    host.loopScript(
+      ...base,
+      {
+        match: "<app-restarted>",
+        steps: [
+          { text: "Picking both back up." },
+          calls("steer_task", { id: "{task}", instruction: `${go} (1)` }),
+          calls("steer_task", { id: "{task1}", instruction: `${go} (2)` }),
+          { result: "" },
+        ],
+      },
+      { match: "(1)", steps: [{ waitFor: "finish" }, { result: "ALPHA costs $20." }] },
+      { match: "(2)", steps: [{ waitFor: "finish" }, { result: "BETA costs $30." }] },
+    );
 
     await host.restart();
+    for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
 
-    // The agents died with the old process; the chat opening at host start hands the front the news.
-    await host.until(() => noticesOf(bot).length === 1);
-    const notice = defined(noticesOf(bot)[0], "notice");
-    expect(notice).toMatchObject({ isSynthetic: true, priority: "next" });
-    expect(notice.text.split("<work_state>")[0]).toBe(
-      "The app restarted. These agents were interrupted:\n- id agent-1: research ALPHA\n- id agent-2: research BETA\nResume each with SendMessage to its id, telling it to continue where it stopped.\n\n",
+    // The chat opening at host start hands the front the news.
+    await host.until(() => notices(bot).length === 1);
+    expect(notices(bot)[0]).toContain(
+      `- id ${alpha}: research ALPHA\n- id ${beta}: research BETA\nResume each with steer_task`,
     );
-
-    // The scripted front resumed both: the same ids run again, and their goals and starts are the original ones.
-    await host.until(
-      () =>
-        log.getTask("agent-1")?.status === "running" &&
-        log.getTask("agent-2")?.status === "running",
-    );
-    expect(log.getTask("agent-1")).toMatchObject({ goal: "research ALPHA", startedAt });
-    expect(log.events("steer").map((e) => [e.taskId, e.state])).toEqual([
-      ["agent-1", "sent"],
-      ["agent-2", "sent"],
-    ]);
+    const { log } = tasksOf(host, bot);
+    await host.until(() => log.tasks().every((t) => t.status === "running"));
+    expect(log.getTask(alpha)).toMatchObject({
+      goal: "research ALPHA",
+      startedAt: before.startedAt,
+    });
+    // The brief goes along, in case the harness has lost the session.
+    await host.until(() => tasksHeard(host, bot).length === 4);
+    expect(tasksHeard(host, bot)[2]?.text).toContain("BRIEF(research ALPHA)");
     expect(log.events("report")).toEqual([]);
 
-    const watch = await watchEvents(host);
-    host.allow("finish-resumed");
-    await host.until(() => log.events("report").length === 2);
-    await host.until(
-      () => log.getTask("agent-1")?.status === "done" && log.getTask("agent-2")?.status === "done",
-    );
-    watch.stop();
-
-    expect(log.events("report").map((e) => [e.taskId, e.text])).toEqual([
-      ["agent-1", "ALPHA costs $20."],
-      ["agent-2", "BETA costs $30."],
-    ]);
+    host.allow("finish");
+    await host.until(() => log.tasks().every((t) => t.status === "done"));
+    expect(log.events("report")).toHaveLength(2);
+    expect(log.events("report", alpha)[0]?.text).toBe("ALPHA costs $20.");
+    expect(log.events("report", beta)[0]?.text).toBe("BETA costs $30.");
     expect(createLoopStore(host.db).hasActive(bot)).toBe(false);
-    // The notice came once, however often the chat was shown since.
-    expect(noticesOf(bot)).toHaveLength(1);
+    expect(notices(bot)).toHaveLength(1);
   });
 
-  test("the notice is sent once per front process: not again while it stays open, again after the next restart if the agents are still cut off", async () => {
-    const bot = await backgroundTasksBot();
-    const log = await twoAgentsRunning(bot);
-    // The front gets the notice and does nothing about it (no script, so the fake answers "ok"): the tasks stay interrupted.
+  test("a task whose CLI session was started goes on in it", async () => {
+    const bot = await backgroundTasksBot(host);
+    const scripts = [
+      startsTask("research ALPHA"),
+      taskDoes("research ALPHA", [{ text: "Looking." }, { waitFor: "never" }]),
+    ];
+    host.loopScript(...scripts);
+    await say(host, "research ALPHA");
+    await host.until(() => tasksOf(host, bot).find("research ALPHA")?.nativeId !== undefined);
+    const native = defined(tasksOf(host, bot).find("research ALPHA")?.nativeId);
+    host.loopScript(
+      ...scripts,
+      frontCalls("<app-restarted>", "steer_task", { id: "{task}", instruction: "Go on." }),
+    );
     await host.restart();
-    await host.until(() => noticesOf(bot).length === 1);
-    expect(log.getTask("agent-1")?.status).toBe("interrupted");
-
-    // The user writes to the same front process: it was told already.
-    await send("how is it going?");
-    await host.until(() => host.messageRecords(bot).some((m) => m.text.startsWith("how is it")));
-    expect(noticesOf(bot)).toHaveLength(1);
-
-    // A restart tells the new process again, because the tasks are still cut off.
-    await host.restart();
-    await host.until(() => noticesOf(bot).length === 2);
-    expect(host.launches()).toHaveLength(3);
+    await host.until(() => tasksOf(host, bot).status("research ALPHA") === "done");
+    expect(host.launches().at(-1)?.argv).toContain(`--resume=${native}`);
+    expect(tasksHeard(host, bot).at(-1)?.sessionId).toBe(native);
   });
 
-  test("TaskStop on an interrupted agent cancels it, and nothing is reported for it", async () => {
-    const bot = await backgroundTasksBot();
-    const log = await twoAgentsRunning(bot);
+  test("the notice is sent once per run of the app, and again after the next restart if the tasks are still cut off", async () => {
+    const bot = await backgroundTasksBot(host);
+    await twoTasksRunning(bot);
+    // The front gets the notice and does nothing about it: the tasks stay interrupted.
     await host.restart();
-    await host.until(() => noticesOf(bot).length === 1);
-    host.loopScript(...base, {
-      match: "drop ALPHA",
-      steps: [
-        { text: "Dropping it now." },
-        toolUse("tu-stop", "TaskStop", { task_id: "agent-1" }),
-        preToolUse("tu-stop", "TaskStop", { task_id: "agent-1" }),
-        { result: "Dropping it now." },
-      ],
-    });
+    await host.until(() => notices(bot).length === 1);
+    expect(tasksOf(host, bot).status("research ALPHA")).toBe("interrupted");
+
+    await say(host, "how is it going?");
+    await host.until(() => frontHeard(host, bot).includes("how is it going?"));
+    expect(notices(bot)).toHaveLength(1);
+
+    await host.restart();
+    await host.until(() => notices(bot).length === 2);
+    expect(tasksHeard(host, bot)).toHaveLength(2);
+  });
+
+  test("stopping an interrupted task cancels it, and nothing is reported for it", async () => {
+    const bot = await backgroundTasksBot(host);
+    const { alpha } = await twoTasksRunning(bot);
+    await host.restart();
+    await host.until(() => notices(bot).length === 1);
+    host.loopScript(...base, frontCalls("drop it", "stop_task", { id: alpha }));
     const watch = await watchEvents(host);
 
-    await send("drop ALPHA");
-    await host.until(() => log.getTask("agent-1")?.status === "cancelled");
+    await say(host, "drop it");
     await host.until(() =>
-      watch.events().some((e) => e.taskId === "agent-1" && e.state === "cancelled"),
+      watch.events().some((e) => e.taskId === alpha && e.state === "cancelled"),
     );
     watch.stop();
+    expect(tasksOf(host, bot).status("research ALPHA")).toBe("cancelled");
+    expect(tasksOf(host, bot).status("research BETA")).toBe("interrupted");
+    expect(watch.events().filter((e) => e.type === "report")).toEqual([]);
+  });
 
-    expect(log.getTask("agent-2")?.status).toBe("interrupted");
-    expect(
+  test("a queued task starts after the restart by itself", async () => {
+    const bot = await backgroundTasksBot(host);
+    const { log } = tasksOf(host, bot);
+    log.putTask({ taskId: "old", goal: "g", status: "done", startedAt: 1 }, 1);
+    log.putTask(
+      { taskId: "wait", goal: "compare", status: "queued", startedAt: 2, after: "old" },
+      2,
+    );
+    await host.restart();
+    await host.until(() => tasksHeard(host, bot).some((t) => t.text === "compare"));
+    await host.until(() => tasksOf(host, bot).status("compare") === "done");
+  });
+});
+
+test("a task of an older build stays in the list, and going on with it starts a new session with its goal and last report", async () => {
+  const bot = await backgroundTasksBot(host);
+  const { log } = tasksOf(host, bot);
+  log.putTask(
+    { taskId: "a1b2c3", agentType: "researcher", goal: "research X", status: "done", startedAt: 1 },
+    1,
+  );
+  log.append({ kind: "report", taskId: "a1b2c3", at: 2, text: "X costs $20." });
+  writeSession(host, bot, [{ role: "user", text: "research X" }]);
+  await host.restart();
+  expect((await pageEvents(host)).find((e) => e.type === "task")).toMatchObject({
+    taskId: "a1b2c3",
+    state: "done",
+  });
+
+  host.loopScript(
+    frontCalls("team plan", "steer_task", { id: "a1b2c3", instruction: "Price the team plan." }),
+    { match: "Price the team plan.", steps: [{ result: "$30 for a team." }] },
+  );
+  await say(host, "and the team plan?");
+  const after = tasksOf(host, bot);
+  await host.until(() => after.log.events("report").length === 2);
+  const [heard] = tasksHeard(host, bot);
+  expect(heard?.text).toContain("research X");
+  expect(heard?.text).toContain("X costs $20.");
+  expect(
+    host
+      .launches()
+      .at(-1)
+      ?.argv.some((a) => a.startsWith("--resume")),
+  ).toBe(false);
+  expect(after.log.tasks().map((t) => [t.taskId, t.status])).toEqual([["a1b2c3", "done"]]);
+  expect(after.log.events("report").at(-1)?.text).toBe("$30 for a team.");
+});
+
+test("the front's CLI dying leaves its tasks running, and the next message reaches a new front that knows of them", async () => {
+  const bot = await backgroundTasksBot(host);
+  const watch = await watchEvents(host);
+  const { alpha, beta } = await twoTasksRunning(bot);
+  host.loopScript(...base, { match: "crash", steps: [{ exit: 1 }] });
+  await say(host, "crash");
+  await host.until(() => watch.events().some((e) => e.type === "error"));
+  await host.until(
+    () =>
       watch
         .events()
-        .filter((e) => e.type === "task" && e.taskId === "agent-1")
-        .map((e) => e.state),
-    ).toContain("cancelled");
-    expect(reportsIn(watch.events())).toEqual([]);
-  });
+        .filter((e) => e.type === "presence")
+        .at(-1)?.state === "working",
+  );
+  watch.stop();
+  expect(
+    tasksOf(host, bot)
+      .log.tasks()
+      .map((t) => [t.taskId, t.status]),
+  ).toEqual([
+    [alpha, "running"],
+    [beta, "running"],
+  ]);
+
+  await say(host, "are you still there?");
+  await host.until(() => frontHeard(host, bot).includes("are you still there?"));
+  expect(host.messagesOf(bot).at(-1)).toContain("running (2 of 3 slots)");
+  expect(notices(bot)).toEqual([]);
 });
 
-describe("the front's CLI dying with agents running", () => {
-  test("marks them interrupted at once, and the next message reaches a front that is told first", async () => {
-    const bot = await backgroundTasksBot();
-    const watch = await watchEvents(host);
-    const log = await twoAgentsRunning(bot, [{ waitFor: "crash" }, { exit: 1 }]);
-    host.allow("crash");
-
-    await host.until(() => log.getTask("agent-1")?.status === "interrupted");
-    await host.until(() => log.getTask("agent-2")?.status === "interrupted");
-    await host.until(() => watch.events().some((e) => e.type === "error"));
-    await host.until(
-      () =>
-        watch
-          .events()
-          .filter((e) => e.type === "presence")
-          .at(-1)?.state === "idle",
-    );
-    expect(createLoopStore(host.db).hasActive(bot)).toBe(false);
-    // Nothing is told until the chat is used again.
-    expect(noticesOf(bot)).toEqual([]);
-
-    host.loopScript(...base, resumeScript);
-    await send("are you still there?");
-    await host.until(() => noticesOf(bot).length === 1);
-    await host.until(() => host.messageRecords(bot).some((m) => m.text.startsWith("are you")));
-
-    const texts = host.messageRecords(bot).map((m) => m.text.split("\n")[0]);
-    expect(texts.slice(-2)).toEqual([
-      "The app restarted. These agents were interrupted:",
-      "are you still there?",
-    ]);
-    await host.until(
-      () =>
-        log.getTask("agent-1")?.status === "running" &&
-        log.getTask("agent-2")?.status === "running",
-    );
-    watch.stop();
-  });
+test("a changed setting reaches the front's next answer, and the running tasks go on", async () => {
+  const bot = await backgroundTasksBot(host);
+  await twoTasksRunning(bot);
+  expect((await host.ui("/api/bots/browser", { botId: bot, enabled: true })).status).toBe(200);
+  await say(host, "hello");
+  await host.until(() => frontHeard(host, bot).includes("hello"));
+  expect(host.launches()).toHaveLength(4);
+  expect(host.launches()[3]?.argv).toContain(`--resume=${bot}`);
+  for (const task of host.launches().slice(1, 3)) process.kill(task.pid, 0);
+  expect(createLoopStore(host.db).hasActive(bot)).toBe(true);
 });
 
-describe("settings that change while agents run", () => {
-  test("a changed setting closes the front once the agents are done, not before", async () => {
-    const bot = await backgroundTasksBot();
-    const errors = spyOn(console, "error");
-    const closedFor = (reason: string) =>
-      errors.mock.calls.some((c) => String(c[0]).startsWith(`[host] front closed (${reason})`));
-    try {
-      host.loopScript(
-        startsAgent("research ALPHA", "tu-a", "agent-1", "research ALPHA", [
-          { waitFor: "finish-alpha" },
-          subagentStop("agent-1", "ALPHA costs $20."),
-          completed("agent-1"),
-          { text: "That's done." },
-          { result: "That's done." },
-        ]),
-      );
-      const log = createLoopStore(host.db).session(bot, bot);
-      await send("research ALPHA");
-      await host.until(() => log.getTask("agent-1")?.status === "running");
-
-      expect((await host.ui("/api/bots/browser", { botId: bot, enabled: true })).status).toBe(200);
-      await send("hello");
-      await host.until(() => host.messageRecords(bot).some((m) => m.text.startsWith("hello")));
-      expect(closedFor("browser setting changed")).toBe(false);
-      expect(host.launches()).toHaveLength(1);
-
-      host.allow("finish-alpha");
-      await host.until(() => log.getTask("agent-1")?.status === "done");
-      await host.until(() => closedFor("browser setting changed"));
-
-      await send("and again");
-      await host.until(() => host.launches().length === 2);
-    } finally {
-      errors.mockRestore();
-    }
-  });
+test("a new session is refused while a task runs", async () => {
+  const bot = await backgroundTasksBot(host);
+  const { alpha } = await twoTasksRunning(bot);
+  expect((await host.ui("/api/session/new", {})).status).toBe(409);
+  expect(tasksOf(host, bot).log.getTask(alpha)?.status).toBe("running");
 });

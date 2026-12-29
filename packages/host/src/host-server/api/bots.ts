@@ -144,8 +144,6 @@ export function botRoutes({
       if (bot.chatMode === chatMode) return json(res, { ok: true });
       if (chatMode === "background_tasks") {
         const catalog = await harnesses.get(bot.harness);
-        if (!catalog.backgroundTasks)
-          return json(res, { error: `${catalog.name} cannot run background tasks` }, 409);
         if (!catalog.available) return json(res, { error: catalog.detail }, 409);
       }
       if (hasActiveTasks(bot.id)) return json(res, { error: "stop the running tasks first" }, 409);

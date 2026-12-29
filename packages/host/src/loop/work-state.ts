@@ -1,4 +1,4 @@
-/** Slots for agents running at once; the CLI enforces it through `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`. */
+/** How many tasks of one bot run at once. */
 export const MAX_PARALLEL = 3;
 
 const RECENT_ENDED = 3;
@@ -19,11 +19,11 @@ export interface WorkTask {
   status: string;
   /** For a queued task: the task it waits for, when it waits for one. */
   after?: string | null | undefined;
-  /** For a running task: its live status line, from the agent's progress summaries. */
+  /** For a running task: its live status line. */
   line?: string | undefined;
   /** For a running task: what its agent verified so far, newest last. Listing it, even empty, is what says the agent reports findings. */
   findings?: readonly string[] | undefined;
-  /** For a running task: instructions sent to it that it did not reject. */
+  /** For a running task: how many instructions it was sent. */
   steers?: number | undefined;
 }
 
@@ -82,10 +82,19 @@ export function workState(
   return lines.join("\n");
 }
 
-/** The message the app gives a freshly opened front for tasks an app restart cut off, so it resumes each with `SendMessage`. */
-export function restartNotice(tasks: readonly Pick<WorkTask, "taskId" | "goal">[]): string {
-  return `The app restarted. These agents were interrupted:\n${tasks.map((t) => `- id ${t.taskId}: ${t.goal}`).join("\n")}\nResume each with SendMessage to its id, telling it to continue where it stopped.`;
-}
+/**
+ * What the app tells the front starts with a tag, which is how a transcript tells it from what the user typed. The front is told once
+ * about the tasks an app restart cut off, so that it resumes each.
+ */
+export const restartNotice = (tasks: readonly Pick<WorkTask, "taskId" | "goal">[]): string =>
+  `<app-restarted>\nThe app restarted. These tasks were interrupted:\n${tasks.map((t) => `- id ${t.taskId}: ${t.goal}`).join("\n")}\nResume each with steer_task, telling it to continue where it stopped.\n</app-restarted>`;
+
+/** The front is told that a task ended, with the report the app has posted, so that it can answer questions about it. */
+export const endNotice = (
+  t: Pick<WorkTask, "taskId" | "goal" | "status">,
+  report: string,
+): string =>
+  `<task-ended id="${t.taskId}" status="${t.status}">\nTask: ${t.goal.replace(/\s+/g, " ").trim()}\nPosted in the thread:\n${report.replaceAll("</task-ended", "< /task-ended")}\n</task-ended>`;
 
 /** The text of a front-session user message without the work state the app appended to it. */
 export function withoutWorkState(text: string): string {

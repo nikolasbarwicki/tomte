@@ -31,7 +31,7 @@ export interface BotsToolContext {
   /** Creates a bot the way the create-bot route does, with the memory seed written and the chat mode set; the browser is off. */
   createBot(spec: NewBotSpec, on: NewBotOn): { id: string; name: string; chatMode: ChatMode };
   /** What the new bot would run on; rejects with the reason when no harness can run it. */
-  newBotSettings(chatMode: ChatMode): Promise<NewBotOn>;
+  newBotSettings(): Promise<NewBotOn>;
 }
 
 interface NewBotSpec {

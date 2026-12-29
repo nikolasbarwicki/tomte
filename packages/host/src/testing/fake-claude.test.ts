@@ -7,7 +7,6 @@ import {
   createSdkMcpServer,
   query,
   tool,
-  type HookCallback,
   type Options,
   type Query,
   type SDKMessage,
@@ -111,7 +110,7 @@ const isResult = (text: string) => (m: SDKMessage) =>
   m.type === "result" && m.subtype === "success" && m.result === text;
 
 describe("fake Claude CLI loop script", () => {
-  test("emits task events, calls hooks and an in-process MCP server, and records the results", async () => {
+  test("emits what a script says and calls an in-process MCP server, and records the results", async () => {
     const noted: string[] = [];
     const loop = createSdkMcpServer({
       name: "loop",
@@ -122,16 +121,6 @@ describe("fake Claude CLI loop script", () => {
         }),
       ],
     });
-    const preToolUse: HookCallback = async (input) => {
-      expect(input.hook_event_name).toBe("PreToolUse");
-      return {
-        hookSpecificOutput: {
-          hookEventName: "PreToolUse",
-          permissionDecision: "deny",
-          permissionDecisionReason: "unknown task",
-        },
-      };
-    };
     script({
       steps: [
         {
@@ -152,16 +141,7 @@ describe("fake Claude CLI loop script", () => {
             usage: { total_tokens: 1, tool_uses: 1, duration_ms: 1 },
           },
         },
-        {
-          hook: "PreToolUse",
-          input: { tool_name: "TaskStop", tool_input: { task_id: "nope" } },
-          tool_use_id: "tu-1",
-          ifDenied: [{ text: "refused {session}" }],
-        },
-        {
-          hook: "PreToolUse",
-          input: { tool_name: "Read", tool_input: {} },
-        },
+        { text: "noting it" },
         { mcp: { server: "loop", tool: "note", args: { text: "message {n}" } } },
         { result: "turn {n} done" },
         {
@@ -178,7 +158,6 @@ describe("fake Claude CLI loop script", () => {
     });
     const run = start({
       mcpServers: { loop },
-      hooks: { PreToolUse: [{ matcher: "TaskStop", hooks: [preToolUse] }] },
     });
     run.push(user("scan"));
 
@@ -206,21 +185,8 @@ describe("fake Claude CLI loop script", () => {
       (m) => m.type === "stream_event" && m.event.type === "content_block_delta",
     );
     expect(deltas.length).toBeGreaterThan(0);
-    const refusal = run.messages.find(
-      (m) => m.type === "assistant" && JSON.stringify(m.message.content).includes("refused"),
-    );
-    expect(refusal).toBeDefined();
     expect(noted).toEqual(["message 0"]);
 
-    const hookResults = lines("hook-results.jsonl");
-    expect(hookResults).toHaveLength(2);
-    expect(hookResults[0]).toMatchObject({
-      hook: "PreToolUse",
-      input: { tool_name: "TaskStop" },
-      response: { hookSpecificOutput: { permissionDecision: "deny" } },
-    });
-    // The Read call matches no registered matcher, so no callback runs.
-    expect(hookResults[1]).toMatchObject({ input: { tool_name: "Read" }, callback: null });
     expect(lines("tool-results.jsonl")).toMatchObject([
       { server: "loop", tool: "note", result: { content: [{ text: "noted message 0" }] } },
     ]);

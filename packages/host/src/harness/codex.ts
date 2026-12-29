@@ -714,11 +714,12 @@ export const codex: HarnessAdapter & { id: "codex" } = {
   name: "Codex",
   vendor: "OpenAI",
   traits: {
-    backgroundTasks: false,
     confinesShell: false,
     mcpCallLimitMs: null,
     denial: "continues",
   },
+  // The one its catalog calls fast and affordable.
+  frontModel: { id: "gpt-6-luna", effort: "low" },
   cli: {
     binary: "codex",
     pathVar: "CODEX_PATH",

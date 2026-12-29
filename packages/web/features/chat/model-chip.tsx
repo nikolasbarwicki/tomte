@@ -95,10 +95,7 @@ function ModelSettings({
   const streamed = useOpenBotId() === bot.id;
   const harness = harnesses?.find((h) => h.id === bot.harness);
   const model = harness?.models.find((m) => m.id === bot.model);
-  const tasksHarnesses = harnesses?.filter((h) => h.backgroundTasks).map((h) => h.name) ?? [];
-  // Background tasks are offered only by a harness that has them, and only while it is ready.
-  const noBackgroundTasks =
-    harness !== undefined && !(harness.backgroundTasks && harness.available);
+  const unavailable = harness !== undefined && !harness.available;
 
   const switchTo = async (mode: ChatMode) => {
     const next = mode === "background_tasks";
@@ -132,13 +129,7 @@ function ModelSettings({
   const harnessOptions: Option[] = (harnesses ?? []).map((h) => ({
     id: h.id,
     name: h.name,
-    ...(h.id === bot.harness
-      ? {}
-      : !h.available
-        ? { disabled: true, hint: h.detail }
-        : backgroundTasks && !h.backgroundTasks
-          ? { disabled: true, hint: "No background tasks; switch to One thread first." }
-          : {}),
+    ...(h.id === bot.harness ? {} : !h.available ? { disabled: true, hint: h.detail } : {}),
   }));
 
   return (
@@ -158,7 +149,7 @@ function ModelSettings({
             <Radio.Root
               key={m.id}
               value={m.id}
-              disabled={m.id === "background_tasks" && !backgroundTasks && noBackgroundTasks}
+              disabled={m.id === "background_tasks" && !backgroundTasks && unavailable}
               className={cn(
                 "grid content-start gap-1 rounded-xl p-3 text-left ring-1 ring-inset outline-none transition-colors",
                 "focus-visible:ring-ring/50 focus-visible:ring-3 data-disabled:opacity-60",
@@ -182,11 +173,10 @@ function ModelSettings({
               : "Switching is available once the bot finishes its turn."}
           </p>
         ) : (
-          noBackgroundTasks &&
-          tasksHarnesses.length > 0 && (
+          unavailable &&
+          !backgroundTasks && (
             <p className="text-muted-foreground text-xs">
-              Background tasks need {tasksHarnesses.join(" or ")}
-              {harness?.backgroundTasks ? ", installed and signed in" : ""}.
+              Background tasks need {harness.name}, installed and signed in.
             </p>
           )
         )}
@@ -233,7 +223,7 @@ function ModelSettings({
           )}
           <p className="text-muted-foreground text-xs text-pretty">
             {backgroundTasks
-              ? "Replies come from Haiku, which answers in seconds. Applies from the next task."
+              ? `${harness.frontModel ? `Replies come from ${harness.frontModel.name}, which answers in seconds.` : "Replies come from the same model."} Applies from the next task.`
               : "Applies from the next reply."}
           </p>
         </Section>

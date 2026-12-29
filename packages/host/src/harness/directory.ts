@@ -114,7 +114,7 @@ export function createHarnessDirectory(o: {
   const claudeCatalog = async (): Promise<HarnessCatalog> => {
     const cli = o.claude.cli();
     const state = cli && (await o.claude.checked()).state;
-    const { name, traits, connect } = harnesses.claude;
+    const { name, frontModel = null, connect } = harnesses.claude;
     return {
       id: "claude",
       name,
@@ -126,7 +126,8 @@ export function createHarnessDirectory(o: {
           : `${cli.path} (${cli.source})`,
       models: CLAUDE_MODELS,
       defaultModel: DEFAULT_MODEL,
-      backgroundTasks: traits.backgroundTasks,
+      // Not one of the aliases a bot may pick, so it is not looked for among them.
+      frontModel: frontModel && { ...frontModel, name: "Haiku" },
     };
   };
 
@@ -137,7 +138,7 @@ export function createHarnessDirectory(o: {
     detail,
     models: [],
     defaultModel: null,
-    backgroundTasks: harnesses[id].traits.backgroundTasks,
+    frontModel: null,
   });
 
   const answers = new Map<AdapterId, Answer>();
@@ -178,11 +179,14 @@ export function createHarnessDirectory(o: {
       const detail = `${file} offers no models`;
       return answer("failed", detail, unavailable(id, detail));
     }
+    const fast = adapter.frontModel;
+    const front = models.find((m) => m.id === fast?.id);
     return answer("connected", file, {
       ...unavailable(id, file),
       available: true,
       models,
       defaultModel,
+      frontModel: front && fast ? { ...fast, name: front.name } : null,
     });
   }
 

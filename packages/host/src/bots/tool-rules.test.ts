@@ -222,3 +222,58 @@ describe("a locked integration tool", () => {
     expect(answers).toEqual([]);
   });
 });
+
+describe("the rules of a front and of a background task", () => {
+  const rulesOf = (o: Partial<Parameters<typeof createToolRules>[0]>) => {
+    const rules = createToolRules({ cwd: "/work", roots: ["/work"], delegate, ...o });
+    return async (name: string, input: Record<string, unknown> = {}, foreign?: boolean) =>
+      (await rules({ name, input, ...(foreign && { foreign }) })).allow;
+  };
+
+  test("a session for the host's tools only is refused every other, with approvals off, and nobody is asked", async () => {
+    const allowed = rulesOf({ own: "mcp__loop__", only: "Start a task.", approveAll: true });
+    asked.length = 0;
+    expect(await allowed("mcp__loop__start_task")).toBe(true);
+    expect(await allowed("mcp__host__remember")).toBe(true);
+    for (const name of ["Read", "Bash", "WebSearch", "mcp__github__search"])
+      expect([name, await allowed(name, { file_path: "/work/a", command: "ls" })]).toEqual([
+        name,
+        false,
+      ]);
+    // Another server's tool that only bears the name.
+    expect(await allowed("mcp__loop__start_task", {}, true)).toBe(false);
+    expect(asked).toEqual([]);
+  });
+
+  test("a confined session's file tools stay in its folders, with approvals off too", async () => {
+    const allowed = rulesOf({ confined: true, approveAll: true });
+    asked.length = 0;
+    for (const [name, input] of [
+      ["Read", { file_path: "/work/a" }],
+      ["Glob", { pattern: "**/*.csv" }],
+      ["Glob", { pattern: "/work/*.csv" }],
+      ["Bash", { command: "cat /etc/hosts" }],
+    ] as const)
+      expect([name, input, await allowed(name, input)]).toEqual([name, input, true]);
+    for (const [name, input] of [
+      ["Read", { file_path: "/etc/hosts" }],
+      ["Write", { file_path: "../x" }],
+      ["Grep", { pattern: "x", path: "/etc" }],
+      ["Glob", { pattern: "/etc/*.conf" }],
+      ["Glob", { pattern: "../*" }],
+      ["Glob", { pattern: "a/../../*" }],
+      ["Glob", { pattern: "*", path: "/etc" }],
+    ] as const)
+      expect([name, input, await allowed(name, input)]).toEqual([name, input, false]);
+    expect(asked).toEqual([]);
+  });
+
+  test("a free tool runs without a question where others are asked about", async () => {
+    const allowed = rulesOf({ free: ["WebSearch"] });
+    asked.length = 0;
+    expect(await allowed("WebSearch", { query: "x" })).toBe(true);
+    expect(await allowed("mcp__loop__start_task")).toBe(false);
+    expect(asked).toEqual(["mcp__loop__start_task"]);
+    asked.length = 0;
+  });
+});

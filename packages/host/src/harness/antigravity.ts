@@ -73,12 +73,13 @@ export const antigravity: HarnessAdapter & { id: "antigravity" } = {
   name: profile.name,
   vendor: "Google",
   traits: {
-    backgroundTasks: false,
     confinesShell: false,
     // agy fails an MCP call after 180 s, whatever progress the server reports.
     mcpCallLimitMs: 180_000,
     denial: "ends-turn",
   },
+  // The first to answer of its models; see the plan's measurements in ADR 0019.
+  frontModel: { id: "gemini-4-hydrogen", effort: "low" },
   // No `source`: Google's terms and packaging leave the install to the user.
   cli: { binary: "agy", pathVar: "AGY_PATH", version: "1.6.5" },
   // Over ACP agy trusts the workspace unasked and starts what these name, also when they appear in the middle of a turn.

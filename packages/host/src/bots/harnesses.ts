@@ -25,6 +25,7 @@ import { claudeBinding, type ClaudeSessionOptions } from "./claude-session.ts";
 import {
   HarnessThread,
   type HarnessBinding,
+  type HarnessThreadOptions,
   type SessionOpening,
   type SessionOptions,
   type ThreadHost,
@@ -33,20 +34,29 @@ import { readSessionLog, sessionLogFile, type SessionRecord } from "./session-lo
 import { reworded, type UsageMeter } from "./usage.ts";
 
 export interface BotThreadOptions extends SessionOptions {
-  /** The bot's sessions folder, where a harness that keeps no history of its own logs each session. */
-  sessionsDir: string;
+  /**
+   * The bot's sessions folder, where a harness that keeps no history of its own logs each session; omitted for a session that is not
+   * part of the bot's history, whose `nativeId` the caller keeps.
+   */
+  sessionsDir?: string;
+  nativeId?: string | undefined;
+  onText?: ((text: string) => void) | undefined;
   /** True when this session already has a transcript on disk; a harness the host logs for reads its log instead. */
   resume?: boolean;
-  sessionId: string;
+  /** A new one when omitted. */
+  sessionId?: string | undefined;
   model: string;
   effort: string;
   meter: UsageMeter;
   botId: string;
+  onRateLimit?: ClaudeSessionOptions["onRateLimit"];
 }
 
 /** A bot session on Claude Code. */
 export const openClaudeThread = (
-  o: ClaudeSessionOptions & SessionOptions & { model?: string; effort?: string },
+  o: ClaudeSessionOptions &
+    SessionOptions &
+    Pick<HarnessThreadOptions, "nativeId" | "onText"> & { model?: string; effort?: string },
 ): BotThread =>
   new HarnessThread({
     model: DEFAULT_MODEL,
@@ -79,7 +89,7 @@ const cardStatus = (name: string, s: UpstreamStatus) =>
 
 /** The gateway in front of every MCP server of a session: the leased endpoints, the in-process servers and the integrations. */
 function sessionGateway(
-  { lease, hostServer, integrations }: SessionOpening,
+  { lease, ownServers, integrations }: SessionOpening,
   host: ThreadHost,
 ): Promise<McpGateway> {
   const { googleServers = {}, mcpServers = {} } = integrations ?? {};
@@ -94,7 +104,9 @@ function sessionGateway(
         Object.entries(googleServers).map(([name, s]) => [name, inProcess(s.instance)]),
       ),
       ...Object.fromEntries((lease?.servers ?? []).map((s) => [s.name, hostEndpoint(s)])),
-      host: inProcess(hostServer.instance),
+      ...Object.fromEntries(
+        Object.entries(ownServers).map(([name, s]) => [name, inProcess(s.instance)]),
+      ),
     },
     status: (server, s) => {
       if (server in mcpServers) host.reconcile([cardStatus(server, s)]);
@@ -218,7 +230,7 @@ export const openHarnessThread = (
             if (env.harnesses.state(harness) === "signed-out") env.harnesses.recheck(harness);
           },
         }),
-        logFile: sessionLogFile(o.sessionsDir, o.sessionId),
+        logFile: o.sessionsDir && o.sessionId && sessionLogFile(o.sessionsDir, o.sessionId),
         parkAfterMs: env.parkAfterMs,
       });
 

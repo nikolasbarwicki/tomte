@@ -3,348 +3,511 @@ import { beforeEach, describe, expect, test } from "bun:test";
 
 import type { ServerEvent } from "@tomte/contract/events";
 
+import type { BotThread, HostDelegate, TurnResult } from "../bots/index.ts";
+import type { TurnEvent } from "../harness/index.ts";
 import { migrate } from "../platform/db.ts";
+import { defined } from "../testing/defined.ts";
 import { createLoopStore, type LoopTask, type SessionLog } from "./store.ts";
-import {
-  DISPATCH_TIMEOUT_MS,
-  MAX_DISPATCHES,
-  Tasks,
-  findingsOf,
-  foldTasks,
-  taskEvent,
-} from "./tasks.ts";
+import { Tasks, findingsOf, foldTasks, taskEvent, type TaskSession } from "./tasks.ts";
+
+/** A task's session whose turns end when the test says so. */
+class Session implements BotThread {
+  readonly sessionId = "host-id";
+  nativeId: string | undefined;
+  isLive = true;
+  closed: string | undefined;
+  readonly heard: string[] = [];
+  private turn:
+    | { end: ReturnType<typeof Promise.withResolvers<TurnResult>>; emit: (e: TurnEvent) => void }
+    | undefined;
+  constructor(
+    readonly taskId: string,
+    readonly o: TaskSession,
+  ) {
+    this.nativeId = o.nativeId;
+  }
+  send(text: string, onEvent: (e: TurnEvent) => void = () => {}): Promise<TurnResult> {
+    this.heard.push(text);
+    this.turn = { end: Promise.withResolvers<TurnResult>(), emit: onEvent };
+    return this.turn.end.promise;
+  }
+  /** The agent does something, which is when its harness has given the session an id. */
+  act(name = "WebSearch", input: object = { query: "x" }) {
+    this.nativeId ??= `native-${this.taskId}`;
+    this.turn?.emit({ type: "tool", name, input: JSON.stringify(input) });
+  }
+  async say(text: string) {
+    this.turn?.end.resolve({ text, toolsUsed: [], usage: null });
+    await settle();
+  }
+  async fail(message: string) {
+    this.turn?.end.reject(new Error(message));
+    await settle();
+  }
+  close(reason = "close") {
+    this.closed = reason;
+    this.turn?.end.reject(new Error("closed"));
+  }
+  setModel = async () => {};
+  setEffort = async () => {};
+  contextUsage = async () => undefined;
+}
+const settle = () => Bun.sleep(0);
 
 let log: SessionLog;
 let tasks: Tasks;
-let clock: number;
-let sent: string[];
+let sessions: Session[];
+let told: string[];
 let emitted: ServerEvent[];
-/** The timers the queue started: running ones fire by hand with `tick()`. */
-let timers: { fn: () => void; ms: number; stopped: boolean }[];
+/** Tasks with a card the owner has not answered. */
+let asking: Set<string>;
+let dropped: string[];
+let settingsKnown: Promise<void>;
+let model: { model: string; effort: string };
 
-const create = (maxParallel = 3) =>
+const create = () =>
   new Tasks({
     log,
-    maxParallel,
-    dispatch: (m) => sent.push(m),
-    emit: (e) => emitted.push(e),
-    now: () => clock,
-    every: (fn, ms) => {
-      const timer = { fn, ms, stopped: false };
-      timers.push(timer);
-      return () => {
-        timer.stopped = true;
-      };
+    open: (taskId, o) => {
+      const s = new Session(taskId, o);
+      sessions.push(s);
+      return s;
     },
+    settings: async (m, effort) => {
+      await settingsKnown;
+      return m === "unknown"
+        ? "no such model"
+        : { model: m ?? model.model, effort: effort ?? model.effort };
+    },
+    emit: (e) => emitted.push(e),
+    changed: () => {},
+    tell: (text) => told.push(text),
+    asking: (id) => asking.has(id),
+    dropCards: (id) => dropped.push(id),
   });
 
 beforeEach(() => {
   log = createLoopStore(migrate(new Database(":memory:"))).session("bot", "s");
-  clock = 1000;
-  sent = [];
+  sessions = [];
+  told = [];
   emitted = [];
-  timers = [];
+  asking = new Set();
+  dropped = [];
+  settingsKnown = Promise.resolve();
+  model = { model: "sonnet", effort: "medium" };
   tasks = create();
 });
 
-const running = (taskId: string, startedAt = clock) =>
-  log.putTask({ taskId, goal: `goal ${taskId}`, status: "running", startedAt }, startedAt);
-const queue = (goal: string, after: string | null = null, agent = "researcher") => {
-  const r = tasks.queue(goal, agent, after);
-  if (!r.ok) throw new Error(r.error);
-  return r.id;
+const request = (name: string) => ({
+  goal: `goal ${name}`,
+  brief: `Everything about ${name}.`,
+  agent: "researcher",
+});
+const idIn = (r: { ok: boolean } & ({ text: string } | { error: string })) =>
+  defined("text" in r ? /t-[0-9a-f]{8}/.exec(r.text)?.[0] : undefined, "task id");
+const start = async (name: string) => {
+  const id = idIn(await tasks.start(request(name)));
+  await settle();
+  return id;
 };
-const liveTimers = () => timers.filter((t) => !t.stopped);
+const queue = async (name: string, after: string | null = null) => {
+  const id = idIn(await tasks.queue(request(name), after));
+  await settle();
+  return id;
+};
+const session = (id: string) => defined(sessions.filter((s) => s.taskId === id).at(-1), id);
+const status = (id: string) => log.getTask(id)?.status;
+const reports = (id: string) => log.events("report", id).map((e) => e.text);
 
-describe("queue", () => {
-  test("stores a queued task with its agent type and what it waits for, and shows it", () => {
-    running("a");
-    const id = queue("write it up", "a", "worker");
+describe("a task", () => {
+  test("runs its brief on the bot's settings, keeps its session's id and ends with one report", async () => {
+    const id = await start("alpha");
+    const s = session(id);
+    expect(s.heard).toEqual(["Everything about alpha."]);
+    expect(s.o).toMatchObject({ model: "sonnet", effort: "medium", nativeId: undefined });
 
-    expect(id).toMatch(/^q-[0-9a-f]{8}$/);
-    expect(log.getTask(id)).toMatchObject({
-      status: "queued",
-      goal: "write it up",
-      agentType: "worker",
-      after: "a",
-      startedAt: 1000,
-    });
-    expect(emitted).toMatchObject([{ type: "task", taskId: id, state: "queued", after: "a" }]);
+    s.act();
+    expect(log.getTask(id)).toMatchObject({ nativeId: `native-${id}`, goal: "goal alpha" });
+    expect(tasks.view().running).toMatchObject([{ line: "Searching for x" }]);
+    await s.say("  The answer.  ");
+
+    expect(status(id)).toBe("done");
+    expect(reports(id)).toEqual(["The answer."]);
+    expect(emitted.filter((e) => e.type === "report")).toHaveLength(1);
+    expect(told).toEqual([expect.stringContaining(`<task-ended id="${id}" status="done">`)]);
+    expect(told[0]).toContain("The answer.");
+    expect(s.closed).toBeDefined();
+    expect(tasks.running()).toBe(0);
+    expect(tasks.statusEvents()).toEqual([]);
   });
 
-  test("refuses to wait for a task that does not exist, and waits for nothing when the task has ended", () => {
-    expect(tasks.queue("x", "researcher", "ghost")).toEqual({
+  test("that says nothing still reports", async () => {
+    const id = await start("alpha");
+    await session(id).say("");
+    expect(reports(id)).toEqual(["(The task finished without a report.)"]);
+  });
+
+  test("that crashes has failed, and reports why and what it had", async () => {
+    const id = await start("alpha");
+    session(id).o.onText("Half of it.");
+    await session(id).fail("the CLI exited");
+
+    expect(status(id)).toBe("failed");
+    expect(reports(id)).toEqual([
+      "This one failed (the CLI exited). Here is what it had before it broke:\n\nHalf of it.",
+    ]);
+    expect(told).toHaveLength(1);
+  });
+
+  test("runs on the model the front asked for, and does not start on one the harness lacks", async () => {
+    const id = idIn(await tasks.start({ ...request("a"), model: "opus", effort: "high" }));
+    await settle();
+    expect(session(id).o).toMatchObject({ model: "opus", effort: "high" });
+    expect(await tasks.start({ ...request("b"), model: "unknown" })).toEqual({
       ok: false,
-      error: "No task with id ghost. Use an id from <work_state>, or null.",
+      error: "no such model",
     });
-    running("done");
-    log.setStatus("done", "done", 1100);
-    const id = queue("then this", "done");
-
-    expect(log.getTask(id)?.after).toBeUndefined();
-    expect(log.tasks().map((t) => t.taskId)).toEqual(["done", id]);
+    expect(log.tasks()).toHaveLength(1);
   });
 
-  test("an entry that is due at once is handed to the front at once", () => {
-    const id = queue("now");
-    expect(sent).toEqual([`Start queued task ${id} (agent: researcher): now`]);
-  });
-});
+  test("records findings and its phase, without repeating what the host's own tools do", async () => {
+    const id = await start("alpha");
+    session(id).act("mcp__loop__record_progress", { phase: "p" });
+    session(id).act("mcp__host__ask_user", { question: "q" });
+    session(id).o.onProgress({ phase: "Pricing", finding: "It costs $20.", next: "n" });
 
-describe("due", () => {
-  test("lists queue entries in the order they were queued, as many as there are free slots, counting an interrupted task as holding one", () => {
-    tasks = create(3);
-    running("r");
-    log.putTask({ taskId: "i", goal: "i", status: "interrupted", startedAt: 1 }, 1);
-    // Both slots taken but one: the first entry gets it.
-    log.putTask({ taskId: "q-1", goal: "first", status: "queued", startedAt: 10 }, 10);
-    log.putTask({ taskId: "q-2", goal: "second", status: "queued", startedAt: 20 }, 20);
-    log.putTask({ taskId: "q-0", goal: "zeroth", status: "queued", startedAt: 5 }, 5);
-
-    expect(tasks.due().map((t) => t.taskId)).toEqual(["q-0"]);
-  });
-
-  test("holds an entry back while the task it follows is not over, and releases it when that task ends, fails or is cancelled", () => {
-    for (const end of ["done", "failed", "cancelled"] as const) {
-      log = createLoopStore(migrate(new Database(":memory:"))).session("bot", end);
-      tasks = create();
-      running("blocker");
-      log.putTask(
-        { taskId: "q-1", goal: "after", status: "queued", startedAt: 10, after: "blocker" },
-        10,
-      );
-      expect(tasks.due()).toEqual([]);
-
-      log.setStatus("blocker", end, 2000);
-      expect(tasks.due().map((t) => t.taskId)).toEqual(["q-1"]);
-    }
-  });
-
-  test("an interrupted blocker is not over", () => {
-    log.putTask({ taskId: "b", goal: "b", status: "interrupted", startedAt: 1 }, 1);
-    log.putTask({ taskId: "q-1", goal: "a", status: "queued", startedAt: 2, after: "b" }, 2);
-    expect(tasks.due()).toEqual([]);
-  });
-
-  test("a blocker the log does not have any more does not hold an entry back", () => {
-    log.putTask({ taskId: "q-1", goal: "a", status: "queued", startedAt: 2, after: "gone" }, 2);
-    expect(tasks.due().map((t) => t.taskId)).toEqual(["q-1"]);
-  });
-
-  test("an entry the front was asked to start holds its slot until the request times out", () => {
-    tasks = create(1);
-    const first = queue("first");
-    const second = queue("second");
-    expect(sent).toHaveLength(1);
-    expect(tasks.due()).toEqual([]);
-
-    clock += DISPATCH_TIMEOUT_MS;
-    expect(tasks.due()).toEqual([]);
-    clock += 1;
-    expect(tasks.due().map((t) => t.taskId)).toEqual([first]);
-    expect(second).not.toBe(first);
+    expect(log.events("activity", id)).toEqual([]);
+    expect(tasks.view().running).toMatchObject([{ line: "Pricing", findings: ["It costs $20."] }]);
   });
 });
 
-describe("awaiting", () => {
-  test("counts the entries the front was asked to start until the dispatch timeout passes", () => {
-    const id = queue("first");
-    expect(tasks.awaiting()).toBe(1);
-    expect(sent).toHaveLength(1);
+describe("steering", () => {
+  test("an instruction that comes mid-turn is given after that turn, and the task reports only at its end", async () => {
+    const id = await start("alpha");
+    expect(tasks.steer(id, "Skip Cursor.")).toMatchObject({ ok: true });
+    expect(tasks.steer(id, "Add Aider.")).toMatchObject({ ok: true });
+    expect(session(id).heard).toHaveLength(1);
 
-    clock += DISPATCH_TIMEOUT_MS;
-    expect(tasks.awaiting()).toBe(1);
-    clock += 1;
-    expect(tasks.awaiting()).toBe(0);
+    await session(id).say("First answer.");
+    expect(session(id).heard.slice(1)).toEqual(["Skip Cursor.\n\nAdd Aider."]);
+    expect(reports(id)).toEqual([]);
+    expect(tasks.view().running).toMatchObject([{ steers: 2 }]);
 
-    tasks.started(id, "agent-1");
-    expect(tasks.awaiting()).toBe(0);
+    await session(id).say("Second answer.");
+    expect(reports(id)).toEqual(["Second answer."]);
+    expect(sessions).toHaveLength(1);
   });
 
-  test("an entry that waits for a blocker is not asked of the front yet", () => {
-    running("a");
-    queue("later", "a");
-    expect(tasks.awaiting()).toBe(0);
-  });
-});
+  test("an instruction to a task that ended resumes its session, and it reports again", async () => {
+    const id = await start("alpha");
+    session(id).act();
+    await session(id).say("Done once.");
+    expect(tasks.steer(id, "Check the date too.").ok).toBe(true);
+    await settle();
 
-describe("pump", () => {
-  test("asks again once the request timed out, and fails the task when the front still has not started it after the last attempt", () => {
-    const id = queue("stuck");
-    expect(sent).toHaveLength(1);
-
-    tasks.pump();
-    expect(sent).toHaveLength(1);
-
-    for (let attempt = 2; attempt <= MAX_DISPATCHES; attempt++) {
-      clock += DISPATCH_TIMEOUT_MS + 1;
-      tasks.pump();
-      expect(sent).toHaveLength(attempt);
-    }
-    expect(log.getTask(id)?.status).toBe("queued");
-
-    clock += DISPATCH_TIMEOUT_MS + 1;
-    emitted.length = 0;
-    tasks.pump();
-    expect(sent).toHaveLength(MAX_DISPATCHES);
-    expect(log.getTask(id)).toMatchObject({ status: "failed", endedAt: clock });
-    expect(emitted).toMatchObject([{ type: "task", taskId: id, state: "failed" }]);
-    // Nothing is left to ask for.
-    expect(liveTimers()).toEqual([]);
+    expect(sessions).toHaveLength(2);
+    expect(session(id).o.nativeId).toBe(`native-${id}`);
+    expect(session(id).heard[0]).toContain("Check the date too.");
+    expect(status(id)).toBe("running");
+    await session(id).say("Done twice.");
+    expect(reports(id)).toEqual(["Done once.", "Done twice."]);
   });
 
-  test("a failed entry frees the slot for the next one in the same pass", () => {
-    tasks = create(1);
-    const first = queue("first");
-    const second = queue("second");
-    expect(sent).toHaveLength(1);
-    for (let i = 1; i <= MAX_DISPATCHES; i++) {
-      clock += DISPATCH_TIMEOUT_MS + 1;
-      tasks.pump();
-    }
-
-    expect(log.getTask(first)?.status).toBe("failed");
-    // The slot the failure freed is the second one's, on the next pass.
-    tasks.pump();
-    expect(sent.at(-1)).toContain(second);
-  });
-
-  test("starts the queue's timer while something is queued and stops it when nothing is", () => {
-    running("a");
-    expect(liveTimers()).toEqual([]);
-    const id = queue("later", "a");
-    expect(liveTimers()).toMatchObject([{ ms: 5000 }]);
-
-    tasks.cancelQueued(id);
-    expect(liveTimers()).toEqual([]);
-  });
-
-  test("the timer asks for what became due without any task event", () => {
-    running("a");
-    queue("later", "a");
-    expect(sent).toEqual([]);
-
-    log.setStatus("a", "done", 1500);
-    liveTimers()[0]?.fn();
-    expect(sent).toHaveLength(1);
-  });
-
-  test("a queue left over from an earlier run is looked at as soon as the session is opened", () => {
-    running("a");
-    queue("left over", "a");
-    tasks.dispose();
-    expect(liveTimers()).toEqual([]);
-
-    const reopened = create();
-    expect(liveTimers()).toHaveLength(1);
-    reopened.dispose();
-    expect(liveTimers()).toEqual([]);
-  });
-
-  test("a disposed queue asks for nothing", () => {
-    running("a");
-    queue("later", "a");
-    tasks.dispose();
-    log.setStatus("a", "done", 1500);
-    tasks.pump();
-    expect(sent).toEqual([]);
-  });
-});
-
-describe("cancelQueued", () => {
-  test("drops a queued task and tells the page, and does not ask the front for it", () => {
-    running("a");
-    const id = queue("later", "a");
-    emitted.length = 0;
-
-    expect(tasks.cancelQueued(id)).toEqual({ ok: true, id });
-    expect(log.getTask(id)?.status).toBe("cancelled");
-    expect(emitted).toMatchObject([{ type: "task", state: "cancelled" }]);
-
-    log.setStatus("a", "done", 2000);
-    tasks.pump();
-    expect(sent).toEqual([]);
-  });
-
-  test("refuses a task that runs or does not exist, pointing at TaskStop", () => {
-    running("a");
-    for (const id of ["a", "nope"])
-      expect(tasks.cancelQueued(id)).toEqual({
-        ok: false,
-        error: `No queued task with id ${id}. Running tasks are stopped with TaskStop.`,
-      });
-  });
-
-  test("cancelAllQueued drops every queued task but leaves running ones", () => {
-    running("a");
-    queue("one", "a");
-    queue("two", "a");
-    tasks.cancelAllQueued();
-
-    expect(log.tasks().map((t) => t.status)).toEqual(["running", "cancelled", "cancelled"]);
-  });
-});
-
-describe("claim and started", () => {
-  test("an Agent call claims the dispatched entry it names by name, description or prompt", () => {
-    const id = queue("go");
-    expect(tasks.claim({ name: id })).toBe(id);
-    expect(tasks.claim({ description: `do ${id}` })).toBe(id);
-    expect(tasks.claim({ prompt: `Task ${id}: ...` })).toBe(id);
-    expect(tasks.claim({ name: "q-other", description: "go", prompt: "go" })).toBeUndefined();
-  });
-
-  test("only an entry the front was asked for can be claimed", () => {
-    running("a");
-    const id = queue("later", "a");
-    expect(tasks.claim({ name: id })).toBeUndefined();
-  });
-
-  test("started removes the entry, points what waited for it at the agent and remembers the id it became", () => {
-    const first = queue("first");
+  test("a task whose session is gone goes on in a new one, once", async () => {
     log.putTask(
-      { taskId: "q-2", goal: "second", status: "queued", startedAt: 2000, after: first },
-      2000,
+      { taskId: "t", goal: "g", brief: "B", nativeId: "gone", status: "interrupted", startedAt: 1 },
+      1,
     );
-
-    expect(tasks.started(first, "agent-1")?.goal).toBe("first");
-    expect(log.getTask(first)).toBeUndefined();
-    expect(log.getTask("q-2")?.after).toBe("agent-1");
-    expect(tasks.resolve(first)).toBe("agent-1");
-    expect(tasks.resolve("other")).toBe("other");
-    expect(tasks.claim({ name: first })).toBeUndefined();
+    tasks.steer("t", "Continue.");
+    await settle();
+    await session("t").fail("no such session");
+    expect(sessions.map((s) => s.o.nativeId)).toEqual(["gone", undefined]);
+    await session("t").fail("signed out");
+    expect(status("t")).toBe("failed");
+    expect(sessions).toHaveLength(2);
   });
 
-  test("started does nothing for an entry that is not queued any more", () => {
-    const id = queue("go");
-    tasks.cancelQueued(id);
-    expect(tasks.started(id, "agent-1")).toBeUndefined();
-    expect(log.getTask(id)?.status).toBe("cancelled");
+  test("a task of an older build starts a new session with its goal, findings and last report", async () => {
+    log.putTask({ taskId: "agent-1", goal: "research X", status: "done", startedAt: 1 }, 1);
+    log.append({ kind: "report", taskId: "agent-1", at: 2, text: "X costs $20." });
+    tasks.steer("agent-1", "And the team plan?");
+    await settle();
+
+    expect(session("agent-1").o.nativeId).toBeUndefined();
+    for (const part of ["research X", "X costs $20.", "And the team plan?"])
+      expect(session("agent-1").heard[0]).toContain(part);
   });
 
-  test("a task that waits for a queue entry waits for the agent it became", () => {
-    running("a");
-    const first = queue("first", "a");
-    const second = queue("second", first);
-    log.setStatus("a", "done", 1500);
+  test("a queued task, an unknown one and one without a free slot are refused", async () => {
+    const [done] = [await start("done")];
+    await session(done).say("ok");
+    for (const n of ["a", "b", "c"]) await start(n);
+    const queued = await queue("d");
+    expect(tasks.steer(queued, "x")).toMatchObject({ ok: false });
+    expect(tasks.steer("t-none", "x")).toMatchObject({ ok: false });
+    expect(tasks.steer(done, "x")).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("slots"),
+    });
+    expect(log.events("steer")).toEqual([]);
+  });
+});
+
+describe("stopping", () => {
+  test("ends the task's turn and session at once, drops its cards and posts nothing", async () => {
+    const id = await start("alpha");
+    expect(tasks.stop(id)).toMatchObject({ ok: true });
+    await settle();
+    expect(session(id).closed).toBeDefined();
+    expect(status(id)).toBe("cancelled");
+    expect(dropped).toEqual([id]);
+    expect(reports(id)).toEqual([]);
+    expect(told).toEqual([]);
+    expect(tasks.stop(id)).toMatchObject({ ok: false });
+  });
+
+  test("a task stopped before its settings are known never opens a session", async () => {
+    const known = Promise.withResolvers<void>();
+    settingsKnown = known.promise;
+    const id = await queue("alpha");
+    expect(status(id)).toBe("running");
+    tasks.stop(id);
+    known.resolve();
+    await settle();
+    expect(sessions).toEqual([]);
+    expect(status(id)).toBe("cancelled");
+    expect(reports(id)).toEqual([]);
+  });
+
+  test("drops a queued task and an interrupted one", async () => {
+    log.putTask({ taskId: "cut", goal: "g", status: "interrupted", startedAt: 1 }, 1);
+    log.putTask({ taskId: "wait", goal: "g", status: "queued", startedAt: 2, after: "cut" }, 2);
+    expect(tasks.stop("wait").ok).toBe(true);
+    expect(tasks.stop("cut").ok).toBe(true);
+    expect([status("cut"), status("wait")]).toEqual(["cancelled", "cancelled"]);
+    expect(sessions).toEqual([]);
+  });
+});
+
+describe("the queue", () => {
+  test("only so many tasks run at once; a queued one starts by itself when a slot frees", async () => {
+    const [a] = [await start("a"), await start("b"), await start("c")];
+    expect(await tasks.start(request("d"))).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("queue_task"),
+    });
+    const d = await queue("d");
+    expect(status(d)).toBe("queued");
+
+    await session(a).say("done");
+    expect(status(d)).toBe("running");
+    expect(session(d).heard).toEqual(["Everything about d."]);
+    expect(log.tasks()).toHaveLength(4);
+  });
+
+  test.each(["done", "failed", "cancelled"] as const)(
+    "a task waits for the one it follows until that is %s",
+    async (how) => {
+      const a = await start("a");
+      const b = await queue("b", a);
+      expect(log.getTask(b)).toMatchObject({ status: "queued", after: a });
+      if (how === "done") await session(a).say("ok");
+      else if (how === "failed") await session(a).fail("broke");
+      else tasks.stop(a);
+      await settle();
+      expect(status(a)).toBe(how);
+      expect(status(b)).toBe("running");
+      expect(log.getTask(b)).not.toHaveProperty("after");
+    },
+  );
+
+  test("the front hears that a task ended after the next one has started", async () => {
+    const a = await start("a");
+    const b = await queue("b", a);
+    let atNotice: string | undefined;
+    told.push = (text) => {
+      atNotice = status(b);
+      return Array.prototype.push.call(told, text);
+    };
+    await session(a).say("ok");
+    expect(atNotice).toBe("running");
+  });
+
+  test("an interrupted task holds its slot and what waits for it", async () => {
+    log.putTask({ taskId: "cut", goal: "g", status: "interrupted", startedAt: 1 }, 1);
+    const [a] = [await start("a"), await start("b")];
+    const next = await queue("next", "cut");
+    const free = await queue("free");
+    expect([status(next), status(free)]).toEqual(["queued", "queued"]);
+    await session(a).say("ok");
+    expect([status(next), status(free)]).toEqual(["queued", "running"]);
+  });
+
+  test("waits for no task that is over, and refuses one that does not exist", async () => {
+    const a = await start("a");
+    await session(a).say("ok");
+    expect(status(await queue("b", a))).toBe("running");
+    expect(await tasks.queue(request("c"), "t-none")).toMatchObject({ ok: false });
+  });
+
+  test("a queued task runs on what the bot is set to when it starts", async () => {
+    const a = await start("a");
+    const b = await queue("b", a);
+    model = { model: "opus", effort: "high" };
+    await session(a).say("ok");
+    expect(session(b).o).toMatchObject({ model: "opus", effort: "high" });
+    expect(log.getTask(b)).toMatchObject({ model: "opus", effort: "high" });
+  });
+
+  test("a queue of an earlier run of the app goes on, also one whose brief was not kept", async () => {
+    log.putTask({ taskId: "q-1", goal: "compare plans", status: "queued", startedAt: 1 }, 1);
     tasks.pump();
-    expect(sent).toEqual([`Start queued task ${first} (agent: researcher): first`]);
-
-    tasks.started(first, "agent-1");
-    log.putTask({ taskId: "agent-1", goal: "first", status: "running", startedAt: 1600 }, 1600);
-    expect(tasks.due()).toEqual([]);
-
-    log.setStatus("agent-1", "done", 1700);
-    expect(tasks.due().map((t) => t.taskId)).toEqual([second]);
+    await settle();
+    expect(session("q-1").heard).toEqual(["compare plans"]);
   });
 
-  test("queueing after an entry that has started follows the agent", () => {
-    const first = queue("first");
-    tasks.started(first, "agent-1");
-    log.putTask({ taskId: "agent-1", goal: "first", status: "running", startedAt: 1100 }, 1100);
-
-    expect(log.getTask(queue("next", first))?.after).toBe("agent-1");
+  test("the end of the conversation cancels every task that is not over, with its cards", async () => {
+    log.putTask({ taskId: "cut", goal: "g", status: "interrupted", startedAt: 1 }, 1);
+    log.putTask({ taskId: "over", goal: "g", status: "done", startedAt: 1 }, 1);
+    const a = await start("a");
+    const b = await queue("b", a);
+    tasks.cancelAll();
+    expect(["cut", "over", a, b].map(status)).toEqual([
+      "cancelled",
+      "done",
+      "cancelled",
+      "cancelled",
+    ]);
+    expect(dropped.sort()).toEqual([a, b, "cut"].sort());
   });
+});
+
+describe("a card of a task", () => {
+  test("names the task, and its status line says that it waits", async () => {
+    const id = await start("alpha");
+    const asked: string[] = [];
+    const answer = Promise.withResolvers<string>();
+    const owner: HostDelegate = {
+      askUser: (question) => {
+        asked.push(question);
+        return answer.promise;
+      },
+      approve: async (_tool, input, reason) => {
+        asked.push(reason);
+        return { allow: true, input };
+      },
+      confirmations: {
+        take: () => undefined,
+        ask: async ({ task }) => {
+          asked.push(String(task));
+          return { allowed: true, restore: () => {} };
+        },
+      },
+    };
+    const d = session(id).o.named(owner);
+    const call = d.askUser("Which plan?");
+    expect(tasks.view().running).toMatchObject([{ line: "Waiting for your answer" }]);
+    answer.resolve("Team");
+    expect(await call).toBe("Team");
+    expect(tasks.view().running).toMatchObject([{ line: "Starting" }]);
+    await d.approve("Bash", {}, "wants to run a command");
+    await d.confirmations?.ask({
+      tool: "mcp__google__send",
+      input: {},
+      prompt: { message: "m", question: "q", requestState: "r" },
+      signal: new AbortController().signal,
+    });
+    expect(asked).toEqual([
+      'Task "goal alpha" asks: Which plan?',
+      'wants to run a command, for the task "goal alpha"',
+      "goal alpha",
+    ]);
+  });
+
+  test("two cards at once: it waits until both are answered, and then shows what it did before", async () => {
+    const id = await start("alpha");
+    session(id).act();
+    const line = tasks.view().running[0]?.line;
+    const answers = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
+    let next = 0;
+    const d = session(id).o.named({
+      askUser: () => defined(answers[next++]).promise,
+      approve: async (_tool, input) => ({ allow: true, input }),
+    });
+    const calls = [d.askUser("A?"), d.askUser("B?")];
+    answers[0]?.resolve("a");
+    await calls[0];
+    expect(tasks.view().running).toMatchObject([{ line: "Waiting for your answer" }]);
+    answers[1]?.resolve("b");
+    await calls[1];
+    expect(tasks.view().running).toMatchObject([{ line }]);
+  });
+
+  test("a task that fails takes its cards with it", async () => {
+    const id = await start("alpha");
+    asking.add(id);
+    await session(id).fail("the CLI died");
+    expect(status(id)).toBe("failed");
+    expect(dropped).toEqual([id]);
+  });
+
+  test("a task whose turn ends with its card open waits for the answer before it reports", async () => {
+    const id = await start("alpha");
+    asking.add(id);
+    await session(id).say("I asked; I will go on when you answer.");
+    expect(status(id)).toBe("running");
+    expect(reports(id)).toEqual([]);
+
+    asking.delete(id);
+    tasks.answered(id, "The user answered: Team");
+    await settle();
+    expect(session(id).heard.at(-1)).toBe("The user answered: Team");
+    // The owner's answer is not an instruction of the front's.
+    expect(log.events("steer", id)).toEqual([]);
+    await session(id).say("Team it is.");
+    expect(reports(id)).toEqual(["Team it is."]);
+  });
+
+  test("an answer after a restart resumes the task, which the front is not asked to do", async () => {
+    log.putTask(
+      { taskId: "cut", goal: "g", nativeId: "n", status: "interrupted", startedAt: 1 },
+      1,
+    );
+    asking.add("cut");
+    expect(tasks.interrupted()).toEqual([]);
+    asking.delete("cut");
+    tasks.answered("cut", "yes");
+    await settle();
+    expect(session("cut").o.nativeId).toBe("n");
+  });
+
+  test("an answer to a task that is over is not taken", async () => {
+    const id = await start("alpha");
+    await session(id).say("ok");
+    tasks.answered(id, "yes");
+    tasks.answered("t-none", "yes");
+    await settle();
+    expect(status(id)).toBe("done");
+    expect(sessions).toHaveLength(1);
+  });
+});
+
+test("closing the chat interrupts what runs, keeps the queue and starts nothing more", async () => {
+  const a = await start("a");
+  const b = await queue("b", a);
+  tasks.close();
+  await settle();
+
+  expect([status(a), status(b)]).toEqual(["interrupted", "queued"]);
+  expect(session(a).closed).toBeDefined();
+  expect(reports(a)).toEqual([]);
+  expect(told).toEqual([]);
+  expect(await tasks.start(request("c"))).toMatchObject({ ok: false });
+  expect(tasks.steer(a, "go on")).toMatchObject({ ok: false });
+
+  // The next run of the app finds both.
+  tasks = create();
+  expect(tasks.interrupted().map((t) => t.taskId)).toEqual([a]);
 });
 
 describe("foldTasks", () => {

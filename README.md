@@ -81,7 +81,7 @@ Regenerate the images with `bun run shots:readme`.
 | Bot handoffs: one bot asks another                                                 | Stable  |
 | External events: scripts and CI post to a bot ([docs](docs/external-events.md))    | Stable  |
 | Telegram: needs-you cards, routine results, `@Name` to talk to any bot             | Beta    |
-| Background-tasks chat: a fast front that never blocks, with background agents      | Beta    |
+| Background-tasks chat: a fast front that never blocks, with work in the background | Beta    |
 | Chief of Staff: one bot that can propose new bots                                  | Beta    |
 | Desktop app for macOS with tray, start at login and auto-update                    | Beta    |
 | Linux server install with HTTPS (Caddy) or Tailscale                               | Beta    |

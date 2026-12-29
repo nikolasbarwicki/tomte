@@ -224,9 +224,9 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
   const waits = createWaits({
     db,
     emit: (botId, e) => chats.emitTo(botId, e),
-    deliver: (botId, text) =>
+    deliver: (botId, text, taskId) =>
       void chats
-        .deliver(botId, text)
+        .deliver(botId, text, taskId)
         .catch((e) =>
           console.error(`[waits] delivery to ${botId} failed: ${(e as Error).message}`),
         ),
@@ -276,8 +276,7 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     unattended: (botId) => chats.unattended(botId),
     // The way the create-bot route does it, but the owner's open chat stays where it is. A new bot has the browser off, and the
     // tool sets nothing else of it.
-    newBotSettings: (chatMode) =>
-      newBotSettings({ backgroundTasks: chatMode === "background_tasks" }),
+    newBotSettings: () => newBotSettings(),
     createBot: (spec, on) => {
       const bot = createBot(
         dataRoot,
@@ -335,6 +334,8 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
       routinesEndpoint.lease(botId, { attended: true }),
       isolation(botId),
     ]);
+  /** A task works with the bot's files and integrations; everything else that is the bot's is the front's. */
+  const taskServers: HostServersSource = (botId) => combineLeases([isolation(botId)]);
   /** Other bots' directories are on every bot's deny-read list, so a bot that appears or goes reaches the open sessions. */
   const botsChanged = () => {
     statusChanged();
@@ -472,6 +473,7 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     ...(o.frontIdleMs !== undefined && { frontIdleMs: o.frontIdleMs }),
     hostServers,
     frontServers,
+    taskServers,
     loop,
     gate,
     botEnv: (botId) => externalEvents.env(botId),

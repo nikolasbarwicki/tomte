@@ -13,16 +13,8 @@ import { appendMemory, readMemory, writeMemory, type MemoryPaths } from "./memor
 
 /** Decisions the host (its UI/user) owns. */
 export interface HostDelegate {
-  /**
-   * `eventId` is the external event the bot says the question is about; the host decides whether to believe it. `toolUseId` is
-   * the tool use that asked, when the CLI says which, so a session running several agents can tell who is asking.
-   */
-  askUser(
-    question: string,
-    options?: string[],
-    eventId?: string,
-    toolUseId?: string,
-  ): Promise<string>;
+  /** `eventId` is the external event the bot says the question is about; the host decides whether to believe it. */
+  askUser(question: string, options?: string[], eventId?: string): Promise<string>;
   /** Bash, or file writes outside the thread's roots. With `once` no lasting rule is offered, because none would be read. */
   approve(
     toolName: string,
@@ -34,14 +26,6 @@ export interface HostDelegate {
   attended?(): boolean;
   /** Google's own approval requests for calls of its tools. Absent where they cannot be shown: such a call is then an error. */
   confirmations?: GoogleConfirmations;
-}
-
-/** The CLI passes the id of the tool use that called an in-process MCP tool in the call's metadata. */
-export function toolUseIdOf(extra: unknown): string | undefined {
-  const id = (extra as { _meta?: Record<string, unknown> } | undefined)?._meta?.[
-    "claudecode/toolUseId"
-  ];
-  return typeof id === "string" ? id : undefined;
 }
 
 const ASK_INSTRUCTIONS = [
@@ -74,17 +58,22 @@ export function memorySections(memory: MemoryPaths): string {
   );
 }
 
-/**
- * What a bot session's system prompt gets appended, whatever its harness: how to ask the user and keep memory, what the leased
- * host servers and the integrations say about themselves, who the bot is, and the memory files as they are now.
- */
-export function systemPromptAppend(o: {
+/** What a session's system prompt is made of besides its own instructions. */
+export interface PromptParts {
   leaseInstructions?: string | undefined;
   integrationInstructions?: string | undefined;
   skills?: string | undefined;
   persona?: string | undefined;
   memory: MemoryPaths;
-}): string {
+  /** False when the bot's isolation disables its shell. */
+  shell: boolean;
+}
+
+/**
+ * What a bot session's system prompt gets appended, whatever its harness: how to ask the user and keep memory, what the leased
+ * host servers and the integrations say about themselves, who the bot is, and the memory files as they are now.
+ */
+export function systemPromptAppend(o: PromptParts): string {
   return (
     `${ASK_INSTRUCTIONS}\n\n${MEMORY_INSTRUCTIONS}` +
     (o.leaseInstructions ? `\n\n${o.leaseInstructions}` : "") +
@@ -127,6 +116,16 @@ export const isHostTool = (name: string) =>
     name.startsWith(p),
   );
 
+/** The directory part of a glob pattern that holds no wildcard, which is where the pattern starts looking. */
+function globBase(pattern: string): string {
+  const parts = pattern.split(/[\\/]/);
+  const end = parts.findIndex((p) => /[*?[\]{}]/.test(p));
+  return (
+    parts.slice(0, end === -1 ? parts.length : end).join("/") ||
+    (pattern.startsWith("/") ? "/" : ".")
+  );
+}
+
 /** As macOS and Windows look a name up; the round trip also folds letters such as `ſ`. */
 const foldCase = (name: string) => name.toUpperCase().toLowerCase();
 
@@ -145,19 +144,27 @@ export function createToolRules(o: {
   readable?: (() => string[]) | undefined;
   /** Names of folders in which a write asks even inside the roots. */
   guarded?: string[] | undefined;
+  /** The session's own tools, by the prefix of their names, which run freely like the host's. */
+  own?: string | undefined;
+  /** What a session that may use only the host's tools is told when it calls another. */
+  only?: string | undefined;
+  /** Tools that run without a question. */
+  free?: readonly string[] | undefined;
+  /** Refuses the file tools whatever is outside the roots instead of asking, also with approvals off. */
+  confined?: boolean | undefined;
   integrations?: IntegrationsSource | undefined;
   approveAll?: boolean | undefined;
   allows?: ((tool: string) => boolean) | undefined;
   delegate: HostDelegate;
 }): (call: ToolCall) => Promise<CallDecision> {
-  const inside = (p: unknown, roots: string[]): boolean => {
+  const inside = (p: unknown, roots: string[], from = o.cwd): boolean => {
     if (typeof p !== "string") return false;
     try {
       // A link in the workspace can lead anywhere, and the CLIs follow it.
       const written = expandHome(p);
       if (written === undefined) return false;
       const real = roots.map((r) => realTarget(resolve(r)));
-      return realTargets(o.cwd, written).every((target) =>
+      return realTargets(from, written).every((target) =>
         real.some((root) => {
           const rel = relative(root, target);
           return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
@@ -187,6 +194,15 @@ export function createToolRules(o: {
       return folders.some((dir) => parts.includes(dir));
     });
   };
+  /** Whether a file tool stays inside `roots`; a glob pattern names a place too, below the tool's `path` when it has one. */
+  const within = (name: string, input: Record<string, unknown>, path: unknown, roots: string[]) => {
+    if (path === undefined ? !READ_TOOLS.has(name) : !inside(path, roots)) return false;
+    if (name !== "Glob" || typeof input.pattern !== "string") return true;
+    const from = typeof path === "string" ? resolve(o.cwd, expandHome(path) ?? path) : o.cwd;
+    return inside(globBase(input.pattern), roots, from);
+  };
+  const isOwn = (name: string) =>
+    isHostTool(name) || (o.own !== undefined && name.startsWith(o.own));
   return async ({ name, input, foreign }) => {
     if (ALWAYS_ASK_TOOLS.has(name)) {
       if (o.delegate.attended?.() === false)
@@ -196,6 +212,7 @@ export function createToolRules(o: {
         };
       if (!foreign) return ask(name, input, "creates a bot");
     }
+    if (o.only !== undefined && (foreign || !isOwn(name))) return { allow: false, message: o.only };
     // Asked about under a name of its own, so that neither a lasting rule nor an Allow for a real tool of that name covers it.
     if (foreign)
       return ask(
@@ -204,7 +221,7 @@ export function createToolRules(o: {
         "tool of an MCP server Tomte does not know",
         true,
       );
-    if (isHostTool(name)) return { allow: true, input };
+    if (isOwn(name) || o.free?.includes(name)) return { allow: true, input };
     switch (o.integrations?.decide(name)) {
       case "allow":
         return { allow: true, input };
@@ -219,29 +236,38 @@ export function createToolRules(o: {
           : ask(name, prepared.input, "integration tool");
       }
     }
-    if (o.approveAll) return { allow: true, input };
     const path = input.file_path ?? input.notebook_path ?? input.path;
+    const isRead = READ_TOOLS.has(name);
+    const isFile = isRead || WRITE_TOOLS.has(name);
+    const allowed =
+      isFile &&
+      (within(name, input, path, o.roots) ||
+        (isRead && within(name, input, path, o.readable?.() ?? [])));
+    const place = path ?? input.pattern;
+    const shown = typeof place === "string" ? place : JSON.stringify(place);
+    if (o.confined && isFile && !allowed)
+      return {
+        allow: false,
+        message: `${shown} is outside the places you may work in. Use paths inside your working directory or your files folder.`,
+      };
+    if (o.approveAll) return { allow: true, input };
     if (WRITE_TOOLS.has(name) && typeof path === "string" && guarded(path))
       return ask(name, input, `write to a folder whose files the agent CLI runs: ${path}`, true);
     if (o.allows?.(name)) return { allow: true, input };
-    if (READ_TOOLS.has(name) || WRITE_TOOLS.has(name)) {
-      const shown = typeof path === "string" ? path : JSON.stringify(path);
-      if ((path === undefined && READ_TOOLS.has(name)) || inside(path, o.roots))
-        return { allow: true, input };
-      if (READ_TOOLS.has(name) && inside(path, o.readable?.() ?? [])) return { allow: true, input };
-      if (READ_TOOLS.has(name)) return ask(name, input, `read outside workspace: ${shown}`);
-      return ask(name, input, `write outside workspace: ${shown}`);
+    if (isFile) {
+      if (allowed) return { allow: true, input };
+      return ask(name, input, `${isRead ? "read" : "write"} outside workspace: ${shown}`);
     }
     if (name === "Bash") return ask(name, input, "shell command");
     return ask(name, input, "tool requires approval");
   };
 }
 
-/** The in-process `host` MCP server: `remember` and `rewrite_memory`, and `ask_user` when `delegate` is given. */
+/** The in-process `host` MCP server: `ask_user` when `delegate` is given, `remember` and `rewrite_memory` when `memory` is. */
 export function createHostMcpServer(o: {
-  /** Absent for a session that must never block on the user, which therefore has no `ask_user`. */
+  /** Absent for a session that must never block on the user. */
   delegate?: HostDelegate | undefined;
-  memory: MemoryPaths;
+  memory?: MemoryPaths | undefined;
   onMemory?: ((scope: MemoryScope, text: string) => void) | undefined;
   log: (line: string) => void;
 }) {
@@ -268,39 +294,37 @@ export function createHostMcpServer(o: {
                 "The id of the external event this question is about, from its <<<EXTERNAL_EVENT>>> header; answering then closes that event",
               ),
           },
-          async ({ question, options, event_id }, extra) => {
+          async ({ question, options, event_id }) => {
             log(`[host] ask_user invoked in-process: ${JSON.stringify(question)}`);
-            const answer = await delegate.askUser(question, options, event_id, toolUseIdOf(extra));
+            const answer = await delegate.askUser(question, options, event_id);
             return { content: [{ type: "text" as const, text: answer }] };
           },
         ),
       ]
     : [];
-  return createSdkMcpServer({
-    name: "host",
-    version: VERSION,
-    tools: [
-      ...askUser,
-      tool(
-        "remember",
-        "Append one line to user or bot memory.",
-        { scope, line: z.string() },
-        async ({ scope, line }) => {
-          appendMemory(memory[scope], line);
-          onMemory?.(scope, readMemory(memory[scope]));
-          return { content: [{ type: "text" as const, text: `saved to ${scope} memory` }] };
-        },
-      ),
-      tool(
-        "rewrite_memory",
-        "Replace the whole user or bot memory file, to revise or drop entries. Pass the complete new content, one entry per line.",
-        { scope, text: z.string() },
-        async ({ scope, text }) => {
-          writeMemory(memory[scope], text);
-          onMemory?.(scope, readMemory(memory[scope]));
-          return { content: [{ type: "text" as const, text: `${scope} memory rewritten` }] };
-        },
-      ),
-    ],
-  });
+  const keep = memory
+    ? [
+        tool(
+          "remember",
+          "Append one line to user or bot memory.",
+          { scope, line: z.string() },
+          async ({ scope, line }) => {
+            appendMemory(memory[scope], line);
+            onMemory?.(scope, readMemory(memory[scope]));
+            return { content: [{ type: "text" as const, text: `saved to ${scope} memory` }] };
+          },
+        ),
+        tool(
+          "rewrite_memory",
+          "Replace the whole user or bot memory file, to revise or drop entries. Pass the complete new content, one entry per line.",
+          { scope, text: z.string() },
+          async ({ scope, text }) => {
+            writeMemory(memory[scope], text);
+            onMemory?.(scope, readMemory(memory[scope]));
+            return { content: [{ type: "text" as const, text: `${scope} memory rewritten` }] };
+          },
+        ),
+      ]
+    : [];
+  return createSdkMcpServer({ name: "host", version: VERSION, tools: [...askUser, ...keep] });
 }

@@ -15,7 +15,7 @@ import { join } from "node:path";
 
 import { looksSignedOut, type SessionSpec } from "./adapter.ts";
 import { codex, shellScript } from "./codex.ts";
-import type { CallDecision, HarnessSession, ToolCall, TurnEvent } from "./session.ts";
+import type { CallDecision, HarnessSession, ToolCall, SessionEvent } from "./session.ts";
 
 describe("the script of a command as Codex words it", () => {
   test.each([
@@ -45,7 +45,7 @@ describe.skipIf(process.platform === "win32")("a Codex session", () => {
   let state: string;
   let cwd: string;
   let spec: SessionSpec;
-  let events: TurnEvent[];
+  let events: SessionEvent[];
   let asked: ToolCall[];
   let decide: (call: ToolCall) => CallDecision;
   const open: HarnessSession[] = [];

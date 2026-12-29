@@ -113,7 +113,7 @@ New host feature module `packages/host/src/loop/` (add `loop` to `MODULES` in `.
 - **Context growth.** The front keeps the whole chat. Reports stay out of it, as in v3, and auto-compaction handles the rest; `compacted` events already render.
 - **Subscription limits.** Parallel agents share the user's 5-hour and weekly limits. Surface `rate_limit_event` (status, utilization, reset) next to the context meter when the bot is in background-tasks mode.
 - **The fake CLI cannot drive this yet.** It emits no `assistant`, `stream_event` or `system` task messages and sends no `hook_callback` control requests. M7 extends it with a scripted file (for example `loop.json`: a list of messages and hook calls to emit per user message) before the M3–M5 tests can run; schedule that work alongside M3, not after.
-- **CLI-version drift.** Background tool filtering, task events and `SendMessage` resume changed across recent Claude Code versions (v3 plan § Risks). The managed CLI version is pinned in `harness/cli.ts`; rerun the routing eval and a manual restart test when bumping it.
+- **CLI-version drift.** Background tool filtering, task events and `SendMessage` resume changed across recent Claude Code versions (v3 plan § Risks). The managed CLI follows npm's `latest` (`harness/claude.ts`); rerun the routing eval and a manual restart test when bumping it.
 
 ## Non-goals
 

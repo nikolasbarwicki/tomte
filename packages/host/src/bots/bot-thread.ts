@@ -45,6 +45,8 @@ export interface TurnResult {
  */
 export interface BotThread {
   readonly sessionId: string;
+  /** The harness's own id of the session; undefined until it was first opened. */
+  readonly nativeId: string | undefined;
   /** True while the agent CLI is running. */
   readonly isLive: boolean;
   /** Runs one turn; rejects with the turn's failure, a `TurnError` when it ended in one. */

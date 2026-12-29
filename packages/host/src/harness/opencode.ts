@@ -231,7 +231,6 @@ export const opencode: HarnessAdapter & { id: "opencode" } = {
   name: profile.name,
   vendor: "Anomaly",
   traits: {
-    backgroundTasks: false,
     confinesShell: false,
     mcpCallLimitMs: null,
     denial: "ends-turn",

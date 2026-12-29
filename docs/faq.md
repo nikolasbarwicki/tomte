@@ -12,7 +12,7 @@
 
 **Is it a Grok Bot alternative?** Yes: bots that run routines, ask before risky actions and reach you on your phone, on your machine and under an open source license. See [compare.md](compare.md). Not affiliated with xAI or Anthropic.
 
-**Can I use other models?** Yes. Each bot runs on one of five harnesses: Claude Code, Codex, Antigravity, OpenCode or Pi, with a model and effort from it, picked in the model chip. None is required; background tasks need Claude, and a server needs Claude Code, the only harness it runs.
+**Can I use other models?** Yes. Each bot runs on one of five harnesses: Claude Code, Codex, Antigravity, OpenCode or Pi, with a model and effort from it, picked in the model chip. None is required; a server needs Claude Code, the only harness it runs.
 
 **Does it run when my laptop sleeps?** No: a sleeping computer runs nothing. When Tomte starts again after being closed, a routine with "catch up" on runs its latest missed occurrence if one was due within the last 12 hours; anything older is recorded as skipped ("missed while offline"). Waking from sleep with Tomte still open has no handling of its own and is [unverified](features.md#unverified). For always-on bots use a Linux server ([deploy kit](../deploy/README.md)).
 

@@ -3,8 +3,9 @@ import {
   type PermissionResult,
   type Query,
   type SDKMessage,
+  type SDKRateLimitInfo,
 } from "@anthropic-ai/claude-agent-sdk";
-import { EffortLevel } from "@tomte/contract/events";
+import { EffortLevel, type ServerEvent } from "@tomte/contract/events";
 
 import {
   HARNESSES,
@@ -15,9 +16,9 @@ import {
   type CallDecision,
   type ClaudeAccess,
   type HarnessSession,
+  type SessionEvent,
   type SessionHost,
   type TurnEnd,
-  type TurnEvent,
 } from "../harness/index.ts";
 import type { IntegrationsSource } from "../integrations/index.ts";
 import type { HarnessBinding, SessionOpening } from "./harness-thread.ts";
@@ -35,10 +36,25 @@ export interface ClaudeSessionOptions {
   botId?: string | undefined;
   /** True when the session was on disk before this process opened it, so its earlier cost is unknown. */
   resume?: boolean | undefined;
+  /** Told what Claude Code reports of the plan's rate limits. */
+  onRateLimit?: ((e: RateLimit) => void) | undefined;
 }
 
+type RateLimit = Extract<ServerEvent, { type: "rate_limit" }>;
+
+/** The page's `rate_limit` event for what the CLI reported; the CLI gives the reset in epoch seconds, the page takes milliseconds. */
+const rateLimit = (info: SDKRateLimitInfo): RateLimit => ({
+  type: "rate_limit",
+  status: info.status,
+  ...(info.rateLimitType !== undefined && { window: info.rateLimitType }),
+  ...(info.utilization !== undefined && { utilization: info.utilization }),
+  ...(info.resetsAt !== undefined && {
+    resetsAt: info.resetsAt < 1e11 ? info.resetsAt * 1000 : info.resetsAt,
+  }),
+});
+
 /** A decision in the form the Agent SDK's `canUseTool` answers with. */
-export const permissionResult = (d: CallDecision): PermissionResult =>
+const permissionResult = (d: CallDecision): PermissionResult =>
   d.allow ? { behavior: "allow", updatedInput: d.input } : { behavior: "deny", message: d.message };
 
 /** Claude Code through the Agent SDK. */
@@ -60,7 +76,15 @@ async function openClaudeSession(
   opening: SessionOpening,
   host: SessionHost,
 ): Promise<HarnessSession> {
-  const { integrations, lease, resume } = opening;
+  const { lease, resume, ownServers, builtins } = opening;
+  const integrations = opening.integrations && {
+    ...opening.integrations,
+    // A server of the owner's that is named like one of the session's own would shadow it.
+    mcpServers: Object.fromEntries(
+      Object.entries(opening.integrations.mcpServers).filter(([name]) => !(name in ownServers)),
+    ),
+    ...(builtins && { plugins: [] }),
+  };
   const inbox = new Inbox();
   const effort = EffortLevel.parse(opening.effort);
   const launch = claudeHarness.launch({
@@ -87,9 +111,11 @@ async function openClaudeSession(
           persistSession: true,
           includePartialMessages: true,
           canUseTool: async (name, input) => permissionResult(await host.decide({ name, input })),
-          mcpServers: { ...integrations?.googleServers, host: opening.hostServer },
+          mcpServers: { ...integrations?.googleServers, ...ownServers },
           ...launch.options,
           model: opening.model,
+          ...(builtins && { tools: [...builtins] }),
+          ...(!opening.thinks && { thinking: { type: "disabled" as const } }),
           env: { ...spec.env, ...opening.env },
           stderr: (d) => host.log(`[cli stderr] ${d.trimEnd()}`),
         },
@@ -111,7 +137,7 @@ async function openClaudeSession(
   }
 }
 
-function showMessage(m: SDKMessage, emit: (e: TurnEvent) => void) {
+function showMessage(m: SDKMessage, emit: (e: SessionEvent) => void) {
   if (m.type === "system" && m.subtype === "compact_boundary")
     emit({
       type: "compacted",
@@ -119,9 +145,12 @@ function showMessage(m: SDKMessage, emit: (e: TurnEvent) => void) {
       preTokens: m.compact_metadata.pre_tokens,
     });
   if (m.type === "assistant")
-    for (const blk of m.message.content)
+    for (const blk of m.message.content) {
       if (blk.type === "tool_use")
         emit({ type: "tool", name: blk.name, input: JSON.stringify(blk.input) });
+      // The message comes as soon as its text is written, the tool call that follows it seconds later.
+      if (blk.type === "text" && !m.parent_tool_use_id) emit({ type: "text_end" });
+    }
   if (m.type !== "stream_event" || m.parent_tool_use_id) return;
   const ev = m.event;
   if (ev.type === "content_block_start" && ev.content_block.type === "text")
@@ -171,6 +200,7 @@ class ClaudeSession implements HarnessSession {
       const { value: m, done } = await this.messages.next();
       if (done) throw new Error("Claude Code exited before the turn produced a result");
       showMessage(m, this.host.emit);
+      if (m.type === "rate_limit_event") this.o.onRateLimit?.(rateLimit(m.rate_limit_info));
       if (m.type === "assistant")
         for (const b of m.message.content) if (b.type === "text") said += b.text;
       if (m.type !== "result") continue;

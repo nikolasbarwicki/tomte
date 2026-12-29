@@ -321,8 +321,8 @@ export type HarnessModel = z.infer<typeof HarnessModel>;
 
 /**
  * What a harness offers a bot. `available` is false while the host cannot start it (its CLI is missing or signed out), with `detail`
- * saying why; `models` may then be empty. `defaultModel` is what a bot switched to this harness starts on. `backgroundTasks`: whether
- * it can run a background-tasks chat.
+ * saying why; `models` may then be empty. `defaultModel` is what a bot switched to this harness starts on. `frontModel` is what
+ * a background-tasks chat on it answers with while the tasks run on the bot's own model; null when the bot's model does both.
  */
 export const HarnessCatalog = z.object({
   id: HarnessId,
@@ -331,7 +331,7 @@ export const HarnessCatalog = z.object({
   detail: z.string(),
   models: z.array(HarnessModel),
   defaultModel: z.string().nullable(),
-  backgroundTasks: z.boolean(),
+  frontModel: HarnessChoice.extend({ effort: z.string() }).nullable(),
 });
 export type HarnessCatalog = z.infer<typeof HarnessCatalog>;
 

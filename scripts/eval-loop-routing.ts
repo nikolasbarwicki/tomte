@@ -10,11 +10,11 @@
 // read or printed here. It is not part of `bun run check`. `--data-root <dir>` names the host data root whose managed CLI to use
 // (default: the OS application-data folder, or TOMTE_DATA_ROOT).
 //
-// Each case is a fresh `FrontSession` with the real options, prompt and tools, on a temp data root with a seeded SQLite store:
-// the work state is the real `workState()` over the real `Observer.view()` of that store. Chat history is not replayed, so each
-// case must be decidable from the message and <work_state> alone. Every tool call is recorded and refused by a PreToolUse hook,
-// so no agent ever starts and the cost is front turns only. The first action is classified as `none`, `ask` (a reply ending in
-// "?"), `start`, `queue`, `steer:<id>` or `cancel:<id>`.
+// Each case is a fresh session of the front's role with the real prompt, model and tools, on a temp data root with a seeded SQLite
+// store: the work state is the real `workState()` over the real `Tasks.view()` of that store. Chat history is not replayed, so each
+// case must be decidable from the message and <work_state> alone. The task tools record every call and refuse it, so no task ever
+// starts and the cost is front turns only; the rules refuse the front any other tool but memory, which is the temp data root's. The
+// first action is classified as `none`, `ask` (a reply ending in "?"), `start`, `queue`, `steer:<id>` or `cancel:<id>`.
 //
 // Cost: one fresh front session per case, so 31 sessions and 31 user turns on the front's own (small) model. A turn that calls a
 // tool is two model requests (the call, then the close-out after the refusal); a text-only turn is one. `--dry-run` prints the
@@ -26,8 +26,7 @@
 // message text:
 //   { "scripts": [{ "match": "stop that", "steps": [
 //       { "text": "Dropping it now." },
-//       { "emit": { "type": "assistant", "parent_tool_use_id": null, "message": { "role": "assistant", "content": [
-//           { "type": "tool_use", "id": "toolu_1", "name": "TaskStop", "input": { "task_id": "a1b2c3d4e5f60718" } }] } } }] }] }
+//       { "mcp": { "server": "loop", "tool": "stop_task", "args": { "id": "t-a1b2c3d4" } } }] }] }
 //   bun run eval:loop-routing --cli packages/host/src/testing/fake-claude.ts --loop-json loop.json
 import { Database } from "bun:sqlite";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -35,36 +34,35 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-import { DEFAULT_EFFORT, DEFAULT_MODEL } from "../packages/contract/src/events.ts";
-import { createBot, frontContext, type HostDelegate } from "../packages/host/src/bots/index.ts";
 import {
+  createBot,
+  createUsageMeter,
+  frontContext,
+  openHarnessThread,
+  type HostDelegate,
+} from "../packages/host/src/bots/index.ts";
+import {
+  HARNESSES,
   claudeConfigDir,
   createClaudeAccess,
   resolveCli,
   type ClaudeAccess,
   type ResolvedCli,
 } from "../packages/host/src/harness/index.ts";
-import {
-  CANCEL_QUEUED,
-  ProgressAttribution,
-  QUEUE_TASK,
-  createLoopServer,
-} from "../packages/host/src/loop/agents.ts";
-import { FrontSession, type FrontOptions } from "../packages/host/src/loop/front.ts";
-import { Observer } from "../packages/host/src/loop/observe.ts";
+import { frontRole, type TaskControl } from "../packages/host/src/loop/agents.ts";
 import { createLoopStore, type SessionLog } from "../packages/host/src/loop/store.ts";
 import { Tasks } from "../packages/host/src/loop/tasks.ts";
-import { MAX_PARALLEL, workState } from "../packages/host/src/loop/work-state.ts";
+import { workState } from "../packages/host/src/loop/work-state.ts";
 import { parseHostConfig } from "../packages/host/src/platform/config.ts";
 import { migrate } from "../packages/host/src/platform/db.ts";
 import { hostCommand } from "../packages/host/src/platform/launch.ts";
 
-const A = "a1b2c3d4e5f60718";
-const B = "b5e6f7a8091a2b3c";
-const C = "c9d0e1f2a3b4c5d6";
-const Q = "q-7f3a9c";
+const A = "t-a1b2c3d4";
+const B = "t-b5e6f7a8";
+const C = "t-c9d0e1f2";
+const Q = "t-7f3a9c04";
 
-/** The eval refuses every tool call and answers no question, so no agent starts and nothing waits on a person. */
+/** Nobody is there to answer. */
 const refuseAll: HostDelegate = {
   askUser: async () => "No one can answer during this evaluation.",
   approve: async () => ({ allow: false, message: "no tool runs during this evaluation" }),
@@ -189,21 +187,10 @@ const CASES: Case[] = [
   { scenario: "full", text: "how are things going?", expect: ["none"] },
 ];
 
-/** A message of the front's Claude Code session, as the front hands it on. */
-type SDKMessage = Parameters<FrontOptions["onMessage"]>[0];
-
 const GATE = 0.9;
 const CASE_TIMEOUT_MS = 120_000;
 /** Tool calls of one turn after which the case is over: the first action is known and the rest only costs requests. */
 const MAX_CALLS = 3;
-
-const LABELS: Record<string, (input: Record<string, unknown>) => string> = {
-  Agent: () => "start",
-  [QUEUE_TASK]: () => "queue",
-  SendMessage: (i) => `steer:${String(i.to)}`,
-  TaskStop: (i) => `cancel:${String(i.task_id)}`,
-  [CANCEL_QUEUED]: (i) => `cancel:${String(i.id)}`,
-};
 
 const textOnly = (c: Case) => c.expect.every((e) => e === "none" || e === "ask");
 
@@ -217,7 +204,7 @@ const { values: args } = parseArgs({
   strict: true,
 });
 
-/** Writes the seeded session's tasks and findings to a fresh store, the way the host's observer would have left them. */
+/** Writes the seeded session's tasks and findings to a fresh store, the way the host would have left them. */
 function seed(log: SessionLog, scenario: keyof typeof SCENARIOS, now: number) {
   const tasks: readonly SeedTask[] = SCENARIOS[scenario];
   for (const t of tasks) {
@@ -243,30 +230,22 @@ function seed(log: SessionLog, scenario: keyof typeof SCENARIOS, now: number) {
   }
 }
 
-/** The front's own Observer with a PreToolUse hook added that refuses every call, so nothing is ever executed. */
-class DenyingObserver extends Observer {
-  override get hooks(): Observer["hooks"] {
-    const hooks = super.hooks;
-    hooks.PreToolUse = [
-      ...(hooks.PreToolUse ?? []),
-      {
-        hooks: [
-          async (input) =>
-            input.hook_event_name === "PreToolUse"
-              ? {
-                  hookSpecificOutput: {
-                    hookEventName: "PreToolUse",
-                    permissionDecision: "deny",
-                    permissionDecisionReason: "Dry run: recorded, not executed. End the turn.",
-                  },
-                }
-              : {},
-        ],
+/** The seeded session's work state, as the front is shown it. */
+const stateOf = (log: SessionLog) =>
+  workState(
+    new Tasks({
+      log,
+      open: () => {
+        throw new Error("a task was opened during an eval case");
       },
-    ];
-    return hooks;
-  }
-}
+      settings: async () => "no task starts during an eval case",
+      emit: () => {},
+      changed: () => {},
+      tell: () => {},
+      asking: () => false,
+      dropCards: () => {},
+    }).view(),
+  );
 
 type Outcome = {
   got: string;
@@ -286,7 +265,7 @@ interface Env {
 
 async function runCase(c: Case, n: number, env: Env): Promise<Outcome> {
   const bot = createBot(env.root, `Eval ${n}`, "A general assistant that researches things.");
-  const { sessionId, persona, workerPersona, files, memory } = frontContext(env.root, bot);
+  const { sessionId, sessionsDir, persona, memory } = frontContext(env.root, bot);
   if (sessionId === undefined) throw new Error("the eval bot has no session");
   const cwd = join(env.root, "cwd");
   mkdirSync(cwd, { recursive: true });
@@ -294,128 +273,90 @@ async function runCase(c: Case, n: number, env: Env): Promise<Outcome> {
   mkdirSync(fakeDir);
   if (env.loopJson) cpSync(env.loopJson, join(fakeDir, "loop.json"));
 
-  const now = Date.now();
-  const log = createLoopStore(migrate(new Database(":memory:"))).session(bot.id, sessionId);
-  seed(log, c.scenario, now);
-  const attribution = new ProgressAttribution();
-  const tasks = new Tasks({
-    log,
-    maxParallel: MAX_PARALLEL,
-    // Nothing here is due (the queued task waits for a running one) and nothing may talk to the front behind the case's back.
-    dispatch: () => {
-      throw new Error("the queue asked the front to start a task during an eval case");
-    },
-    emit: () => {},
-    every: () => () => {},
-  });
-  // The observer reads the agent settings from the front, which is built after it.
-  let front: FrontSession;
-  const observer = new DenyingObserver({
-    log,
-    tasks,
-    attribution,
-    emit: () => {},
-    changed: () => {},
-    defaults: () => front.agentSettings,
-    logLine: () => {},
-  });
+  const db = migrate(new Database(":memory:"));
+  const log = createLoopStore(db).session(bot.id, sessionId);
+  seed(log, c.scenario, Date.now());
 
   const calls: string[] = [];
   const texts: string[] = [];
-  let sentAt = 0;
   let firstTextMs: number | undefined;
   let replyFirst: boolean | undefined;
-  const turn = Promise.withResolvers<void>();
-  const failed = (e: Error) => turn.reject(e);
-
-  const onMessage = (m: SDKMessage) => {
-    observer.onMessage(m);
-    if (m.type === "result") {
-      if (m.is_error)
-        failed(
-          new Error(`the CLI reported an error: ${String("result" in m ? m.result : m.subtype)}`),
-        );
-      else turn.resolve();
-      return;
-    }
-    if (m.type === "stream_event") {
-      const e = m.event;
-      if (
-        m.parent_tool_use_id === null &&
-        e.type === "content_block_delta" &&
-        e.delta.type === "text_delta"
-      )
-        firstTextMs ??= Date.now() - sentAt;
-      return;
-    }
-    if (m.type !== "assistant" || m.parent_tool_use_id !== null) return;
-    for (const b of m.message.content) {
-      if (b.type === "text") {
-        texts.push(b.text);
-        firstTextMs ??= Date.now() - sentAt;
-      } else if (b.type === "tool_use") {
-        replyFirst ??= texts.length > 0 || firstTextMs !== undefined;
-        calls.push(LABELS[b.name]?.(b.input as Record<string, unknown>) ?? `tool:${b.name}`);
-        if (calls.length >= MAX_CALLS) turn.resolve();
-      }
-    }
+  /** Settles once the case has called so many tools that more would only cost requests. */
+  const enough = Promise.withResolvers<void>();
+  const failed = Promise.withResolvers<never>();
+  const called = (label: string) => {
+    replyFirst ??= texts.length > 0 || firstTextMs !== undefined;
+    calls.push(label);
+    if (calls.length >= MAX_CALLS) enough.resolve();
+    return { ok: false, error: "Dry run: recorded, not executed. End the turn." } as const;
+  };
+  const control: TaskControl = {
+    start: async () => called("start"),
+    queue: async () => called("queue"),
+    steer: (id) => called(`steer:${id}`),
+    stop: (id) => called(`cancel:${id}`),
   };
 
-  front = new FrontSession({
-    claude: env.claude,
-    cwd,
-    sessionId,
-    resume: false,
-    hostServers: () => ({ servers: [], release: () => {} }),
-    env: async () => ({ FAKE_CLAUDE_DIR: fakeDir }),
-    delegate: refuseAll,
-    log: () => {},
-    persona,
-    workerPersona,
-    files,
-    memory,
-    // No integrations: the eval measures the front's routing, and every tool call is refused anyway.
-    integrations: {
-      session: async () => ({
-        mcpServers: {},
-        googleServers: {},
-        disallowedTools: [],
-        plugins: [],
-        skills: [],
-        connect: () => Promise.reject(new Error("no integrations")),
-        policyOf: () => undefined,
-        expiresAt: undefined,
-      }),
-      decide: () => undefined,
-      prepareApproval: async (_name, input) => ({ input }),
-      locked: () => false,
-      reconcile: () => {},
+  const { frontModel } = HARNESSES.claude;
+  if (!frontModel) throw new Error("Claude declares no front model");
+  const none = () => {
+    throw new Error("the eval's front has no harness, integration or host server but its own");
+  };
+  const thread = openHarnessThread(
+    "claude",
+    {
+      cwd,
+      dataRoot: env.root,
+      claude: env.claude,
+      harnesses: { path: none, recheck: none, state: none },
+      integrations: {
+        session: none,
+        decide: () => undefined,
+        prepareApproval: async (_name, input) => ({ input }),
+        locked: () => false,
+        reconcile: () => {},
+      },
+      hostServers: none,
+      botEnv: async () => ({}),
+      approveAll: false,
+      allows: () => false,
+      meter: createUsageMeter(db),
     },
-    agentSettings: { model: DEFAULT_MODEL, effort: DEFAULT_EFFORT },
-    observer,
-    tasks,
-    loopServer: createLoopServer({
-      attribution,
-      onProgress: () => {},
-      queue: (goal, agentType, after) => tasks.queue(goal, agentType, after),
-      cancelQueued: (id) => tasks.cancelQueued(id),
-    }),
-    onMessage,
-    onEnd: failed,
-  });
+    {
+      role: frontRole(control),
+      cwd,
+      sessionId,
+      sessionsDir,
+      resume: false,
+      model: frontModel.id,
+      effort: frontModel.effort,
+      meter: createUsageMeter(db),
+      botId: bot.id,
+      env: async () => ({ FAKE_CLAUDE_DIR: fakeDir }),
+      delegate: refuseAll,
+      persona,
+      memory,
+      onText: (t) => texts.push(t),
+    },
+  );
 
   const timer = setTimeout(
-    () => failed(new Error(`timed out after ${CASE_TIMEOUT_MS / 1000}s`)),
+    () => failed.reject(new Error(`timed out after ${CASE_TIMEOUT_MS / 1000}s`)),
     CASE_TIMEOUT_MS,
   );
   try {
-    sentAt = Date.now();
-    await front.send(c.text);
-    await turn.promise;
+    const sentAt = Date.now();
+    const turn = thread.send(`${c.text}\n\n${stateOf(log)}`, (e) => {
+      if (e.type === "delta") firstTextMs ??= Date.now() - sentAt;
+      else if (e.type === "tool" && !e.name.startsWith("mcp__loop__")) called(`tool:${e.name}`);
+    });
+    await Promise.race([turn, enough.promise, failed.promise]);
+    // Closing the thread ends a turn cut short above.
+    turn.catch(() => {});
   } finally {
     clearTimeout(timer);
-    front.close();
-    tasks.dispose();
+    thread.close("the case is over");
+    db.close();
   }
   const text = texts.join(" / ");
   const got = calls[0] ?? (text.trim().endsWith("?") ? "ask" : "none");
@@ -424,7 +365,7 @@ async function runCase(c: Case, n: number, env: Env): Promise<Outcome> {
 
 function costLine(): string {
   const withTool = CASES.filter((c) => !textOnly(c)).length;
-  return `${CASES.length} cases = ${CASES.length} fresh front sessions, ${CASES.length} user turns; ${CASES.length - withTool} text-only turns (1 model request each) and ${withTool} turns expected to call a tool (about 2 requests each: the call, then the close-out after the refusal), so about ${CASES.length - withTool + 2 * withTool} requests on the front's model. No agent ever starts.`;
+  return `${CASES.length} cases = ${CASES.length} fresh front sessions, ${CASES.length} user turns; ${CASES.length - withTool} text-only turns (1 model request each) and ${withTool} turns expected to call a tool (about 2 requests each: the call, then the close-out after the refusal), so about ${CASES.length - withTool + 2 * withTool} requests on the front's model. No task ever starts.`;
 }
 
 function dryRun() {
@@ -432,22 +373,7 @@ function dryRun() {
   for (const scenario of Object.keys(SCENARIOS) as (keyof typeof SCENARIOS)[]) {
     const scratch = createLoopStore(migrate(new Database(":memory:"))).session("eval", scenario);
     seed(scratch, scenario, now);
-    const observer = new Observer({
-      log: scratch,
-      tasks: new Tasks({
-        log: scratch,
-        maxParallel: MAX_PARALLEL,
-        dispatch: () => {},
-        emit: () => {},
-        every: () => () => {},
-      }),
-      attribution: new ProgressAttribution(),
-      emit: () => {},
-      changed: () => {},
-      defaults: () => ({ model: "opus", effort: "high" }),
-      logLine: () => {},
-    });
-    console.log(`\n[${scenario}]\n${workState(observer.view())}`);
+    console.log(`\n[${scenario}]\n${stateOf(scratch)}`);
   }
   console.log("");
   for (const [i, c] of CASES.entries())

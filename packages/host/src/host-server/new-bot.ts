@@ -9,9 +9,7 @@ import type { HarnessDirectory } from "../harness/index.ts";
 export class NoHarness extends Error {}
 
 /** What a new bot runs on, waiting for the CLIs it has to ask; throws `NoHarness` when none can run it. */
-export type NewBotSettings = (need?: {
-  backgroundTasks: boolean;
-}) => Promise<Pick<Bot, "harness" | "model" | "effort">>;
+export type NewBotSettings = () => Promise<Pick<Bot, "harness" | "model" | "effort">>;
 
 /** The harness of the bot the owner last wrote to; while they have written to none, of the newest bot. */
 function lastUsed(dataRoot: string, db: Database): HarnessId | undefined {
@@ -27,12 +25,12 @@ export function createNewBotSettings(o: {
   db: Database;
   harnesses: HarnessDirectory;
 }): NewBotSettings {
-  return async (need) => {
-    const claudeOnly = need?.backgroundTasks === true;
+  return async () => {
     // The last used harness first; when it is ready no other is asked, or waited for.
-    const [first = "claude", ...others] = claudeOnly
-      ? (["claude"] as const)
-      : new Set([lastUsed(o.dataRoot, o.db) ?? "claude", ...HarnessId.options]);
+    const [first = "claude", ...others] = new Set([
+      lastUsed(o.dataRoot, o.db) ?? "claude",
+      ...HarnessId.options,
+    ]);
     let catalog = await o.harnesses.get(first);
     if (!catalog.available) {
       const asked = others.map((id) => o.harnesses.get(id));
@@ -44,9 +42,7 @@ export function createNewBotSettings(o: {
     const model = catalog.models.find((m) => m.id === catalog.defaultModel) ?? catalog.models[0];
     if (!catalog.available || !model)
       throw new NoHarness(
-        need?.backgroundTasks
-          ? "Background tasks need Claude, installed and signed in. Set it up in Settings, Models, then try again."
-          : "No agent is ready on this host, so a bot could not run. Set one up in Settings, Models, then try again.",
+        "No agent is ready on this host, so a bot could not run. Set one up in Settings, Models, then try again.",
       );
     return { harness: catalog.id, model: model.id, effort: model.defaultEffort ?? DEFAULT_EFFORT };
   };

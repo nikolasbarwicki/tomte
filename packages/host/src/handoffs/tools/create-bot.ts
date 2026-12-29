@@ -73,7 +73,7 @@ export function registerCreateBot(mcp: McpServer, ctx: BotsToolContext) {
           : undefined;
       const refused = full();
       if (refused) return refused;
-      const on = await ctx.newBotSettings(spec.chatMode);
+      const on = await ctx.newBotSettings();
       // Counted again: other calls can create a bot while this one waits.
       const filled = full();
       if (filled) return filled;

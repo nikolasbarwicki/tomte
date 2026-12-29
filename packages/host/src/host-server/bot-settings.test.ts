@@ -14,6 +14,7 @@ import {
   touchBot,
   userMemoryPath,
 } from "../bots/index.ts";
+import { startsTask } from "../testing/background-tasks.ts";
 import { defined } from "../testing/defined.ts";
 import { claudeIn, settledProviders } from "../testing/providers.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
@@ -217,18 +218,17 @@ describe("instructions", () => {
     );
   });
 
-  test("reach a background-tasks bot's front and its worker", async () => {
+  test("reach a background-tasks bot's front and its workers", async () => {
     await host.ui("/api/instructions/update", { text: "Always answer in Polish." });
     const id = host.createBot("Dev");
     setChatMode(host.dataRoot, id, "background_tasks");
-    host.loopScript({ steps: [] });
+    host.loopScript(startsTask("hello", { agent: "worker" }));
     await chatWith(id, "hello", 1);
-
-    const launch = defined(host.launches()[0], "launch");
-    expect(launch.appendSystemPrompt).toContain("Always answer in Polish.");
-    expect(defined(launch.agents?.worker, "worker agent").prompt).toContain(
-      "# The user's instructions for every bot\nAlways answer in Polish.",
-    );
+    await host.until(() => host.launches().length === 2);
+    for (const launch of host.launches())
+      expect(launch.appendSystemPrompt).toContain(
+        "# The user's instructions for every bot\nAlways answer in Polish.",
+      );
   });
 });
 

@@ -11,6 +11,10 @@ export interface LoopTask {
   effort?: string | undefined;
   /** What the task was asked to do, in one line. */
   goal: string;
+  /** The whole request the agent was given; absent for a task of a build that did not keep it. */
+  brief?: string | undefined;
+  /** The harness's own id of the task's session; absent until it has started one, and for a task that ran as a Claude Code subagent. */
+  nativeId?: string | undefined;
   status: TaskState;
   startedAt: number;
   updatedAt: number;
@@ -19,7 +23,7 @@ export interface LoopTask {
   after?: string | undefined;
 }
 
-/** What an agent reports through `record_progress`; the app attributes it to its task. */
+/** What an agent reports through `record_progress`. */
 export interface Progress {
   phase: string;
   finding: string | null;
@@ -58,6 +62,8 @@ type TaskRow = {
   model: string | null;
   effort: string | null;
   goal: string;
+  brief: string | null;
+  native_id: string | null;
   status: TaskState;
   started_at: number;
   updated_at: number;
@@ -67,12 +73,17 @@ type TaskRow = {
 
 type EventRow = { task_id: string; at: number; data: string };
 
+const COLUMNS =
+  "task_id, agent_type, model, effort, goal, brief, native_id, status, started_at, updated_at, ended_at, after_task";
+
 const task = (r: TaskRow): LoopTask => ({
   taskId: r.task_id,
   ...(r.agent_type !== null && { agentType: r.agent_type }),
   ...(r.model !== null && { model: r.model }),
   ...(r.effort !== null && { effort: r.effort }),
   goal: r.goal,
+  ...(r.brief !== null && { brief: r.brief }),
+  ...(r.native_id !== null && { nativeId: r.native_id }),
   status: r.status,
   startedAt: r.started_at,
   updatedAt: r.updated_at,
@@ -91,10 +102,8 @@ export interface SessionLog {
   /** Creates the task, or replaces everything but its start when it exists already; the row is what `status` says from now on. */
   putTask(t: Omit<LoopTask, "updatedAt">, now: number): void;
   getTask(taskId: string): LoopTask | undefined;
-  /** Forgets a task, as when a queue entry becomes the agent that runs it. */
-  removeTask(taskId: string): void;
-  /** Points the queued tasks that wait for `from` at `to`. */
-  retarget(from: string, to: string): void;
+  /** Keeps the harness's id of the task's session. */
+  setNativeId(taskId: string, nativeId: string): void;
   /** Every task of the session, oldest start first. */
   tasks(): LoopTask[];
   /** Moves a task to `status`; `endedAt` is set for a final one and cleared otherwise. */
@@ -114,17 +123,17 @@ export interface LoopStore {
   removeBot(botId: string): void;
 }
 
-/** Whether a task in this state is over, as opposed to queued, running or interrupted (which a steer can continue). */
+/** Whether a task in this state is over, as opposed to queued, running or interrupted (which an instruction can continue). */
 export const isFinal = (s: TaskState) => s === "done" || s === "failed" || s === "cancelled";
 
-/** SQLite access for `loop_tasks` and `loop_events` (`SCHEMA_V14`). */
+/** SQLite access for `loop_tasks` and `loop_events` (`SCHEMA_V14`, `SCHEMA_V35`). */
 export function createLoopStore(db: Database): LoopStore {
   return {
     session(botId, sessionId) {
       const getTask = (taskId: string) => {
         const r = db
           .query<TaskRow, [string, string, string]>(
-            `SELECT task_id, agent_type, model, effort, goal, status, started_at, updated_at, ended_at, after_task
+            `SELECT ${COLUMNS}
              FROM loop_tasks WHERE bot_id = ? AND session_id = ? AND task_id = ?`,
           )
           .get(botId, sessionId, taskId);
@@ -133,10 +142,11 @@ export function createLoopStore(db: Database): LoopStore {
       return {
         putTask(t, now) {
           db.query(
-            `INSERT INTO loop_tasks (bot_id, session_id, task_id, agent_type, model, effort, goal, status, started_at, updated_at, ended_at, after_task)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO loop_tasks (bot_id, session_id, ${COLUMNS})
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (bot_id, session_id, task_id) DO UPDATE SET
                agent_type = excluded.agent_type, model = excluded.model, effort = excluded.effort, goal = excluded.goal,
+               brief = excluded.brief, native_id = excluded.native_id,
                status = excluded.status, updated_at = excluded.updated_at, ended_at = excluded.ended_at,
                after_task = excluded.after_task`,
           ).run(
@@ -147,6 +157,8 @@ export function createLoopStore(db: Database): LoopStore {
             t.model ?? null,
             t.effort ?? null,
             t.goal,
+            t.brief ?? null,
+            t.nativeId ?? null,
             t.status,
             t.startedAt,
             now,
@@ -155,20 +167,15 @@ export function createLoopStore(db: Database): LoopStore {
           );
         },
         getTask,
-        removeTask(taskId) {
+        setNativeId(taskId, nativeId) {
           db.query(
-            "DELETE FROM loop_tasks WHERE bot_id = ? AND session_id = ? AND task_id = ?",
-          ).run(botId, sessionId, taskId);
-        },
-        retarget(from, to) {
-          db.query(
-            "UPDATE loop_tasks SET after_task = ? WHERE bot_id = ? AND session_id = ? AND after_task = ?",
-          ).run(to, botId, sessionId, from);
+            "UPDATE loop_tasks SET native_id = ? WHERE bot_id = ? AND session_id = ? AND task_id = ?",
+          ).run(nativeId, botId, sessionId, taskId);
         },
         tasks: () =>
           db
             .query<TaskRow, [string, string]>(
-              `SELECT task_id, agent_type, model, effort, goal, status, started_at, updated_at, ended_at, after_task
+              `SELECT ${COLUMNS}
                FROM loop_tasks WHERE bot_id = ? AND session_id = ? ORDER BY started_at, rowid`,
             )
             .all(botId, sessionId)

@@ -19,7 +19,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { inProcess, openMcpGateway } from "./mcp-gateway.ts";
 import { PI_GATE_ENV, PI_GATE_SOURCE } from "./pi-gate.ts";
 import { pi } from "./pi.ts";
-import type { CallDecision, HarnessSession, ToolCall, TurnEvent } from "./session.ts";
+import type { CallDecision, HarnessSession, ToolCall, SessionEvent } from "./session.ts";
 
 let dir: string;
 let home: string;
@@ -66,7 +66,7 @@ async function session(
   } = {},
 ) {
   const asked: ToolCall[] = [];
-  const events: TurnEvent[] = [];
+  const events: SessionEvent[] = [];
   const s = await pi.open(
     {
       path: cli,

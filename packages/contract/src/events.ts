@@ -165,6 +165,8 @@ export const ServerEvent = z.discriminatedUnion("type", [
     id: z.string(),
     tool: z.string(),
     question: z.string(),
+    /** The goal of the background task that asks. */
+    task: z.string().exactOptional(),
     message: z.string(),
     input: z.string(),
     actions: z.array(WaitAction),
@@ -229,7 +231,7 @@ export const ServerEvent = z.discriminatedUnion("type", [
   /**
    * A background task of a background-tasks bot was queued, started, resumed or ended; each event is the task's whole current state, so a
    * later one replaces an earlier one with the same `taskId`. `findings` are what its agent verified so far, newest last, and
-   * `after` is the task a queued task waits for. `queuedId` marks the start of a queued task: the row of that id is this task now.
+   * `after` is the task a queued task waits for.
    */
   z.object({
     type: z.literal("task"),
@@ -243,9 +245,8 @@ export const ServerEvent = z.discriminatedUnion("type", [
     endedAt: z.number().exactOptional(),
     after: z.string().exactOptional(),
     findings: z.array(z.string()).exactOptional(),
-    queuedId: z.string().exactOptional(),
   }),
-  /** The live status line of a running task, from the agent's progress summaries; ephemeral, so it is never in the replayed history. An empty `text` clears the line. */
+  /** The live status line of a running task; ephemeral, so it is never in the replayed history. An empty `text` clears the line. */
   z.object({ type: z.literal("task_status"), taskId: z.string(), text: z.string() }),
   /**
    * The subscription's rate limit as Claude Code last reported it for one window, shown beside the context meter of a background-tasks

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { EventAccess } from "@tomte/contract/api";
 
 import { migrate } from "../platform/db.ts";
+import { rewind } from "../platform/old-database.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
 import { watchEvents } from "../testing/watch-events.ts";
 
@@ -153,7 +154,7 @@ describe("the external events table", () => {
     );
     insert.run("e1", "k1", "question", "first", "body", '["Yes"]', "open");
     insert.run("e2", "k2", "progress", "second", null, null, "info");
-    db.run("PRAGMA user_version = 11");
+    rewind(db, 11);
     expect(() => insert.run("e3", "k3", "blocked", "third", null, null, "open")).toThrow();
 
     migrate(db);
@@ -191,7 +192,7 @@ describe("the external events table", () => {
     db.run(
       "INSERT INTO external_events (id, bot_id, key, source_id, kind, title, received_at, state, question_id, reply, relay_state, relay_attempts) VALUES ('e1', 'a', 'k1', 's', 'question', 'first', 1, 'acted', 'Q-1', '{\"kind\":\"herdr\",\"agent\":\"coord\"}', 'relayed', 1)",
     );
-    db.run("PRAGMA user_version = 18");
+    rewind(db, 18);
 
     migrate(db);
 

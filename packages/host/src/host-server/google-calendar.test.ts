@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 // Google Calendar on a whole host: Connect through the HTTP routes against a loopback fake Google, then the fake Claude CLI calls the
 // in-process `google-calendar` server the way the real CLI does (a permission request, then the MCP call).
 import { setChatMode } from "../bots/index.ts";
+import { startsTask, taskDoes } from "../testing/background-tasks.ts";
 import { connectGoogle, googleCall } from "../testing/connect-google.ts";
 import { defined } from "../testing/defined.ts";
 import { fakeGoogle, type FakeGoogle } from "../testing/fake-google.ts";
@@ -59,14 +60,15 @@ const card = async () =>
 
 const connectCalendar = () => connectGoogle(host, google, SERVER);
 
-const calling = (tool: string, args: Record<string, unknown>, agent?: string) =>
-  googleCall(SERVER, tool, args, agent);
+const calling = (tool: string, args: Record<string, unknown>) => googleCall(SERVER, tool, args);
 
 async function send(text: string, step: Record<string, unknown>, mode?: "background_tasks") {
   const id = host.createBot("Calendar", "Keeps the owner's calendar");
   if (mode) setChatMode(host.dataRoot, id, mode);
   expect((await host.ui("/api/open", { id, botId: id })).status).toBe(200);
-  host.loopScript({ steps: [step, { result: "Done." }] });
+  // In a background-tasks chat it is a task's worker that has the calendar.
+  if (mode) host.loopScript(startsTask(text, { agent: "worker" }), taskDoes(text, [step]));
+  else host.loopScript({ steps: [step, { result: "Done." }] });
   expect((await host.ui("/api/send", { text })).status).toBe(200);
   return id;
 }
@@ -76,21 +78,24 @@ for (const mode of [undefined, "background_tasks"] as const)
     await connectCalendar();
     const id = await send(
       "what is on tomorrow?",
-      calling("list_events", { calendarId: "primary" }, mode && "agent-1"),
+      calling("list_events", { calendarId: "primary" }),
       mode,
     );
-    await host.until(() => host.loopCalls().length === 1);
+    const read = () => host.loopCalls().find((c) => c.tool === "list_events");
+    await host.until(() => read() !== undefined);
     await host.until(() => !host.server.isWorking(id));
 
     expect(host.permissionResults()[0]?.response?.behavior).toBe("allow");
-    const text = defined(host.loopCalls()[0]?.result?.content[0]).text;
+    const text = defined(read()?.result?.content[0]).text;
     expect(text).toMatch(/^<<<GOOGLE_CONTENT nonce=[0-9a-f]{16} source=google-calendar>>>/);
     expect(text).toContain(SECRET_SUMMARY);
     expect(google.toolCalls().at(-1)).toMatchObject({ authorized: true, status: 200 });
 
-    const launch = defined(host.launches()[0]);
-    expect(Object.keys(launch.mcpServers)).not.toContain(SERVER);
-    expect(JSON.stringify(launch)).not.toContain("ya29");
+    expect(host.launches()).toHaveLength(mode ? 2 : 1);
+    for (const launch of host.launches()) {
+      expect(Object.keys(launch.mcpServers)).not.toContain(SERVER);
+      expect(JSON.stringify(launch)).not.toContain("ya29");
+    }
 
     expect(logged.filter((l) => l.startsWith("[google]"))).toEqual([
       "[google] google-calendar list_calendars -> ok",

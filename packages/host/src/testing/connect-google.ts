@@ -43,12 +43,10 @@ export const googleCall = (
   service: GoogleService,
   tool: string,
   args: Record<string, unknown>,
-  agent?: string,
 ) => ({
   canUseTool: {
     tool_name: `mcp__${service}__${tool}`,
     input: args,
-    ...(agent !== undefined && { agent_id: agent }),
     ifAllowed: [{ mcp: { server: service, tool, args } }],
   },
 });

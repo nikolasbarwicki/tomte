@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { ChannelLinkCodeResponse } from "@tomte/contract/api";
 
 import { allowTool, setChatMode } from "../bots/index.ts";
+import { startsTask, taskDoes } from "../testing/background-tasks.ts";
 import { connectGoogle, googleCall } from "../testing/connect-google.ts";
 import { defined } from "../testing/defined.ts";
 import { fakeGoogle, type FakeGoogle } from "../testing/fake-google.ts";
@@ -658,58 +659,18 @@ describe("a routine's send", () => {
 });
 
 test("a background task's send asks with a card naming the task, and Allow sends once", async () => {
-  const TASK = {
-    subagent_type: "worker",
-    description: "reply to Anna",
-    prompt: "Reply to Anna.",
-    run_in_background: true,
-  };
   const bot = await openChat("background_tasks");
   allowTool(host.db, bot, "mcp__gmail__reply", Date.now());
-  host.loopScript({
-    match: "answer Anna",
-    steps: [
-      { text: "On it." },
-      {
-        emit: {
-          type: "assistant",
-          message: {
-            id: "msg_agent",
-            type: "message",
-            role: "assistant",
-            model: "fake",
-            content: [{ type: "tool_use", id: "tu-agent", name: "Agent", input: TASK }],
-            stop_reason: "tool_use",
-            usage: { input_tokens: 1, output_tokens: 1 },
-          },
-          parent_tool_use_id: null,
-        },
-      },
-      {
-        hook: "PreToolUse",
-        tool_use_id: "tu-agent",
-        input: { tool_name: "Agent", tool_input: TASK, tool_use_id: "tu-agent" },
-      },
-      {
-        emit: {
-          type: "system",
-          subtype: "task_started",
-          task_id: "agent-1",
-          tool_use_id: "tu-agent",
-          description: TASK.description,
-          subagent_type: "worker",
-        },
-      },
-      { result: "On it." },
-      googleCall("gmail", "reply", REPLY, "agent-1"),
-    ],
-  });
-  expect((await host.ui("/api/send", { text: "answer Anna" })).status).toBe(200);
+  host.loopScript(
+    startsTask("reply to Anna", { agent: "worker" }),
+    taskDoes("reply to Anna", [googleCall("gmail", "reply", REPLY)]),
+  );
+  expect((await host.ui("/api/send", { text: "reply to Anna" })).status).toBe(200);
   const c = await card("approve");
   expect(c.reason).toContain("reply to Anna");
   expect(c.actions.map((a) => a.id)).toEqual(["allow", "deny"]);
   expect(sent()).toEqual([]);
   await allow("approve");
-  await toolResult();
+  await host.until(() => sent().length > 0);
   expect(sent()).toEqual([{ tool: "reply", args: REPLY }]);
 });

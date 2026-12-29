@@ -2,16 +2,17 @@
 //   bun scripts/smoke-loop-ui.ts              (CHROME_PATH names a Chrome/Chromium binary; macOS's Google Chrome by default)
 // Same harness as the other smokes: a temporary web build served by the whole-host test harness (in-memory database and secrets,
 // temporary data root, `TOMTE_ASK_APPROVAL` on) driven by headless Chrome in a fresh profile. The "model" is the fake Claude
-// CLI running the `loop.json` script written below, which stands in for the front's long-lived query: it streams the front's
-// text, starts and ends background agents, records findings through the host's own hooks and in-process MCP server, steers and
-// stops them, queues a task and asks the host for an agent's tool approval. No real model, OS notification or keychain is touched.
+// CLI running the `loop.json` script written below, once for the front's session and once for each task's: the front's streams
+// text and starts, steers, stops and queues tasks with the host's tools; a task's records findings and asks the host for a tool
+// approval. No real model, OS notification or keychain is touched.
 // Covers: the chat-mode toggle and its confirm dialog; a switch back refused (409) while a task runs; two messages a second
 // apart, neither queued, the composer enabled and the presence line typing; a task with a moving status line, a finding, a second
 // task, a steer, a cancel and a queued task that starts when its blocker ends; the report posted once as the bot's message with
 // the task in its tooltip, kept by a page reload and by a rebuilt chat, with no `<work_state>` in sight; a worker's approval card
-// while the front still answers, and the agent going on once it is allowed; the rate-limit indicator beside the context meter.
+// while the front still answers, and the worker going on once it is allowed; the rate-limit indicator beside the context meter.
 // Exits non-zero on the first failed check.
 import { currentSession, getBot } from "../packages/host/src/bots/index.ts";
+import { calls, taskDoes } from "../packages/host/src/testing/background-tasks.ts";
 import { writeSession, type SessionLine } from "../packages/host/src/testing/session-file.ts";
 import { recordRequests, startSmoke } from "./smoke-kit.ts";
 
@@ -23,97 +24,7 @@ const startedAt = Date.now();
 const botId = host.createBot("Loop");
 const other = host.createBot("Plain");
 
-// What the fake CLI emits, in the shapes the real CLI's SDK messages and hooks have.
-const usage = { input_tokens: 1, output_tokens: 1 };
-const toolUse = (id: string, name: string, input: Record<string, unknown>) => ({
-  emit: {
-    type: "assistant",
-    message: {
-      id: `msg_${id}`,
-      type: "message",
-      role: "assistant",
-      model: "fake",
-      content: [{ type: "tool_use", id, name, input }],
-      stop_reason: "tool_use",
-      usage,
-    },
-    parent_tool_use_id: null,
-  },
-});
-const preToolUse = (id: string, name: string, input: Record<string, unknown>) => ({
-  hook: "PreToolUse",
-  tool_use_id: id,
-  input: { tool_name: name, tool_input: input, tool_use_id: id },
-});
-const agentCall = (agent: string, description: string) => ({
-  subagent_type: agent,
-  description,
-  prompt: `Do this: ${description}`,
-  run_in_background: true,
-});
-const taskStarted = (taskId: string, toolUseId: string, description: string, agent: string) => ({
-  emit: {
-    type: "system",
-    subtype: "task_started",
-    task_id: taskId,
-    tool_use_id: toolUseId,
-    description,
-    subagent_type: agent,
-  },
-});
-const taskProgress = (taskId: string, description: string, summary: string) => ({
-  emit: {
-    type: "system",
-    subtype: "task_progress",
-    task_id: taskId,
-    description,
-    summary,
-    usage: { total_tokens: 1, tool_uses: 1, duration_ms: 1 },
-  },
-});
-/** The front starts a background agent and its turn ends; `after` is what the agent does next. */
-const startsAgent = (
-  match: string,
-  agent: string,
-  toolUseId: string,
-  taskId: string,
-  description: string,
-  reply: string,
-  after: Record<string, unknown>[] = [],
-) => ({
-  match,
-  steps: [
-    { text: reply },
-    toolUse(toolUseId, "Agent", agentCall(agent, description)),
-    preToolUse(toolUseId, "Agent", agentCall(agent, description)),
-    taskStarted(taskId, toolUseId, description, agent),
-    { result: reply },
-    ...after,
-  ],
-});
-/** An agent's last words and the CLI's notification that it ended: the two signals the host posts a report from. */
-const ends = (taskId: string, agent: string, report: string) => [
-  {
-    hook: "SubagentStop",
-    input: {
-      agent_id: taskId,
-      agent_type: agent,
-      agent_transcript_path: "",
-      stop_hook_active: false,
-      last_assistant_message: report,
-    },
-  },
-  {
-    emit: {
-      type: "system",
-      subtype: "task_notification",
-      task_id: taskId,
-      status: "completed",
-      output_file: "",
-      summary: "done",
-    },
-  },
-];
+// What the fake CLI does.
 const rateLimit = (info: Record<string, unknown>) => ({
   emit: { type: "rate_limit_event", rate_limit_info: info },
 });
@@ -122,8 +33,8 @@ const ZEBRA_REPORT = "Every zebra has its own stripe pattern, like a fingerprint
 const COMPARE_REPORT = "Zebras are striped, quaggas only half so.";
 const INVOICE_REPORT = "Sorted the invoices into one folder per month.";
 const FINDING = { phase: "Stripes", finding: "No two zebras share a pattern.", next: "Check why." };
-const QUEUE = { goal: "compare zebras and quaggas", agent: "researcher", after: "agent-1" };
-const COMPARE_CALL = { ...agentCall("researcher", QUEUE.goal), name: "{queued}" };
+const COMPARE = "compare zebras and quaggas";
+const doing = (phase: string) => calls("record_progress", { phase, finding: null, next: "Go on." });
 const RESETS_IN_SECONDS = 2 * 3600 + 30;
 const REPLIES = {
   "first message": "Looking at your first message.",
@@ -137,7 +48,14 @@ const REPLIES = {
   "status check": "Still on the invoices.",
 } as const;
 
-// One script per message the page sends, in no particular order: a message takes the first unused script it contains the match of.
+const STEER = "Focus on the pricing.";
+/** The front says its reply to a message and makes one call. */
+const frontDoes = (match: keyof typeof REPLIES, tool: string, args: Record<string, unknown>) => ({
+  match,
+  steps: [{ text: REPLIES[match] }, calls(tool, args), { result: REPLIES[match] }],
+});
+
+// One script per message the page sends, and per brief a task gets, in no particular order: a message takes the first unused script it contains the match of.
 host.loopScript(
   {
     match: "first message",
@@ -159,105 +77,56 @@ host.loopScript(
     match: "second message",
     steps: [{ text: REPLIES["second message"] }, { result: REPLIES["second message"] }],
   },
-  startsAgent(
+  frontDoes("research Zebra", "start_task", {
+    goal: "research Zebra",
+    brief: "BRIEF(research Zebra)",
+    agent: "researcher",
+  }),
+  taskDoes(
     "research Zebra",
-    "researcher",
-    "tu-zebra",
-    "agent-1",
-    "research Zebra",
-    REPLIES["research Zebra"],
     [
-      taskProgress("agent-1", "research Zebra", "Searching zebra sources"),
-      {
-        hook: "PreToolUse",
-        tool_use_id: "tu-rp",
-        input: {
-          tool_name: "mcp__loop__record_progress",
-          tool_input: FINDING,
-          tool_use_id: "tu-rp",
-          agent_id: "agent-1",
-        },
-      },
-      { mcp: { server: "loop", tool: "record_progress", args: FINDING } },
+      calls("record_progress", FINDING),
+      doing("Searching zebra sources"),
       { waitFor: "zebra-2" },
-      taskProgress("agent-1", "research Zebra", "Reading the zebra report"),
+      doing("Reading the zebra report"),
       { waitFor: "end-zebra" },
-      ...ends("agent-1", "researcher", ZEBRA_REPORT),
+    ],
+    "Half of the zebras.",
+  ),
+  frontDoes("research Quagga", "start_task", {
+    goal: "research Quagga",
+    brief: "BRIEF(research Quagga)",
+    agent: "researcher",
+  }),
+  taskDoes("research Quagga", [doing("Checking quagga habitats"), { waitFor: "never" }]),
+  frontDoes("focus Zebra", "steer_task", { id: "{task}", instruction: STEER }),
+  // What the zebra task is told once its turn is over.
+  { match: STEER, steps: [{ result: ZEBRA_REPORT }] },
+  {
+    match: "<task-ended",
+    steps: [
       { text: "That's the zebra research done." },
       { result: "That's the zebra research done." },
     ],
-  ),
-  startsAgent(
-    "research Quagga",
-    "researcher",
-    "tu-quagga",
-    "agent-2",
-    "research Quagga",
-    REPLIES["research Quagga"],
-    [taskProgress("agent-2", "research Quagga", "Checking quagga habitats")],
-  ),
-  {
-    match: "focus Zebra",
-    steps: [
-      { text: REPLIES["focus Zebra"] },
-      toolUse("tu-steer", "SendMessage", { to: "agent-1", message: "Focus on the pricing." }),
-      preToolUse("tu-steer", "SendMessage", { to: "agent-1", message: "Focus on the pricing." }),
-      { result: REPLIES["focus Zebra"] },
-    ],
   },
-  {
-    match: "drop Quagga",
-    steps: [
-      { text: REPLIES["drop Quagga"] },
-      toolUse("tu-stop", "TaskStop", { task_id: "agent-2" }),
-      preToolUse("tu-stop", "TaskStop", { task_id: "agent-2" }),
-      {
-        emit: {
-          type: "system",
-          subtype: "task_notification",
-          task_id: "agent-2",
-          status: "stopped",
-          output_file: "",
-          summary: "Stopped",
-        },
-      },
-      { result: REPLIES["drop Quagga"] },
-    ],
-  },
-  {
-    match: "after Zebra ends",
-    steps: [
-      { text: REPLIES["after Zebra ends"] },
-      toolUse("tu-queue", "mcp__loop__queue_task", QUEUE),
-      { mcp: { server: "loop", tool: "queue_task", args: QUEUE } },
-      { result: REPLIES["after Zebra ends"] },
-    ],
-  },
-  {
-    // The app's request to start the queued task, which the front answers with an Agent call that names the queue id.
-    match: "Start queued task",
-    steps: [
-      toolUse("tu-compare", "Agent", COMPARE_CALL),
-      preToolUse("tu-compare", "Agent", COMPARE_CALL),
-      taskStarted("agent-3", "tu-compare", QUEUE.goal, "researcher"),
-      { result: "" },
-      taskProgress("agent-3", QUEUE.goal, "Comparing the two"),
-      { waitFor: "end-compare" },
-      ...ends("agent-3", "researcher", COMPARE_REPORT),
-    ],
-  },
-  startsAgent(
+  frontDoes("drop Quagga", "stop_task", { id: "{task1}" }),
+  frontDoes("after Zebra ends", "queue_task", {
+    goal: COMPARE,
+    brief: `BRIEF(${COMPARE})`,
+    agent: "researcher",
+    after: "{task}",
+  }),
+  taskDoes(COMPARE, [doing("Comparing the two"), { waitFor: "end-compare" }], COMPARE_REPORT),
+  frontDoes("tidy the invoices", "start_task", {
+    goal: "tidy the invoices",
+    brief: "BRIEF(tidy the invoices)",
+    agent: "worker",
+  }),
+  taskDoes(
     "tidy the invoices",
-    "worker",
-    "tu-worker",
-    "agent-4",
-    "tidy the invoices",
-    REPLIES["tidy the invoices"],
-    [
-      // The worker's shell needs the user's say-so: the host asks, and the agent waits for the answer.
-      { canUseTool: { tool_name: "Bash", input: { command: "ls invoices" }, agent_id: "agent-4" } },
-      ...ends("agent-4", "worker", INVOICE_REPORT),
-    ],
+    // The worker's shell needs the user's say-so: the host asks, and the worker waits for the answer.
+    [{ canUseTool: { tool_name: "Bash", input: { command: "ls invoices" } } }],
+    INVOICE_REPORT,
   ),
   {
     match: "status check",
@@ -276,7 +145,9 @@ const needsBackgroundTasks = page.getByTestId("tasks-need-background-tasks");
 const noTasksYet = page.getByText("No tasks yet", { exact: true });
 const limits = page.getByTestId("rate-limits");
 const presenceLine = (text: string) => page.getByRole("status").filter({ hasText: text });
-const task = (id: string) => page.locator(`[data-task="${id}"]`);
+/** The task in the panel, by its goal: another task's row may name it as what it waits for. */
+const task = (goal: string) =>
+  page.locator("[data-task]").filter({ has: page.getByText(goal, { exact: true }) });
 // The sidebar also quotes each bot's last message, so what the transcript shows is looked up in its own region.
 const transcript = page.getByRole("region", { name: "Messages" });
 const said = (text: string) => transcript.getByText(text, { exact: true });
@@ -373,6 +244,7 @@ try {
   check(await box.isEditable(), "the composer stays enabled while the front is typing");
   const second = await say("second message");
   check(second.json?.outcome === "sent", "the second message is sent, not queued");
+  host.allow("first-done");
   await said(REPLIES["second message"]).waitFor();
   check(
     sends.every((s) => s.json?.queued === undefined && s.json?.outcome === "sent"),
@@ -383,7 +255,6 @@ try {
       (await page.getByText("second message", { exact: true }).count()) === 1,
     "both messages show as sent in the transcript",
   );
-  host.allow("first-done");
   await presenceLine("typing").waitFor({ state: "detached" });
   check(await box.isEditable(), "the composer is enabled after the turns end");
 
@@ -408,17 +279,17 @@ try {
   await openSection("Tasks");
   await say("research Zebra");
   await said(REPLIES["research Zebra"]).waitFor();
-  await task("agent-1").getByText("research Zebra").waitFor();
-  await task("agent-1").getByText("Searching zebra sources").waitFor();
+  await task("research Zebra").getByText("research Zebra").waitFor();
+  await task("research Zebra").getByText("Searching zebra sources").waitFor();
   check(true, "the Tasks section shows the task running with its status line");
-  await task("agent-1").getByLabel("Findings").getByText(FINDING.finding).waitFor();
+  await task("research Zebra").getByLabel("Findings").getByText(FINDING.finding).waitFor();
   check(true, "the finding is listed under the task");
   check(
     await presenceLine("Loop is working").isVisible(),
     "the presence line says working while the agent runs",
   );
   host.allow("zebra-2");
-  await task("agent-1").getByText("Reading the zebra report").waitFor();
+  await task("research Zebra").getByText("Reading the zebra report").waitFor();
   check(
     (await transcript.getByText("Working on:").count()) === 0 &&
       (await presenceLine("Loop is working on 1 task").isVisible()),
@@ -438,7 +309,7 @@ try {
 
   console.log("a second task, a steer and a cancel");
   await say("research Quagga");
-  await task("agent-2").getByText("Checking quagga habitats").waitFor();
+  await task("research Quagga").getByText("Checking quagga habitats").waitFor();
   check(
     (await page.locator('[data-task][data-state="running"]').count()) === 2,
     "two tasks run in parallel",
@@ -446,18 +317,18 @@ try {
   await say("focus Zebra on pricing");
   await said(REPLIES["focus Zebra"]).waitFor();
   await say("drop Quagga");
-  await task("agent-2").and(page.locator('[data-state="cancelled"]')).waitFor();
+  await task("research Quagga").and(page.locator('[data-state="cancelled"]')).waitFor();
   check(
-    (await task("agent-2").innerText()).includes("Stopped"),
+    (await task("research Quagga").innerText()).includes("Stopped"),
     "the cancelled task moves to Recent as stopped",
   );
-  const records = host.messageRecords(sessionId);
+  const records = host.messagesOf(sessionId);
   check(
-    records.at(-1)?.text.includes("instructions sent so far: 1") === true,
+    records.at(-1)?.includes("instructions sent so far: 1") === true,
     "the front's next work state counts the steer",
   );
   check(
-    records.at(-1)?.text.includes(FINDING.finding) === true,
+    records.at(-1)?.includes(FINDING.finding) === true,
     "the front's work state carries the finding",
   );
 
@@ -473,13 +344,9 @@ try {
   const queued = page.locator('[data-task][data-state="queued"]');
   await queued.waitFor();
   check(
-    (await queued.innerText()).includes(QUEUE.goal) &&
+    (await queued.innerText()).includes(COMPARE) &&
       (await queued.innerText()).includes("research Zebra"),
     "the queued task waits for the zebra task",
-  );
-  check(
-    !host.messageRecords(sessionId).some((m) => m.text.startsWith("Start queued task")),
-    "nothing is asked of the front while the blocker runs",
   );
   await smoke.shot("tasks");
 
@@ -489,23 +356,13 @@ try {
   await said("That's the zebra research done.").waitFor();
   check((await shown(ZEBRA_REPORT)) === 1, "the report is posted once");
   await page.mouse.move(700, 450);
-  await task("agent-1").and(page.locator('[data-state="done"]')).waitFor();
-  const dispatches = () =>
-    host.messageRecords(sessionId).filter((m) => m.text.startsWith("Start queued task"));
-  await host.until(() => dispatches().length > 0);
-  const dispatch = dispatches()[0];
-  check(
-    dispatch?.isSynthetic === true &&
-      dispatch.text.startsWith(`Start queued task q-`) &&
-      dispatch.text.includes(`(agent: researcher): ${QUEUE.goal}`),
-    "the front is asked, by a message the app wrote, to start the queued task when its blocker ends",
-  );
-  await task("agent-3").and(page.locator('[data-state="running"]')).waitFor();
-  check((await queued.count()) === 0, "the queued task started and left the queue");
+  await task("research Zebra").and(page.locator('[data-state="done"]')).waitFor();
+  await task(COMPARE).and(page.locator('[data-state="running"]')).waitFor();
+  check((await queued.count()) === 0, "the queued task started by itself and left the queue");
   host.allow("end-compare");
   await said(COMPARE_REPORT).waitFor();
   check((await shown(COMPARE_REPORT)) === 1, "the queued task's report is posted once");
-  await task("agent-3").and(page.locator('[data-state="done"]')).waitFor();
+  await task(COMPARE).and(page.locator('[data-state="done"]')).waitFor();
 
   console.log("a worker's approval");
   await say("tidy the invoices");
@@ -525,28 +382,23 @@ try {
   );
   await page.getByRole("button", { name: "Allow", exact: true }).click();
   await said(INVOICE_REPORT).waitFor();
-  const permission = host.permissionResults()[0];
   check(
-    permission?.tool_name === "Bash" &&
-      permission.agent_id === "agent-4" &&
-      permission.response?.behavior === "allow",
+    host.permissionResults()[0]?.response?.behavior === "allow",
     "the worker went on once the user allowed it",
   );
-  await task("agent-4").and(page.locator('[data-state="done"]')).waitFor();
+  await task("tidy the invoices").and(page.locator('[data-state="done"]')).waitFor();
   await waitIdle();
 
   console.log("a page reload and a rebuilt chat");
   // The fake CLI writes no session file, so the file the real one would have written: what the front was sent (work state and all) and said.
-  const lines: SessionLine[] = host.messageRecords(sessionId).flatMap((m, i): SessionLine[] => {
-    const key = (Object.keys(REPLIES) as (keyof typeof REPLIES)[]).find((k) =>
-      m.text.startsWith(k),
-    );
+  const lines: SessionLine[] = host.messagesOf(sessionId).flatMap((text, i): SessionLine[] => {
+    const key = (Object.keys(REPLIES) as (keyof typeof REPLIES)[]).find((k) => text.startsWith(k));
     return [
       {
         role: "user",
-        text: m.text,
+        text,
         at: startedAt + i * 2000,
-        extra: { origin: m.origin ?? { kind: "task-notification" } },
+        extra: { origin: { kind: "human" } },
       },
       ...(key
         ? [{ role: "assistant" as const, text: REPLIES[key], at: startedAt + i * 2000 + 1 }]
@@ -593,16 +445,15 @@ try {
     check((await shown(typed)) === times, `"${typed}" is shown as typed in the rebuilt chat`);
   await said(REPLIES["first message"]).waitFor();
   check(
-    (await said("Start queued task").count()) === 0 &&
-      !(await page.locator("body").innerText()).includes("Start queued task"),
+    !(await page.locator("body").innerText()).includes("task-ended"),
     "the app's own messages are not shown",
   );
   await openSection("Tasks");
   for (const [id, state] of [
-    ["agent-1", "done"],
-    ["agent-2", "cancelled"],
-    ["agent-3", "done"],
-    ["agent-4", "done"],
+    ["research Zebra", "done"],
+    ["research Quagga", "cancelled"],
+    [COMPARE, "done"],
+    ["tidy the invoices", "done"],
   ] as const)
     await task(id)
       .and(page.locator(`[data-state="${state}"]`))

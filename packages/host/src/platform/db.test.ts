@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DatabaseTooNew, migrate, openDb, SCHEMA_VERSION, snapshotDatabase } from "./db.ts";
+import { rewind } from "./old-database.ts";
 import { memorySecrets } from "./secrets.ts";
 
 let root: string;
@@ -72,7 +73,7 @@ test("a database at the latest version opens as it is", async () => {
 test("a database below the latest version migrates up to it, and a new one starts from nothing", async () => {
   const old = migrate(new Database(join(root, "tomte.db"), { create: true }));
   old.run("DROP TABLE chat_origins");
-  old.run("PRAGMA user_version = 28");
+  rewind(old, 28);
   old.close();
 
   const db = await openDb(root, memorySecrets());
@@ -99,7 +100,7 @@ test("V32 lets human_waits hold Google confirmations and keeps its rows, rowids,
   db.run("DROP TABLE human_waits");
   db.run(table!.sql.replace(",'google_confirmation'", ""));
   for (const i of indexes) db.run(i.sql);
-  db.run("PRAGMA user_version = 31");
+  rewind(db, 31);
   const insert = (rowid: number, kind: string) =>
     db
       .query(
@@ -126,7 +127,7 @@ test("V32 lets human_waits hold Google confirmations and keeps its rows, rowids,
   expect(() => insert(11, "other")).toThrow();
 
   const after = rows();
-  db.run("PRAGMA user_version = 31");
+  rewind(db, 31);
   migrate(db);
   expect(rows()).toEqual(after);
   expect(schema()).toEqual(migrated);

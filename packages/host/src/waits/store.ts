@@ -17,10 +17,16 @@ const GoogleConfirmation = z.object({
   message: z.string(),
   question: z.string(),
   requestState: z.string(),
+  /** The goal of the background task that calls. */
+  task: z.string().optional(),
+  taskId: z.string().optional(),
 });
 export type GoogleConfirmation = z.infer<typeof GoogleConfirmation>;
 
-/** What each kind stores about its request: enough to show the card, word the bot's message and carry out the effect after a restart. */
+/**
+ * What each kind stores about its request: enough to show the card, word the bot's message and carry out the effect after a restart.
+ * `taskId` is the background task that asked, which hears the answer when its call is gone.
+ */
 export interface WaitPayloads {
   /** `canonical` is `canonicalInput(input)`, which an `allow` is later matched against. */
   tool_approval: {
@@ -28,10 +34,17 @@ export interface WaitPayloads {
     input: Record<string, unknown>;
     canonical: string;
     reason: string;
+    taskId?: string | undefined;
   };
   google_confirmation: GoogleConfirmation;
   /** `eventId` is the external event the question is about; a linked question ends with its turn, unless `parked`: the bot was told that the answer comes later as a message. */
-  question: { question: string; options?: string[]; eventId?: string; parked?: true };
+  question: {
+    question: string;
+    options?: string[];
+    eventId?: string;
+    parked?: true;
+    taskId?: string | undefined;
+  };
   takeover: { reason: string };
 }
 

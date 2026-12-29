@@ -47,4 +47,4 @@ run fd-gateway --fd-kind pipe
 
 ## Results
 
-The latest recorded run is in `.scratch/client-host-split/spec.md` (Implementation reconciliation, ticket 15). Run it again when the managed CLI version in `harness/cli.ts` changes, and before relying on a descriptor for a credential.
+The latest recorded run is in `.scratch/client-host-split/spec.md` (Implementation reconciliation, ticket 15). Run it again when a new Claude CLI release may change it (the managed copy follows npm's `latest`), and before relying on a descriptor for a credential.

@@ -711,7 +711,6 @@ export const pi: HarnessAdapter & { id: "pi" } = {
   name: NAME,
   vendor: "Earendil Works",
   traits: {
-    backgroundTasks: false,
     confinesShell: false,
     mcpCallLimitMs: null,
     denial: "continues",

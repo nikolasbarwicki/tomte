@@ -9,6 +9,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 
 import { setChatMode } from "../bots/index.ts";
+import { calls, frontHeard, startsTask, taskDoes } from "../testing/background-tasks.ts";
 import { defined } from "../testing/defined.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
 import { watchEvents, type EventsWatch } from "../testing/watch-events.ts";
@@ -264,7 +265,7 @@ describe.each([
 });
 
 describe("a background-tasks bot's front while a routine run is parked", () => {
-  test("keeps answering, and a question it asks does not belong to the run", async () => {
+  test("keeps answering, and a question one of its tasks asks does not belong to the run", async () => {
     const { botId, routineId } = await setup(true);
     const page = await watch();
     host.askOnMessage("Which list?");
@@ -274,24 +275,28 @@ describe("a background-tasks bot's front while a routine run is parked", () => {
     await host.until(() => page.asks().length === 1);
     const runAsk = page.asks()[0]!.id;
 
-    // The composer is not blocked by the parked run, and the front's own question is an attended one.
-    host.askOnMessage("Front question?");
+    // The composer is not blocked by the parked run, and the task's own question is an attended one.
+    host.stopAsking();
+    host.loopScript(
+      startsTask("status?", { agent: "worker" }),
+      taskDoes("status?", [calls("ask_user", { question: "Task question?" }, "host")]),
+    );
     expect((await host.ui("/api/send", { text: "status?" })).status).toBe(200);
     await host.until(() => page.asks().length === 2);
-    const frontAsk = page.asks()[1]!.id;
+    const taskAsk = page.asks()[1]!.id;
     expect(host.messagesOf(botId)).toHaveLength(1);
     expect(host.messagesOf(botId)[0]).toContain("status?");
 
-    expect((await answer(frontAsk, "whatever")).status).toBe(200);
+    expect((await answer(taskAsk, "whatever")).status).toBe(200);
     await Bun.sleep(150);
     expect((await latest(routineId))?.status).toBe("waiting");
     expect(host.messagesOf(session)).toHaveLength(1);
 
-    host.stopAsking();
     expect((await answer(runAsk, "List A")).status).toBe(200);
     await untilRun(routineId, "succeeded");
     expect(resultMessages(session)).toHaveLength(1);
-    expect(host.messagesOf(botId)).toHaveLength(1);
+    // The front has heard of its own task only.
+    expect(frontHeard(host, botId)).toEqual(["status?", expect.stringContaining("<task-ended")]);
   });
 });
 

@@ -9,6 +9,7 @@ import { GoogleService } from "@tomte/contract/events";
 // A database of the release in which the Claude CLI called all five of Google's servers (schema 29), opened by this one: only Gmail needs
 // a new sign-in. What Gmail's own steps do in detail is in `gmail-cutover.test.ts`.
 import { migrate, openDb } from "../platform/db.ts";
+import { rewind } from "../platform/old-database.ts";
 import { memorySecrets, secretName } from "../platform/secrets.ts";
 import { defined } from "../testing/defined.ts";
 import { fakeGoogle, type FakeGoogle } from "../testing/fake-google.ts";
@@ -90,7 +91,7 @@ function oldDatabase(row: { enabled: number; state: string; error: string | null
       );
   }
   for (const rule of RULES) db.query("INSERT INTO tool_allowances VALUES ('bot', ?, 1)").run(rule);
-  db.run(`PRAGMA user_version = ${FROM}`);
+  rewind(db, FROM);
   db.close();
 }
 
@@ -173,7 +174,7 @@ test("five connected services keep four sign-ins, every policy and rule, and nee
   expect((await first.integrations.finishOAuth(x.state, { code: x.code })).state).toBe("connected");
   const gmailSignIn = secrets.entries.get(secretName(idOf("gmail")));
   const policies = first.policies();
-  first.db.run(`PRAGMA user_version = ${FROM}`);
+  rewind(first.db, FROM);
   first.db.close();
 
   const second = await open(secrets);

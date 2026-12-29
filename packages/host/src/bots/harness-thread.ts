@@ -11,6 +11,7 @@ import {
   type HarnessTraits,
   type HostServerLease,
   type McpGatewayOptions,
+  type SessionEvent,
   type SessionHost,
   type ToolCall,
   type TurnEvent,
@@ -26,6 +27,7 @@ import {
   isHostTool,
   systemPromptAppend,
   type HostDelegate,
+  type PromptParts,
 } from "./session-kit.ts";
 import {
   agentSessionOf,
@@ -48,8 +50,11 @@ export interface SessionOpening {
   effort: string;
   /** Appended to the harness's system prompt. */
   instructions: string;
-  /** The in-process `host` MCP server. */
-  hostServer: McpSdkServerConfigWithInstance;
+  /** The session's in-process MCP servers, by name: `host`, and the one its role brings. */
+  ownServers: Record<string, McpSdkServerConfigWithInstance>;
+  /** `SessionRole.builtins` and `SessionRole.thinks`. */
+  builtins: readonly string[] | undefined;
+  thinks: boolean;
   integrations: IntegrationSession | undefined;
   lease: HostServerLease | undefined;
   env: Record<string, string>;
@@ -85,8 +90,29 @@ export interface HarnessBinding {
   succeeded?(): void;
 }
 
+/** What makes a session something else than a bot's chat: the front of a background-tasks chat, or one of its tasks. */
+export interface SessionRole {
+  /** Its system prompt, in place of a chat's. */
+  prompt(parts: PromptParts): string;
+  /** The `loop` MCP server with the tools of the role, made anew for each open session. */
+  server(): McpSdkServerConfigWithInstance;
+  /** Whether it may ask the user a question, and keep the bot's memory. */
+  asks: boolean;
+  remembers: boolean;
+  /**
+   * The harness's built-in tools it has, on Claude Code. No other harness can be told, so there the rules decide alone. Every one when
+   * omitted.
+   */
+  builtins?: readonly string[] | undefined;
+  /** False for a session that must answer at once, for a harness that can be told. */
+  thinks: boolean;
+  rules: Pick<Parameters<typeof createToolRules>[0], "only" | "free" | "confined">;
+}
+
 /** What a bot session needs, whatever its harness. */
 export interface SessionOptions {
+  /** Omitted for a chat. */
+  role?: SessionRole | undefined;
   cwd: string;
   /** Tomte's id of the session, a new one when omitted. */
   sessionId?: string | undefined;
@@ -122,6 +148,10 @@ export interface HarnessThreadOptions extends SessionOptions {
   logFile?: string | undefined;
   /** For a harness without a `logFile`: true when this session id already has a transcript on disk. */
   resume?: boolean | undefined;
+  /** The harness's own id of the session to resume, for one without a `logFile` whose id the caller keeps. */
+  nativeId?: string | undefined;
+  /** Given each block of the agent's text once it is whole. */
+  onText?: ((text: string) => void) | undefined;
   /** How long an MCP call may wait for the owner before what it asks is parked; a little under the harness's own limit when omitted. */
   parkAfterMs?: number | undefined;
 }
@@ -155,8 +185,7 @@ const deniedText = (denied: string[]) =>
 /** The bot's turns on one harness; see `BotThread`. The harness's own session is a `HarnessSession`, opened by the binding. */
 export class HarnessThread implements BotThread {
   readonly sessionId: string;
-  /** The harness's own id of the session once it exists. */
-  private nativeId: string | undefined;
+  nativeId: string | undefined;
   private live?:
     | {
         session: HarnessSession;
@@ -180,10 +209,14 @@ export class HarnessThread implements BotThread {
   constructor(private readonly o: HarnessThreadOptions) {
     this.sessionId = o.sessionId ?? randomUUID();
     this.nativeId =
-      o.logFile !== undefined ? agentSessionOf(o.logFile) : o.resume ? this.sessionId : undefined;
+      o.nativeId ??
+      (o.logFile !== undefined ? agentSessionOf(o.logFile) : o.resume ? this.sessionId : undefined);
     this.model = o.model;
     this.effort = o.effort;
+    const own = o.role && "mcp__loop__";
     this.rules = createToolRules({
+      ...o.role?.rules,
+      own,
       cwd: o.cwd,
       roots: [o.cwd, ...(o.additionalDirectories ?? [])].map((d) => resolve(d)),
       readable: () => this.skillDirs,
@@ -199,7 +232,10 @@ export class HarnessThread implements BotThread {
       emit: (e) => this.show(e),
       decide: this.rules,
       denied: (call, message) => this.turn?.denied.push(`${call.name}: ${message}`),
-      offers: (tool) => isHostTool(tool) || o.integrations?.decide(tool) !== "deny",
+      offers: (tool) =>
+        isHostTool(tool) ||
+        (own !== undefined && tool.startsWith(own)) ||
+        o.integrations?.decide(tool) !== "deny",
       deadlineMs:
         mcpCallLimitMs === null ? undefined : (o.parkAfterMs ?? mcpCallLimitMs - PARK_MARGIN_MS),
       reconcile: (statuses) => o.integrations?.reconcile(statuses),
@@ -212,7 +248,7 @@ export class HarnessThread implements BotThread {
   }
 
   private async open() {
-    const { harness, delegate } = this.o;
+    const { harness, delegate, role, memory } = this.o;
     const { traits } = harness;
     await harness.ready();
     const integrations = await this.o.integrations?.session({
@@ -227,25 +263,35 @@ export class HarnessThread implements BotThread {
         throw new Error(
           `${harness.name} cannot confine a bot's shell and file reads; this bot needs shell isolation`,
         );
+      const promptOf = role ? role.prompt.bind(role) : systemPromptAppend;
       session = await harness.open(
         {
           resume: this.nativeId,
           sessionId: this.sessionId,
           model: this.model,
           effort: this.effort,
-          instructions: systemPromptAppend({
+          instructions: promptOf({
             leaseInstructions: lease?.instructions,
             integrationInstructions: integrations?.instructions,
             skills: skillsPrompt(skills),
             persona: this.o.persona?.(),
-            memory: this.o.memory,
+            memory,
+            shell: lease?.isolation?.shell !== "disabled",
           }),
-          hostServer: createHostMcpServer({
-            delegate,
-            memory: this.o.memory,
-            onMemory: this.o.onMemory,
-            log: this.log,
-          }),
+          ownServers: {
+            // The MCP SDK answers no tool list for a server without tools.
+            ...((!role || role.asks || role.remembers) && {
+              host: createHostMcpServer({
+                delegate: role && !role.asks ? undefined : delegate,
+                memory: role && !role.remembers ? undefined : memory,
+                onMemory: this.o.onMemory,
+                log: this.log,
+              }),
+            }),
+            ...(role && { loop: role.server() }),
+          },
+          builtins: role?.builtins,
+          thinks: role?.thinks !== false,
           integrations,
           lease,
           env: (await this.o.env?.()) ?? {},
@@ -280,13 +326,17 @@ export class HarnessThread implements BotThread {
     if (!t.text) return;
     t.lastBlock = t.text;
     this.record({ kind: "text", text: t.text, at: Date.now() });
+    this.o.onText?.(t.text);
     t.text = "";
   }
 
-  private show(e: TurnEvent) {
+  private show(e: SessionEvent) {
     const t = this.turn;
     if (!t) return;
     switch (e.type) {
+      case "text_end":
+        this.endText(t);
+        return;
       case "text_start":
         this.endText(t);
         break;

@@ -7,6 +7,7 @@ import { join } from "node:path";
 // Databases of the releases before the host called Google's Gmail server: at schema 29 the row names the server the CLI called, at 30 to
 // 32 the server built into the host. Opening one leaves a card that asks for one sign-in with the client the owner already entered.
 import { migrate, openDb } from "../platform/db.ts";
+import { rewind } from "../platform/old-database.ts";
 import { memorySecrets, secretName } from "../platform/secrets.ts";
 import { defined } from "../testing/defined.ts";
 import { fakeGoogle, type FakeGoogle } from "../testing/fake-google.ts";
@@ -53,10 +54,9 @@ function oldDatabase(
       name,
       policy,
     );
-  setVersion(db, version);
+  rewind(db, version);
   return db;
 }
-const setVersion = (db: Database, version: number) => db.run(`PRAGMA user_version = ${version}`);
 
 function open(db: Database, secrets = memorySecrets()) {
   const integrations = createIntegrations({
@@ -123,7 +123,7 @@ describe.each([
     expect((await integrations.finishOAuth(x.state, { code: x.code })).state).toBe("connected");
     const signedIn = secrets.entries.get(secretName(ID));
     integrations.setPolicy(ID, "search_threads", "off");
-    setVersion(db, version);
+    rewind(db, version);
     db.close();
 
     const again = await openDb(scratch, secrets);
@@ -297,7 +297,7 @@ describe("rules and approvals given for the old tools", () => {
     withWaits().close();
     const db = await openDb(scratch, memorySecrets());
     addWait(db, "new", "tool_approval", "other-run", "mcp__gmail__reply");
-    setVersion(db, 32);
+    rewind(db, 32);
     db.close();
     const again = await openDb(scratch, memorySecrets());
     expect(waitsIn(again).new).toEqual(["open", null, 0]);

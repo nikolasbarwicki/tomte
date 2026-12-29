@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import type { ExternalEventInput } from "@tomte/contract/api";
 
 import { migrate } from "../platform/db.ts";
+import { rewind } from "../platform/old-database.ts";
 import { createEventStore } from "./store.ts";
 
 let db: Database;
@@ -165,7 +166,7 @@ describe("the relay columns", () => {
     old.run("ALTER TABLE external_events DROP COLUMN relay_state");
     old.run("ALTER TABLE external_events DROP COLUMN reply");
     old.run("ALTER TABLE external_events DROP COLUMN question_id");
-    old.run("PRAGMA user_version = 12");
+    rewind(old, 12);
 
     migrate(old);
 

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { migrate, openDb } from "../platform/db.ts";
+import { rewind } from "../platform/old-database.ts";
 import { memorySecrets } from "../platform/secrets.ts";
 import { createWaits } from "../waits/index.ts";
 
@@ -34,7 +35,7 @@ function vaultDatabase(dataRoot: string) {
     VALUES ('run', 'r', 'manual', 'waiting', 1, 2)`);
   db.run(`INSERT INTO human_waits (id, bot_id, kind, run_id, payload, actions, created_at, expires_at)
     VALUES ('w', 'bot', 'credential', 'run', '{"entryId":"e2","label":"Label e2","origin":"https://example.com","botName":"Bot"}', '[]', 2, ${Date.now() + 60_000})`);
-  db.run("PRAGMA user_version = 27");
+  rewind(db, 27);
   db.close();
 }
 

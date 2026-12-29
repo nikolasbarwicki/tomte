@@ -224,7 +224,7 @@ const SCHEMA_V14 = `
 CREATE TABLE IF NOT EXISTS loop_tasks (
   bot_id TEXT NOT NULL,
   session_id TEXT NOT NULL,
-  task_id TEXT NOT NULL,               -- the id Claude Code gives the background agent
+  task_id TEXT NOT NULL,               -- the host's id of the task; an older build's is the one Claude Code gave its agent
   agent_type TEXT,
   model TEXT,
   effort TEXT,
@@ -789,6 +789,15 @@ const SCHEMA_V33 = (db: Database) => {
 
 const SCHEMA_V34 = hostCallsGoogle("google-drive", "google-docs", "google-sheets");
 
+/**
+ * A background task is a session of its own that the host runs: `brief` is what it was asked in full, `native_id` its harness's id of
+ * that session. Both are null for a task of an older build, which ran inside the front's Claude Code session.
+ */
+const SCHEMA_V35 = `
+ALTER TABLE loop_tasks ADD COLUMN brief TEXT;
+ALTER TABLE loop_tasks ADD COLUMN native_id TEXT;
+`;
+
 const MIGRATIONS = [
   SCHEMA_V1,
   SCHEMA_V2,
@@ -824,6 +833,7 @@ const MIGRATIONS = [
   SCHEMA_V32,
   SCHEMA_V33,
   SCHEMA_V34,
+  SCHEMA_V35,
 ];
 
 /** The schema version this binary writes and the newest database it can open. */

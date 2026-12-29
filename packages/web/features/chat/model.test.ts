@@ -249,7 +249,7 @@ const neon: HarnessCatalog = {
     },
   ],
   defaultModel: "gemini-4-neon",
-  backgroundTasks: false,
+  frontModel: null,
 };
 
 test("the model chip names the model and effort from the catalog, and shows raw ids until it lists them", () => {

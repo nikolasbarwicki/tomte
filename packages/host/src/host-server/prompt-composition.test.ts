@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { setChatMode, setChiefOfStaff } from "../bots/index.ts";
+import { say, startsTask } from "../testing/background-tasks.ts";
 import { defined } from "../testing/defined.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
 
@@ -83,13 +84,18 @@ describe("composed system prompts", () => {
     await host.ui("/api/memory/update", { scope: "user", text: "Prefers TypeScript." });
     await host.ui("/api/memory/update", { scope: "bot", botId: id, text: "Use bun." });
 
-    host.loopScript({ steps: [{ result: "Cześć." }] });
-    await sendAndWait(id, "cześć");
+    host.loopScript(
+      startsTask("a file", { agent: "worker" }),
+      startsTask("a search", { agent: "researcher" }),
+    );
+    await sendAndWait(id, "a file");
+    await host.until(() => host.launches().length === 2);
+    await say(host, "a search");
+    await host.until(() => host.launches().length === 3);
 
-    const launch = defined(host.launches()[0], "launch");
-    const frontPrompt = launch.appendSystemPrompt ?? "";
-    const workerPrompt = defined(launch.agents?.worker, "worker agent").prompt;
-    const researcherPrompt = defined(launch.agents?.researcher, "researcher agent").prompt;
+    const [frontPrompt = "", workerPrompt = "", researcherPrompt = ""] = host
+      .launches()
+      .map((l) => l.appendSystemPrompt ?? "");
 
     expect(frontPrompt.split("## Core assistant behavior")).toHaveLength(2);
     expect(frontPrompt).not.toContain("## Your files");

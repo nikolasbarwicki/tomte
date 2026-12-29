@@ -12,6 +12,7 @@ import { createBot, TurnError } from "../bots/index.ts";
 import type { Events } from "../events/index.ts";
 import type { TurnUsage } from "../harness/index.ts";
 import { migrate } from "../platform/db.ts";
+import { rewind } from "../platform/old-database.ts";
 import { defined } from "../testing/defined.ts";
 import { createWaits, googleConfirmation, type Wait, type Waits } from "../waits/index.ts";
 import {
@@ -589,7 +590,7 @@ test("a database made before parked runs keeps its runs and their order, and tak
   insert.run("r1", r.id, "first", 1);
   insert.run("r2", r.id, "second", 2);
   db.run("ALTER TABLE human_waits DROP COLUMN delivered_at");
-  db.run("PRAGMA user_version = 16");
+  rewind(db, 16);
 
   migrate(db);
 

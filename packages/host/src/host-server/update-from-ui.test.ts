@@ -17,6 +17,16 @@ import { ChannelLinkCodeResponse } from "@tomte/contract/api";
 import { UPDATING } from "@tomte/contract/update";
 
 import { VERSION } from "../harness/index.ts";
+import {
+  backgroundTasksBot,
+  calls,
+  frontCalls,
+  say,
+  startsTask,
+  taskDoes,
+  tasksHeard,
+  tasksOf,
+} from "../testing/background-tasks.ts";
 import { startFakeReleaseFeed, type FakeReleaseFeed } from "../testing/fake-release-feed.ts";
 import { fakeTelegram, type FakeTelegram } from "../testing/fake-telegram.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
@@ -320,6 +330,38 @@ test("a rollback to a version that opens this database is offered, drains and go
   const late = await h.ui("/api/send", { text: "late" });
   expect(late.status).toBe(409);
   expect(await late.json()).toEqual({ error: UPDATING });
+});
+
+test("a drain waits for a task whose card is open, and the owner's answer lets it end", async () => {
+  const { h, w, run } = await startUpdated({ running: 9, previous: 9, snapshot: true });
+  await h.until(() => w.hostStatus()?.rollbackTo === "0.0.1");
+  const bot = await backgroundTasksBot(h);
+  const cards = await watchEvents(h);
+  const asks = [
+    startsTask("compare plans", { agent: "worker" }),
+    taskDoes("compare plans", [calls("ask_user", { question: "Which plan?" }, "host")]),
+  ];
+  h.loopScript(...asks);
+  await say(h, "compare plans");
+  await h.until(() => cards.events().some((e) => e.type === "ask"));
+  const id = await tasksOf(h, bot).running("compare plans");
+  // The restart leaves the card with no call that waits for it; told to go on, the task ends its turn and waits for the answer.
+  await h.restart();
+  h.loopScript(
+    ...asks,
+    frontCalls("go on", "steer_task", { id, instruction: "What you can." }),
+    { match: "What you can.", steps: [{ result: "I wait for the answer." }] },
+    { match: "Team", steps: [{ result: "The Team plan it is." }] },
+  );
+  await say(h, "go on");
+  await h.until(() => tasksOf(h, bot).status("compare plans") === "running");
+  await h.until(() => tasksHeard(h, bot).some((t) => t.text.includes("What you can.")));
+  await run({ op: "rollback", when: "idle", restoreSnapshot: false });
+
+  const card = String(cards.events().find((e) => e.type === "ask")?.id);
+  expect((await h.ui("/api/answer", { id: card, value: "Team" })).status).toBe(200);
+  await h.until(() => tasksOf(h, bot).status("compare plans") === "done");
+  cards.stop();
 });
 
 test("a refused rollback is a problem in its own wording until it is dismissed", async () => {

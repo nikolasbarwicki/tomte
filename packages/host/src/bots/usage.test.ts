@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
 import type { SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import { migrate } from "../platform/db.ts";
+import { rewind } from "../platform/old-database.ts";
 import { createUsageMeter, deleteBotUsage, sessionsOfBot } from "./usage.ts";
 
 const result = (cost: number) =>
@@ -35,7 +36,7 @@ test("a mark from before bot ids is backfilled from the routine runs and loop ro
   for (const s of ["run-session", "chat-session"]) meter.record(s, result(1), false);
   // Put the database back to before the bot id existed, then migrate again.
   db.run("UPDATE session_usage_marks SET bot_id = NULL");
-  db.run("PRAGMA user_version = 25");
+  rewind(db, 25);
   migrate(db);
   expect(marks(db)).toEqual([
     { session_id: "chat-session", bot_id: null },

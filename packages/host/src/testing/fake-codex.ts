@@ -3,7 +3,7 @@
 // Usage: bun fake-codex.ts <state-dir> app-server -c … | --version. The state directory holds what it records and how a test scripts it:
 //   calls.jsonl    every launch (argv, cwd, env), request (method, params) and answer to a request of its own, each with a `type`
 //   sessions/<id>  each thread's model, effort and token total, written by its turns, so a later launch can resume it
-//   script.json    what the next turn does (see `Script`); without one it replies `echo: <message>`
+//   script.json    what the next turn does (see `Script`, or a list to pick from by `match`); without one it replies `echo: <message>`
 //   world.json     what the app server says about itself and the computer (see `World`)
 // A command or change is announced as an item, then asked about, and runs only on `accept`; declined, the turn goes on. An MCP tool of
 // a server with `default_tools_approval_mode: "approve"` is called without any question. A resumed thread's next turn first repeats the
@@ -55,8 +55,12 @@ type Script = {
   ask?: string;
   /** The turn fails with this `codexErrorInfo`. */
   fail?: unknown;
+  /** The turn goes on once a file of this name is in the state directory. */
+  waitFor?: string;
   /** Runs for one turn only. */
   once?: boolean;
+  /** Runs for the first message not yet scripted that holds this text, and once; `script.json` is then a list of such. `{task}` in it is the first background-task id of the message. */
+  match?: string;
 };
 type World = {
   version?: string;
@@ -145,10 +149,23 @@ async function callTool(server: Server, name: string, input: Record<string, unkn
   }
 }
 
+function scriptFor(message: string): Script {
+  const file = join(dir, "script.json");
+  const script = read<Script | Script[]>("script.json");
+  if (!Array.isArray(script)) {
+    if (script.once) rmSync(file);
+    return script;
+  }
+  const at = script.findIndex((s) => message.includes(s.match ?? ""));
+  const [picked = {}] = at < 0 ? [] : script.splice(at, 1);
+  writeFileSync(file, JSON.stringify(script));
+  const task = /\bt-[0-9a-f]{8}\b/.exec(message)?.[0] ?? "";
+  return JSON.parse(JSON.stringify(picked).replaceAll("{task}", task)) as Script;
+}
+
 async function turn(threadId: string, turnId: string, message: string) {
   const session = threads.get(threadId)!;
-  const script = read<Script>("script.json");
-  if (script.once) rmSync(join(dir, "script.json"));
+  const script = scriptFor(message);
   if (script.crash !== undefined) {
     console.error(script.crash);
     process.exit(1);
@@ -200,6 +217,8 @@ async function turn(threadId: string, turnId: string, message: string) {
     });
     delete session.replay;
   }
+  while (script.waitFor !== undefined && !existsSync(join(dir, script.waitFor)))
+    await Bun.sleep(10);
   if (script.fail !== undefined) return fail(script.fail);
   if (script.ask !== undefined) await ask(script.ask, { threadId, turnId, itemId: "x" });
   if (script.item !== undefined) notify("item/started", { item: script.item });

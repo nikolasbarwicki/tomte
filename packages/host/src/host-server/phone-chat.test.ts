@@ -8,6 +8,7 @@ import { ChannelLinkCodeResponse, type EventAccess } from "@tomte/contract/api";
 
 import { createBot, getOrigin, setChatMode } from "../bots/index.ts";
 import { migrate } from "../platform/db.ts";
+import { startsTask, taskDoes } from "../testing/background-tasks.ts";
 import { fakeTelegram, type FakeTelegram } from "../testing/fake-telegram.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
 import type { SendOutcome } from "./chats.ts";
@@ -222,77 +223,16 @@ describe("a standard bot", () => {
 });
 
 describe("a background-tasks bot", () => {
-  const usage = { input_tokens: 1, output_tokens: 1 };
-  const AGENT_CALL = {
-    subagent_type: "researcher",
-    description: "research X",
-    prompt: "Find out about X.",
-    run_in_background: true,
-  };
   const REPORT = "X costs $20 a month on every plan.";
-  const researchScript = {
-    match: "research X",
-    steps: [
-      {
-        emit: {
-          type: "assistant",
-          message: {
-            id: "msg_tu-agent",
-            type: "message",
-            role: "assistant",
-            model: "fake",
-            content: [{ type: "tool_use", id: "tu-agent", name: "Agent", input: AGENT_CALL }],
-            stop_reason: "tool_use",
-            usage,
-          },
-          parent_tool_use_id: null,
-        },
-      },
-      {
-        hook: "PreToolUse",
-        tool_use_id: "tu-agent",
-        input: { tool_name: "Agent", tool_input: AGENT_CALL, tool_use_id: "tu-agent" },
-      },
-      {
-        emit: {
-          type: "system",
-          subtype: "task_started",
-          task_id: "agent-1",
-          tool_use_id: "tu-agent",
-          description: "research X",
-          subagent_type: "researcher",
-        },
-      },
-      { text: "On it." },
-      { result: "On it." },
-      { waitFor: "finish" },
-      {
-        hook: "SubagentStop",
-        input: {
-          agent_id: "agent-1",
-          agent_type: "researcher",
-          agent_transcript_path: "",
-          stop_hook_active: false,
-          last_assistant_message: REPORT,
-        },
-      },
-      {
-        emit: {
-          type: "system",
-          subtype: "task_notification",
-          task_id: "agent-1",
-          status: "completed",
-          output_file: "",
-          summary: "done",
-        },
-      },
-    ],
-  };
+  const research = [
+    startsTask("research X"),
+    taskDoes("research X", [{ waitFor: "finish" }], REPORT),
+  ];
 
-  test("an agent's report reaches the phone as the bot's message, after the front's own reply", async () => {
+  test("a task's report reaches the phone as the bot's message, after the front's own reply", async () => {
     const t = await start();
     const botId = await t.bot("Dev", "background_tasks");
-    t.host.loopScript(researchScript);
+    t.host.loopScript(...research);
 
     await t.say("@Dev research X");
     await t.host.until(() => t.repliesOf("Dev").includes("Dev\n\nOn it."));
@@ -303,10 +243,10 @@ describe("a background-tasks bot", () => {
     await t.idle(botId);
   });
 
-  test("a message is sent to the front, never queued, even while an agent runs", async () => {
+  test("a message is sent to the front, never queued, even while a task runs", async () => {
     const t = await start();
     const botId = await t.bot("Dev", "background_tasks");
-    t.host.loopScript(researchScript);
+    t.host.loopScript(...research);
 
     await t.say("@Dev research X");
     await t.host.until(() => t.repliesOf("Dev").includes("Dev\n\nOn it."));

@@ -69,8 +69,11 @@ export interface WaitsOptions {
   db: Database;
   /** Shows or updates a card in the bot's chat. */
   emit(botId: string, e: ServerEvent): void;
-  /** Sends a host message into the bot's session through the normal send path: queued while the bot is busy, reopening a closed session. */
-  deliver(botId: string, text: string): void;
+  /**
+   * Sends a host message into the bot's session through the normal send path: queued while the bot is busy, reopening a closed session.
+   * `taskId` is the background task whose card it answers, which is told instead.
+   */
+  deliver(botId: string, text: string, taskId?: string): void;
   /**
    * Hands a closed wait to the tool call still waiting for it in this process, with the text the bot would have been sent.
    * True when one took it, so the bot gets no message. Without it every closed wait is delivered as a message.
@@ -183,6 +186,8 @@ export const googleConfirmation = (c: {
   tool: string;
   input: Record<string, unknown>;
   prompt: Pick<GoogleConfirmation, "message" | "question" | "requestState">;
+  task?: string | undefined;
+  taskId?: string | undefined;
 }): WaitSpec<"google_confirmation"> => ({
   kind: "google_confirmation",
   payload: {
@@ -192,6 +197,8 @@ export const googleConfirmation = (c: {
     message: stripInvisible(c.prompt.message),
     question: stripInvisible(c.prompt.question),
     requestState: c.prompt.requestState,
+    task: c.task,
+    taskId: c.taskId,
   },
   actions: CONFIRMATION_ACTIONS,
 });
@@ -251,6 +258,7 @@ const confirmation: WaitHandler<"google_confirmation"> = {
     id: w.id,
     tool: w.payload.tool,
     question: w.payload.question,
+    ...(w.payload.task !== undefined && { task: w.payload.task }),
     message: w.payload.message,
     input: showInvisible(JSON.stringify(w.payload.input, null, 2)),
     actions: w.actions,
@@ -316,6 +324,8 @@ export function createWaits(o: WaitsOptions): Waits {
     return w.note ? `${text}\nThe user's note: ${w.note}` : text;
   }
 
+  const taskOf = (w: Wait) => ("taskId" in w.payload ? w.payload.taskId : undefined);
+
   /** The `<human-wait-result>` block the bot is sent for a closed wait. */
   const block = (w: Wait) =>
     `<human-wait-result id="${w.id}">\n${textFor(w, handlerOf(w.kind))}\n</human-wait-result>`;
@@ -340,7 +350,7 @@ export function createWaits(o: WaitsOptions): Waits {
       if (claimed) {
         const once = w.kind === "tool_approval" || w.kind === "google_confirmation";
         if (once && isApproved(w.outcome)) store.markConsumed(w.id, now());
-      } else if (!h.silent?.(w)) o.deliver(w.botId, block(w));
+      } else if (!h.silent?.(w)) o.deliver(w.botId, block(w), taskOf(w));
     }
     tell({ type: "closed", wait: store.get(id)! });
     return true;

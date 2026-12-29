@@ -24,7 +24,8 @@ test("a database made before queued tasks keeps its tasks and gains what they wa
   createLoopStore(db)
     .session("bot", "s")
     .putTask({ taskId: "t", goal: "g", status: "running", startedAt: 1 }, 1);
-  db.run("ALTER TABLE loop_tasks DROP COLUMN after_task");
+  for (const column of ["after_task", "brief", "native_id"])
+    db.run(`ALTER TABLE loop_tasks DROP COLUMN ${column}`);
   db.run("PRAGMA user_version = 14");
 
   migrate(db);
@@ -35,22 +36,29 @@ test("a database made before queued tasks keeps its tasks and gains what they wa
   expect(log.getTask("q")?.after).toBe("t");
 });
 
+test("a database made before tasks were sessions keeps its tasks and gains their brief and session id", () => {
+  const db = migrate(new Database(":memory:"));
+  createLoopStore(db).session("bot", "s").putTask(task("old", 1), 1);
+  db.run("ALTER TABLE loop_tasks DROP COLUMN brief");
+  db.run("ALTER TABLE loop_tasks DROP COLUMN native_id");
+  db.run("PRAGMA user_version = 34");
+
+  migrate(db);
+
+  const log = createLoopStore(db).session("bot", "s");
+  expect(log.getTask("old")).toEqual({ ...task("old", 1), updatedAt: 1 });
+  log.putTask({ ...task("new", 2), brief: "all of it" }, 2);
+  log.setNativeId("new", "native");
+  expect(log.getTask("new")).toMatchObject({ brief: "all of it", nativeId: "native" });
+});
+
 describe("queued tasks", () => {
-  test("keep what they wait for, which follows the task that replaces a queue entry", () => {
+  test("keep what they wait for", () => {
     const log = store.session("bot", "s");
     log.putTask({ taskId: "q-1", goal: "first", status: "queued", startedAt: 1 }, 1);
     log.putTask({ taskId: "q-2", goal: "second", status: "queued", startedAt: 2, after: "q-1" }, 2);
     expect(log.getTask("q-1")).not.toHaveProperty("after");
     expect(log.getTask("q-2")?.after).toBe("q-1");
-
-    log.removeTask("q-1");
-    log.retarget("q-1", "agent-1");
-    expect(log.getTask("q-1")).toBeUndefined();
-    expect(log.getTask("q-2")?.after).toBe("agent-1");
-    // Another session's tasks are not touched.
-    store.session("bot", "other").putTask({ ...task("x", 1), after: "q-1" }, 1);
-    log.retarget("agent-1", "agent-2");
-    expect(store.session("bot", "other").getTask("x")?.after).toBe("q-1");
   });
 
   test("count as active for the bot until they start, are cancelled or fail", () => {

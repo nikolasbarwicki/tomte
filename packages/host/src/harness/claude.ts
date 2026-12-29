@@ -7,11 +7,11 @@ export const claude: HarnessInfo & { cli: { source: CliSource } } = {
   name: "Claude",
   vendor: "Anthropic",
   traits: {
-    backgroundTasks: true,
     confinesShell: true,
     mcpCallLimitMs: null,
     denial: "continues",
   },
+  frontModel: { id: "claude-haiku-5-5", effort: "low" },
   cli: {
     binary: "claude",
     pathVar: "CLAUDE_PATH",

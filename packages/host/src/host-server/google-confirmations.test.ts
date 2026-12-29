@@ -5,7 +5,15 @@ import { join } from "node:path";
 
 // Google's own approval requests on a whole host, against the fake Google: the bot calls a tool, Tomte's card comes first, then Google
 // answers the call with its form, and the owner's answer decides whether the call is sent again.
-import { setChatMode } from "../bots/index.ts";
+import {
+  backgroundTasksBot,
+  frontCalls,
+  say,
+  startsTask,
+  taskDoes,
+  tasksHeard,
+  tasksOf,
+} from "../testing/background-tasks.ts";
 import { connectGoogle, googleCall } from "../testing/connect-google.ts";
 import { defined } from "../testing/defined.ts";
 import { fakeGoogle, type FakeGoogle } from "../testing/fake-google.ts";
@@ -29,8 +37,7 @@ const PROMPT = {
 const ALLOWED = {
   approval_choice: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } },
 };
-const call = (args: Record<string, unknown> = CREATE, agent?: string) =>
-  googleCall(SERVER, "create_event", args, agent);
+const call = (args: Record<string, unknown> = CREATE) => googleCall(SERVER, "create_event", args);
 
 type Card = { type: string; id: string; tool: string; input: string };
 type Call = {
@@ -501,21 +508,20 @@ describe("in a routine run", () => {
 });
 
 describe("in a background-tasks chat", () => {
-  /** A background agent's call that waits on Google's card, after the front answered. `next` is what the front does for the second message. */
+  /** A worker's call that waits on Google's card, after the front answered. `next` is what the front does for the second message. */
   async function working(next: { match: string; steps: Record<string, unknown>[] }) {
     await start();
     const page = await watch();
-    const bot = host.createBot("Calendar");
-    setChatMode(host.dataRoot, bot, "background_tasks");
-    expect((await host.ui("/api/open", { botId: bot })).status).toBe(200);
+    const bot = await backgroundTasksBot(host, "Calendar");
     host.loopScript(
-      { match: "plan", steps: [{ result: "On it." }, call(CREATE, "agent-1")] },
+      startsTask("plan the talk", { agent: "worker" }),
+      taskDoes("plan the talk", [call()], "Planned."),
       next,
     );
-    expect((await host.ui("/api/send", { text: "plan the talk" })).status).toBe(200);
+    await say(host, "plan the talk");
     await answer((await card(page, "approve")).id, "allow");
     const { id } = await card(page, "google_confirmation");
-    expect((await host.ui("/api/send", { text: next.match })).status).toBe(200);
+    await say(host, next.match);
     return { page, bot, id };
   }
   const says = (page: EventsWatch, text: string) =>
@@ -523,83 +529,75 @@ describe("in a background-tasks chat", () => {
       page.events().some((e) => e.type === "delta" && String(e.text).includes(text)),
     );
 
-  test("the front answers while an agent's call waits, and Allow runs the call", async () => {
-    const { page, id } = await working({
+  test("the front answers while a task's call waits, and Allow runs the call", async () => {
+    const { page, bot, id } = await working({
       match: "status",
       steps: [{ text: "Planning." }, { result: "Planning." }],
     });
     await says(page, "Planning");
     expect(created()).toEqual([]);
     expect(await answer(id, "allow")).toBe(200);
-    await host.until(() => host.loopCalls().length === 1);
+    await host.until(() => tasksOf(host, bot).status("plan the talk") === "done");
     expect(created()).toEqual([CREATE]);
   });
 
-  test.each([
-    [
-      "the CLI died",
-      { match: "crash", steps: [{ exit: 1 }] },
-      (page: EventsWatch) => host.until(() => page.events().some((e) => e.type === "error")),
-    ],
-    [
-      "the CLI gave the call up",
-      {
-        match: "stop",
-        steps: [
-          {
-            emit: {
-              type: "control_request",
-              request_id: "cancel-1",
-              request: {
-                subtype: "mcp_message",
-                server_name: SERVER,
-                // The launch's first request to a server is `initialize`, id 1; the call is id 2.
-                message: {
-                  jsonrpc: "2.0",
-                  method: "notifications/cancelled",
-                  params: { requestId: 2 },
-                },
-              },
-            },
-          },
-          { text: "Stopped." },
-          { result: "Stopped." },
-        ],
-      },
-      (page: EventsWatch) => says(page, "Stopped"),
-    ],
-  ])("once %s, Allow does not run the call but tells the bot", async (_label, next, gone) => {
-    const { page, bot, id } = await working(next);
-    await gone(page);
+  test("the front's CLI dying leaves the card to the task, whose call Allow still runs", async () => {
+    const { page, bot, id } = await working({ match: "crash", steps: [{ exit: 1 }] });
+    await host.until(() => page.events().some((e) => e.type === "error"));
+    expect(await answer(id, "allow")).toBe(200);
+    await host.until(() => tasksOf(host, bot).status("plan the talk") === "done");
+    expect(created()).toEqual([CREATE]);
+  });
+
+  test("once the task is stopped its card is gone, and Google hears nothing", async () => {
+    const { bot, id } = await working(frontCalls("drop it", "stop_task", { id: "{task}" }));
+    await host.until(() => tasksOf(host, bot).status("plan the talk") === "cancelled");
+    expect(await answer(id, "allow")).toBe(404);
+    expect(requests()).toHaveLength(1);
+    expect(created()).toEqual([]);
+  });
+
+  test("after a restart, Allow does not run the call but tells the task, which goes on", async () => {
+    const { page, bot, id } = await working({
+      match: "status",
+      steps: [{ text: "Planning." }, { result: "Planning." }],
+    });
+    await says(page, "Planning");
+    await host.restart();
     expect(await answer(id, "allow")).toBe(200);
     await host.until(() =>
-      host
-        .messageRecords(bot)
-        .some(
-          (m) => m.text.includes("<human-wait-result") && m.text.includes("Nothing has run yet"),
-        ),
+      tasksHeard(host, bot).some(
+        (t) => t.text.includes("<human-wait-result") && t.text.includes("Nothing has run yet"),
+      ),
     );
     expect(requests()).toHaveLength(1);
     expect(created()).toEqual([]);
   });
 });
 
-test("Google's rules are in the prompt of whoever has its tools: a standard bot and a front's worker, not the front", async () => {
+test("Google's rules are in the prompt of whoever has its tools: a standard bot and a worker, not a front or a researcher", async () => {
   await start();
   const rules = "## Google tools";
   const bot = await send("hello", []);
   await idle(bot);
-  expect(host.launches()[0]?.appendSystemPrompt).toContain(rules);
 
-  const front = host.createBot("Front");
-  setChatMode(host.dataRoot, front, "background_tasks");
-  expect((await host.ui("/api/open", { botId: front })).status).toBe(200);
-  expect((await host.ui("/api/send", { text: "hello" })).status).toBe(200);
-  await host.until(() => host.launches().length === 2);
-  const launch = defined(host.launches()[1]);
-  expect(launch.appendSystemPrompt).not.toContain(rules);
-  expect(launch.agents?.worker?.prompt).toContain(rules);
-  expect(launch.agents?.researcher?.prompt).not.toContain(rules);
+  await backgroundTasksBot(host, "Front");
+  host.loopScript(
+    // Used up by the message above.
+    { steps: [] },
+    startsTask("a file", { agent: "worker" }),
+    startsTask("a search", { agent: "researcher" }),
+  );
+  await say(host, "a file");
+  await host.until(() => host.launches().length === 3);
+  await say(host, "a search");
+  await host.until(() => host.launches().length === 4);
+  expect(host.launches().map((l) => l.appendSystemPrompt?.includes(rules))).toEqual([
+    true,
+    false,
+    true,
+    false,
+  ]);
 });
 
 test("a bot without a Google service has none of its rules", async () => {

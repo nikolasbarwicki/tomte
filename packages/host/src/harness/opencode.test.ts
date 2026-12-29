@@ -13,7 +13,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { opencode, opencodeTool, refuseManaged } from "./opencode.ts";
-import type { HarnessSession, ToolCall, TurnEvent } from "./session.ts";
+import type { HarnessSession, ToolCall, SessionEvent } from "./session.ts";
 
 const CWD = "/work";
 const call = (name: string, rawInput: Record<string, unknown>, ...paths: string[]) =>
@@ -98,7 +98,7 @@ describe("a session", () => {
 
   async function open(allow: boolean, script: object, resume?: string) {
     dir ||= realpathSync(mkdtempSync(join(tmpdir(), "opencode-")));
-    const events: TurnEvent[] = [];
+    const events: SessionEvent[] = [];
     const decided: ToolCall[] = [];
     writeFileSync(join(dir, "script.json"), JSON.stringify(script));
     const path = join(dir, "opencode");

@@ -56,6 +56,7 @@ export type Item =
       id: string;
       tool: string;
       question: string;
+      task?: string;
       message: string;
       input: string;
       actions: WaitAction[];
@@ -182,6 +183,7 @@ function reduceLive(
           id: e.id,
           tool: e.tool,
           question: e.question,
+          ...(e.task !== undefined && { task: e.task }),
           message: e.message,
           input: e.input,
           actions: e.actions,
@@ -291,13 +293,11 @@ function taskRow(items: Item[], taskId: string): Extract<Item, { kind: "task" }>
 }
 
 /**
- * A task event is the task's whole state: it replaces the task's row, keeping its place, or adds one. A task that replaces a queue
- * entry (`queuedId`) takes the entry's row, and the queued tasks that waited for the entry wait for it now. A status line outlives
- * only a running task.
+ * A task event is the task's whole state: it replaces the task's row, keeping its place, or adds one. A status line
+ * outlives only a running task.
  */
 function upsertTask(items: Item[], e: Extract<ServerEvent, { type: "task" }>): Item[] {
-  const current =
-    taskRow(items, e.taskId) ?? (e.queuedId === undefined ? undefined : taskRow(items, e.queuedId));
+  const current = taskRow(items, e.taskId);
   const row: Item = {
     kind: "task",
     taskId: e.taskId,
@@ -310,9 +310,5 @@ function upsertTask(items: Item[], e: Extract<ServerEvent, { type: "task" }>): I
     findings: e.findings,
     status: e.state === "running" ? current?.status : undefined,
   };
-  const next = current ? items.map((i) => (i === current ? row : i)) : [...items, row];
-  if (e.queuedId === undefined) return next;
-  return next.map((i) =>
-    i.kind === "task" && i.after === e.queuedId ? { ...i, after: e.taskId } : i,
-  );
+  return current ? items.map((i) => (i === current ? row : i)) : [...items, row];
 }

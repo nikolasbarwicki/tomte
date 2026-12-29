@@ -11,6 +11,8 @@ export interface HarnessInfo {
   readonly name: string;
   readonly vendor: string;
   readonly traits: HarnessTraits;
+  /** The small, fast model that answers in a background-tasks chat; the bot's own model does when omitted or not offered. */
+  readonly frontModel?: { id: string; effort: string };
   readonly cli: {
     /** The executable's name, without `.exe`. */
     binary: string;

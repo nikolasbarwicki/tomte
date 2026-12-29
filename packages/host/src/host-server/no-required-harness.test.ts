@@ -145,18 +145,22 @@ describe("a host with only agy", () => {
     expect(errorsOf(w)[0]).toContain("Codex is not installed");
   });
 
-  test("gives a bot that a bot creates the same default, and no background tasks without Claude", async () => {
+  test("gives a bot that a bot creates the same default, background tasks included", async () => {
     const { h } = await start({ claude: "missing" });
     const maker = await created(h, "Maker");
     const { call } = await h.actAs(maker.id);
 
-    const refused = await call("create_bot", {
-      name: "Runner",
-      purpose: "runs",
-      chat_mode: "background_tasks",
+    const runner = parse<{ bot_id: string }>(
+      await call("create_bot", {
+        name: "Runner",
+        purpose: "runs",
+        chat_mode: "background_tasks",
+      }),
+    );
+    expect(getBot(h.dataRoot, runner.bot_id)).toMatchObject({
+      harness: "antigravity",
+      chatMode: "background_tasks",
     });
-    expect(refused.isError).toBe(true);
-    expect(refused.text).toContain("Background tasks need Claude");
 
     const made = parse<{ bot_id: string }>(
       await call("create_bot", { name: "Helper", purpose: "helps" }),
@@ -166,7 +170,7 @@ describe("a host with only agy", () => {
       botId: made.bot_id,
       chatMode: "background_tasks",
     });
-    expect(mode.status).toBe(409);
+    expect(mode.status).toBe(200);
   });
 });
 

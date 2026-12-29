@@ -2,9 +2,7 @@ import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import type { FSWatcher } from "node:fs";
 
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import {
-  EffortLevel,
   type Attachment,
   type Bot,
   type BotsEvent,
@@ -33,15 +31,8 @@ import {
 } from "../bots/index.ts";
 import type { Events, ExternalRow } from "../events/index.ts";
 import type { Handoffs, Mention } from "../handoffs/index.ts";
-import {
-  fixStep,
-  HARNESSES,
-  isAuthFailure,
-  type HarnessDirectory,
-  type HostServersSource,
-  type TurnEvent,
-} from "../harness/index.ts";
-import { openFront, type FrontSession, type LoopStore } from "../loop/index.ts";
+import { type HarnessDirectory, type HostServersSource, type TurnEvent } from "../harness/index.ts";
+import { openFront, type Front, type LoopStore } from "../loop/index.ts";
 import { canonicalInput } from "../platform/canonical.ts";
 import { parkingDelegate, type Executor, type ParkingWaits } from "../routines/index.ts";
 import type { RunGate } from "../upkeep/index.ts";
@@ -60,8 +51,9 @@ import type { Transcript } from "./transcript.ts";
 import { botsEvent, filesEvent, memoryEvents } from "./views.ts";
 
 export interface ChatsDeps extends ThreadEnv {
-  /** The host servers a background-tasks bot's front session may use; `hostServers` is what a standard bot's thread gets. */
+  /** The host servers a background-tasks bot's front may use, and each of its tasks; `hostServers` is what a standard bot's thread gets. */
   frontServers: HostServersSource;
+  taskServers: HostServersSource;
   harnesses: HarnessDirectory;
   db: Database;
   /** How long an idle background-tasks front stays open; 10 minutes when omitted. */
@@ -110,7 +102,7 @@ export interface OpenChat {
   /**
    * Moves the bot to another harness than its own, on that harness's default model, and starts a new session there; a harness
    * cannot resume another's.
-   * Returns why it refused instead: a turn is running, the harness cannot run the bot's background tasks, or it is unavailable.
+   * Returns why it refused instead: a turn or a background task is running, or it is unavailable.
    */
   setHarness(harness: HarnessId): Promise<string | undefined>;
   /** Starts a new session; false while a turn is running or a background-tasks front is answering. */
@@ -139,8 +131,8 @@ const shownRefs = ({ mentions, attachments }: MessageRefs) => ({
 export interface Chats {
   /** Runs a routine turn in its bot's chat once the bot is free, or headless when the bot has no chat. */
   execute: Executor;
-  /** Sends a host message into a bot's session: queued while the bot is busy, and the session reopens if it is closed. A background-tasks bot's front takes it at once, as a synthetic message. */
-  deliver(botId: string, text: string): Promise<void>;
+  /** Sends a host message into a bot's session: queued while the bot is busy, and the session reopens if it is closed. A background-tasks bot's front answers it after what the user said; the answer to a card of its task `taskId` goes to that task alone. */
+  deliver(botId: string, text: string, taskId?: string): Promise<void>;
   /** Delivers what `deliver` held while the gate was closed (an update draining or applying); called when the gate reopens. */
   releaseHeld(): void;
   /**
@@ -148,7 +140,7 @@ export interface Chats {
    * With `eventId` the message answers that needs-you item, and the host decides where the answer goes:
    * - `answered`: the bot has a pending question linked to this item; it receives `answer` (the message when omitted) as the question's answer, and the item is closed as acted. No chat message is created, and queued answers to the item are cancelled.
    * - `queued`: the bot is busy; the item is closed only when the entry is delivered, never on queueing.
-   * - `sent`: the message is shown and the turn runs; the item is closed as it starts. A background-tasks bot always answers `sent` (its front takes the message even mid-turn) and never `queued`.
+   * - `sent`: the message is shown and the turn runs; the item is closed as it starts. A background-tasks bot always answers `sent` (its front answers it after the turn it is in) and never `queued`.
    * - `refused`: the bot does not exist, the item is not open for this bot any more, an answer to it is already queued, or the host is draining for an update (`UPDATING`; an answer to a question a turn is waiting on is still `answered`, since it ends work).
    * A bot that has no chat open gets one for the message, released again when nothing is left running in it.
    */
@@ -218,7 +210,7 @@ type Chat = {
   /** The routine run whose turn is running, so its questions and approvals park the run instead of waiting for the user. */
   routineRun: string | undefined;
   /** Tool calls of this session waiting in this process for a human wait, by wait id. A wait nobody awaits is answered with a message. */
-  awaiting: Map<string, (wait: Wait, text: string) => void>;
+  awaiting: Map<string, { taskId: string | undefined; closed: (wait: Wait, text: string) => void }>;
   /** External events that reached the bot's current session; the only ones a question may claim to be about. */
   delivered: Set<string>;
   /** Integration or bot settings changed during a standard turn; the thread reopens once the turn ends. A front has its own deferred close. */
@@ -226,11 +218,9 @@ type Chat = {
   /** Messages for the bot that start the next turn once it is free: the user's sends while it was busy, and host messages (a human wait's outcome). */
   inbox: InboxEntry[];
   /** The front session of a background-tasks bot; absent for a standard bot, whose turns run on `thread`. A background-tasks chat never uses `busy` or `inbox`. */
-  front: FrontSession | undefined;
+  front: Front | undefined;
   /** What a background-tasks chat shows as its presence line; always `idle` for a standard bot. */
   presence: Presence;
-  /** What the front has said in the turn running now, for when its result carries no text of its own. */
-  frontText: string;
 };
 
 export function createChats(deps: ChatsDeps): Chats {
@@ -313,8 +303,6 @@ export function createChats(deps: ChatsDeps): Chats {
   /** Closes a chat that is neither shown nor running; its session resumes from disk when the bot is opened again. */
   function release(chat: Chat) {
     if (chat === current || chat.busy || chat.inbox.length || chat.presence !== "idle") return;
-    if (chat.front && !chat.front.idle()) return;
-    chat.front?.tasks.dispose();
     closeSessions(chat, "released");
     chats.delete(chat.bot.id);
   }
@@ -325,7 +313,6 @@ export function createChats(deps: ChatsDeps): Chats {
     dropAwaiting(chat);
     chat.front?.close(reason);
     chat.presence = "idle";
-    chat.frontText = "";
   }
 
   /** The latest rate limit report of each window. The limits belong to the account, not to a chat, so they outlive a new session and a reload; only a background-tasks bot's page is sent them. */
@@ -339,16 +326,11 @@ export function createChats(deps: ChatsDeps): Chats {
     announceBots();
   }
 
-  /** Whether a message of the front's session is the front's own, not an agent's. */
-  const fromFront = (m: SDKMessage) =>
-    (m.type !== "assistant" && m.type !== "stream_event") ||
-    (!m.parent_tool_use_id && !("agent_id" in m && m.agent_id));
-
-  /** What a background-tasks chat's presence says while its front is not streaming: working while agents run. */
+  /** What a background-tasks chat's presence says while its front is not answering: working while tasks run. */
   const restingPresence = (chat: Chat): Presence =>
-    (chat.front?.observer.running() ?? 0) > 0 ? "working" : "idle";
+    (chat.front?.tasks.running() ?? 0) > 0 ? "working" : "idle";
 
-  /** An agent started or ended: the presence line follows, unless the front is streaming, whose result settles it. The front's turn on the task's notification follows, and its end releases an unshown chat. */
+  /** An agent started or ended: the presence line follows, unless the front is streaming, whose rest settles it. */
   function tasksChanged(chat: Chat) {
     if (chat.presence !== "typing") setPresence(chat, restingPresence(chat));
   }
@@ -412,111 +394,60 @@ export function createChats(deps: ChatsDeps): Chats {
    * by the helper's restart. They wait here, in memory, until the gate reopens (`releaseHeld`); a process that is replaced first
    * loses them, which is why what matters survives elsewhere (events stay open items, handoffs are redelivered at start).
    */
-  const held: { botId: string; text: string }[] = [];
+  const held: { botId: string; text: string; taskId: string | undefined }[] = [];
 
-  async function deliver(botId: string, text: string) {
-    if (deps.gate.closed()) {
-      held.push({ botId, text });
+  async function deliver(botId: string, text: string, taskId?: string) {
+    let chat = chats.get(botId);
+    // A task that already runs goes on with it, as the gate opens only once it is over.
+    if (deps.gate.closed() && !(taskId !== undefined && chat?.front?.tasks.isRunning(taskId))) {
+      held.push({ botId, text, taskId });
       return;
     }
     const bot = getBot(dataRoot, botId);
     if (!bot) return;
-    let chat = chats.get(botId);
     if (!chat) {
       const t = await deps.transcript(bot);
       chat = chats.get(botId) ?? createChat(bot, t);
     }
+    // Meant for the task alone: the front, or a conversation that came after it, did not ask.
+    if (taskId !== undefined) return chat.front?.tasks.answered(taskId, text);
     if (chat.front) {
       showDelivered(chat, text);
-      pushToFront(chat, text, true);
+      deps.handoffs.startDelivered(text);
+      toFront(chat, (front) => front.tell(text));
       return;
     }
     chat.inbox.push({ source: "host", text });
     await drain();
   }
 
-  /** Gives a background-tasks bot's front a message, which it takes mid-turn if it is busy; the reply streams through `onFrontMessage`. */
-  function pushToFront(chat: Chat, text: string, synthetic: boolean) {
-    const front = chat.front;
-    if (!front) return;
-    deps.handoffs.startDelivered(text);
+  /** Gives a background-tasks bot's front something to answer; the reply comes through its hooks (`openFrontSession`). */
+  function toFront(chat: Chat, give: (front: Front) => void) {
+    if (!chat.front) return;
     touchBot(dataRoot, chat.bot);
-    setPresence(chat, "typing");
-    front.send(text, synthetic).catch((e: Error) => frontFailed(chat, e));
+    give(chat.front);
   }
 
-  /** A background-tasks front's failure as its chat says it, with the step that fixes a lost sign-in. */
-  const frontError = (message: string) =>
-    isAuthFailure(message) ? `${message}. ${fixStep(HARNESSES.claude.name, "sign in")}` : message;
-
-  function frontFailed(chat: Chat, e: Error) {
-    emit(chat, { type: "error", message: frontError(e.message) });
-    chat.frontText = "";
-    setPresence(chat, restingPresence(chat));
-    release(chat);
-    void drain();
-  }
-
-  /** The front ends a turn on its own schedule, not once per message, so a result closes whatever turn is running. */
-  function onFrontMessage(chat: Chat, m: SDKMessage) {
-    // What an agent says and does is shown through its task, never as the front's own words or tool calls.
-    const own = fromFront(m);
-    if (own) showFrontMessage(chat, m);
-    if (m.type === "assistant" && own)
-      for (const blk of m.message.content) if (blk.type === "text") chat.frontText += blk.text;
-    if ((m.type === "stream_event" || m.type === "assistant") && own) setPresence(chat, "typing");
-    if (m.type !== "result") return;
-    const said = m.subtype === "success" ? m.result || chat.frontText : "";
-    chat.frontText = "";
-    if (m.subtype === "success" && !m.is_error) {
+  function frontTurnEnded(chat: Chat, out: TurnResult | Error) {
+    dropAwaiting(chat, (taskId) => taskId === undefined);
+    if (out instanceof Error) emit(chat, { type: "error", message: out.message });
+    else {
       emit(chat, { type: "done" });
-      if (said.trim()) {
-        recordMessage(db, chat.bot.id, { from: "bot", text: said, at: Date.now() });
-        deps.botSaid(chat.bot.id, said);
+      if (out.text.trim()) {
+        recordMessage(db, chat.bot.id, { from: "bot", text: out.text, at: Date.now() });
+        deps.botSaid(chat.bot.id, out.text);
       }
-    } else {
-      const detail = "errors" in m ? m.errors.join("; ") : m.result;
-      emit(chat, {
-        type: "error",
-        message: frontError(`turn failed (${m.subtype}): ${detail}`),
-      });
     }
-    setPresence(chat, restingPresence(chat));
-    void afterFrontTurn(chat);
   }
 
-  async function afterFrontTurn(chat: Chat) {
+  async function frontRests(chat: Chat) {
+    setPresence(chat, restingPresence(chat));
     const usage = await chat.front
       ?.contextUsage()
       .catch((e) => console.error(`[host] context usage failed: ${(e as Error).message}`));
     if (usage) emit(chat, { type: "context", ...usage });
-    // A close that waited for the agents (changed settings, an expiring token) applies once the front is idle.
-    chat.front?.settle();
     release(chat);
     void drain();
-  }
-
-  function showCompaction(chat: Chat, m: SDKMessage) {
-    if (m.type === "system" && m.subtype === "compact_boundary")
-      emit(chat, {
-        type: "compacted",
-        trigger: m.compact_metadata.trigger,
-        preTokens: m.compact_metadata.pre_tokens,
-      });
-  }
-
-  /**
-   * What a background-tasks chat shows of its front: each reply whole, once written, while the presence line says the bot is typing.
-   * Its tool calls start, steer and stop tasks, which the Tasks section of the bot panel follows, so the conversation holds only what was said.
-   */
-  function showFrontMessage(chat: Chat, m: SDKMessage) {
-    showCompaction(chat, m);
-    if (m.type !== "assistant") return;
-    for (const blk of m.message.content)
-      if (blk.type === "text" && blk.text.trim()) {
-        emit(chat, { type: "text_start", at: Date.now() });
-        emit(chat, { type: "delta", text: blk.text });
-      }
   }
 
   const showTurnEvent = (chat: Chat, e: TurnEvent) =>
@@ -560,12 +491,14 @@ export function createChats(deps: ChatsDeps): Chats {
   }
 
   /**
-   * No tool call of the chat waits in this process any more: its turn ended or its session closed. Their waits stay open and an answer reaches the session as a message, except a question linked to an event that a call still waited for: the bot was never told to expect a message, so it ends and answering it later must not acknowledge the event. A question that was parked first stays open.
+   * No tool call of the chat, or of those `whose` picks by task, waits in this process any more: its turn ended or its session closed. Their waits stay open and an answer reaches the session as a message, except a question linked to an event that a call still waited for: the bot was never told to expect a message, so it ends and answering it later must not acknowledge the event. A question that was parked first stays open.
    */
-  function dropAwaiting(chat: Chat) {
-    if (!chat.awaiting.size) return;
-    const dropped = new Set(chat.awaiting.keys());
-    chat.awaiting.clear();
+  function dropAwaiting(chat: Chat, whose: (taskId: string | undefined) => boolean = () => true) {
+    const dropped = new Set(
+      [...chat.awaiting].filter(([, a]) => whose(a.taskId)).map(([id]) => id),
+    );
+    if (!dropped.size) return;
+    for (const id of dropped) chat.awaiting.delete(id);
     for (const w of deps.waits.list(chat.bot.id))
       if (dropped.has(w.id) && w.kind === "question" && w.payload.eventId !== undefined) {
         console.error(
@@ -632,7 +565,8 @@ export function createChats(deps: ChatsDeps): Chats {
       runId: null,
       sessionId: currentSession(chat.bot),
     });
-    chat.awaiting.set(id, (wait, text) => resolve({ wait, text }));
+    const taskId = "taskId" in spec.payload ? spec.payload.taskId : undefined;
+    chat.awaiting.set(id, { taskId, closed: (wait, text) => resolve({ wait, text }) });
     const gone = () => {
       if (chat.awaiting.delete(id)) onGone?.(id);
     };
@@ -641,8 +575,8 @@ export function createChats(deps: ChatsDeps): Chats {
     return promise;
   }
 
-  /** `chat` is read lazily: the sessions are created while their chat is being built. */
-  const sessionHooks = (bot: Bot, chat: () => Chat): ThreadHooks => ({
+  /** `chat` is read lazily: the sessions are created while their chat is being built. `taskId` is the background task whose session it is. */
+  const sessionHooks = (bot: Bot, chat: () => Chat, taskId?: string): ThreadHooks => ({
     onMemory: (scope, text) => {
       if (scope === "user" || current?.bot.id === bot.id)
         broadcast({ type: "memory", scope, text });
@@ -662,7 +596,7 @@ export function createChats(deps: ChatsDeps): Chats {
       const late = Promise.withResolvers<undefined>();
       const answer = waitFor(
         chat(),
-        { kind: "question", payload: q, actions: [] },
+        { kind: "question", payload: { ...q, taskId }, actions: [] },
         parked,
         (id) => {
           deps.waits.park(id);
@@ -687,7 +621,7 @@ export function createChats(deps: ChatsDeps): Chats {
         c,
         {
           kind: "tool_approval",
-          payload: { tool, input, canonical: canonicalInput(input), reason },
+          payload: { tool, input, canonical: canonicalInput(input), reason, taskId },
           actions: approvalActions(tool, once || deps.integrations.locked(tool)),
         },
         parked,
@@ -708,7 +642,7 @@ export function createChats(deps: ChatsDeps): Chats {
       const late = Promise.withResolvers<undefined>();
       const answer = waitFor(
         chat(),
-        googleConfirmation(c),
+        googleConfirmation({ ...c, taskId }),
         parked ? AbortSignal.any([signal, parked]) : signal,
         () => parked && late.resolve(undefined),
       );
@@ -724,29 +658,45 @@ export function createChats(deps: ChatsDeps): Chats {
   const openThread = (bot: Bot, resume: boolean, chat: () => Chat): BotThread =>
     openBotThread(deps, bot, resume, sessionHooks(bot, chat));
 
-  /** The front session of a background-tasks bot; a standard bot has none. */
-  const openFrontSession = (
-    bot: Bot,
-    resume: boolean,
-    chat: () => Chat,
-  ): FrontSession | undefined => {
+  /** The open cards of one background task. */
+  const cardsOf = (bot: Bot, taskId: string) =>
+    deps.waits.list(bot.id).filter((w) => "taskId" in w.payload && w.payload.taskId === taskId);
+
+  /**
+   * The front of a background-tasks bot, with its tasks; a standard bot has none. It shows each reply whole, once written, while the
+   * presence line says the bot is typing. Its tool calls start, steer and stop tasks, which the Tasks section of the bot panel follows,
+   * so the conversation holds only what was said.
+   */
+  const openFrontSession = (bot: Bot, resume: boolean, chat: () => Chat): Front | undefined => {
     if (bot.chatMode !== "background_tasks") return undefined;
-    const hooks = sessionHooks(bot, chat);
-    return openFront({ ...deps, hostServers: deps.frontServers }, bot, {
+    return openFront(deps, bot, {
       resume,
       idleMs: deps.frontIdleMs ?? 10 * 60_000,
       log: (l) => console.error(l),
-      onMemory: hooks.onMemory,
-      delegate: hostDelegate(hooks),
+      onMemory: sessionHooks(bot, chat).onMemory,
+      delegate: (taskId) => hostDelegate(sessionHooks(bot, chat, taskId)),
       store: deps.loop,
       emit: (e) => emitLoop(chat(), e),
       changed: () => tasksChanged(chat()),
-      dispatch: (text) => pushToFront(chat(), text, true),
-      onMessage: (m) => onFrontMessage(chat(), m),
-      onEnd: (e) => {
-        dropAwaiting(chat());
-        frontFailed(chat(), e);
+      asking(taskId) {
+        dropAwaiting(chat(), (id) => id === taskId);
+        return cardsOf(bot, taskId).length > 0;
       },
+      dropCards(taskId) {
+        for (const w of cardsOf(bot, taskId))
+          deps.waits.resolve(w.id, "cancelled", "its task is over");
+      },
+      onText(text) {
+        if (!text.trim()) return;
+        emit(chat(), { type: "text_start", at: Date.now() });
+        emit(chat(), { type: "delta", text });
+      },
+      onBusy: () => setPresence(chat(), "typing"),
+      onEvent: (e) => {
+        if (e.type === "compacted") emit(chat(), e);
+      },
+      onTurn: (out) => frontTurnEnded(chat(), out),
+      onRest: () => void frontRests(chat()),
     });
   };
 
@@ -774,10 +724,11 @@ export function createChats(deps: ChatsDeps): Chats {
       inbox,
       front: openFrontSession(bot, hasSession, () => chat),
       presence: "idle",
-      frontText: "",
       thread: openThread(bot, hasSession, () => chat),
     };
     chats.set(bot.id, chat);
+    // What an earlier run of the app left queued.
+    chat.front?.tasks.pump();
     return chat;
   }
 
@@ -789,7 +740,7 @@ export function createChats(deps: ChatsDeps): Chats {
       ...chat.history,
       ...(chat.front
         ? [
-            ...chat.front.observer.statusEvents(),
+            ...chat.front.tasks.statusEvents(),
             { type: "presence" as const, state: chat.presence },
             ...rateLimits.values(),
           ]
@@ -809,20 +760,8 @@ export function createChats(deps: ChatsDeps): Chats {
     broadcast(filesEvent(dataRoot, chat.bot.id));
     broadcast(deps.routinesEvent(chat.bot.id));
     broadcast(deps.workEvent(chat.bot.id));
-    recoverFront(chat);
-  }
-
-  /** A chat opening after an app restart (or a front that died) tells its front about the agents that were cut off, so it resumes them. */
-  function recoverFront(chat: Chat) {
-    const front = chat.front;
-    if (!front?.needsRecovery()) return;
-    setPresence(chat, "typing");
-    front.recover().then(
-      (told) => {
-        if (!told) setPresence(chat, restingPresence(chat));
-      },
-      (e: Error) => frontFailed(chat, e),
-    );
+    // After an app restart its front hears about the tasks that were cut off, so that it resumes them.
+    chat.front?.recover();
   }
 
   async function switchTo(bot: Bot) {
@@ -843,7 +782,6 @@ export function createChats(deps: ChatsDeps): Chats {
   async function drop(botId: string) {
     const chat = chats.get(botId);
     if (chat) {
-      chat.front?.tasks.dispose();
       closeSessions(chat, "bot deleted");
       chats.delete(botId);
     }
@@ -877,9 +815,8 @@ export function createChats(deps: ChatsDeps): Chats {
 
   function startSession(chat: Chat): boolean {
     if (!canStartSession(chat)) return false;
-    // The queue belongs to the conversation that ends here.
-    chat.front?.tasks.cancelAllQueued();
-    chat.front?.tasks.dispose();
+    // The tasks belong to the conversation that ends here.
+    chat.front?.tasks.cancelAll();
     closeSessions(chat, "new session");
     newSession(dataRoot, chat.bot);
     chat.delivered.clear();
@@ -911,7 +848,8 @@ export function createChats(deps: ChatsDeps): Chats {
     if (deps.gate.closed()) return { outcome: "refused", reason: UPDATING };
     if (chat.front) {
       userSaid(chat, shown, refs);
-      pushToFront(chat, text, false);
+      deps.handoffs.startDelivered(text);
+      toFront(chat, (front) => front.send(text));
       if (eventId !== undefined) deps.items.acted(chat.bot.id, eventId, answer ?? shown);
       return { outcome: "sent" };
     }
@@ -959,7 +897,6 @@ export function createChats(deps: ChatsDeps): Chats {
     setModelSettings(dataRoot, chat.bot.id, { effort });
     chat.bot.effort = effort;
     await chat.thread.setEffort(effort);
-    chat.front?.setAgentSettings({ effort: EffortLevel.parse(effort) });
     if (!chat.front) emit(chat, { type: "info", text: `effort → ${effort}` });
   }
 
@@ -973,7 +910,6 @@ export function createChats(deps: ChatsDeps): Chats {
         setModelSettings(dataRoot, chat.bot.id, { model });
         chat.bot.model = model;
         await chat.thread.setModel(model);
-        chat.front?.setAgentSettings({ model });
         // A background-tasks chat shows only the conversation; the setting is about its tasks, and the settings say where it stands.
         if (!chat.front) emit(chat, { type: "info", text: `model → ${model}` });
         if (picked.defaultEffort !== null && !picked.efforts.some((e) => e.id === chat.bot.effort))
@@ -992,8 +928,6 @@ export function createChats(deps: ChatsDeps): Chats {
       },
       async setHarness(harness) {
         const catalog = await deps.harnesses.get(harness);
-        if (chat.bot.chatMode === "background_tasks" && !catalog.backgroundTasks)
-          return `${catalog.name} cannot run background tasks; switch the bot to standard chat first`;
         if (!catalog.available) return `${catalog.name} is not available: ${catalog.detail}`;
         const model = catalog.models.find((m) => m.id === catalog.defaultModel);
         if (!model) return `${catalog.name} offers no default model`;
@@ -1019,7 +953,7 @@ export function createChats(deps: ChatsDeps): Chats {
     deliver,
     releaseHeld() {
       for (const h of held.splice(0))
-        deliver(h.botId, h.text).catch((e: Error) =>
+        deliver(h.botId, h.text, h.taskId).catch((e: Error) =>
           console.error(`[chats] held delivery to ${h.botId} failed: ${e.message}`),
         );
     },
@@ -1066,7 +1000,7 @@ export function createChats(deps: ChatsDeps): Chats {
       const waiting = chat?.awaiting.get(wait.id);
       if (!chat || !waiting) return false;
       chat.awaiting.delete(wait.id);
-      waiting(wait, text);
+      waiting.closed(wait, text);
       return true;
     },
     pendingAskFor,
@@ -1090,8 +1024,7 @@ export function createChats(deps: ChatsDeps): Chats {
     reconfigure(botId, reason) {
       for (const chat of botId === undefined ? chats.values() : [chats.get(botId)]) {
         if (!chat) continue;
-        // Closing a front kills its agents, so it closes once it is idle.
-        if (chat.front) chat.front.closeWhenIdle(reason);
+        if (chat.front) chat.front.reopen(reason);
         else if (chat.busy) chat.configStale = true;
         else closeSessions(chat, reason);
       }
@@ -1101,10 +1034,7 @@ export function createChats(deps: ChatsDeps): Chats {
         ? [deps.routinesEvent(current.bot.id), deps.workEvent(current.bot.id), chatEvent(current)]
         : [],
     close() {
-      for (const chat of chats.values()) {
-        chat.front?.tasks.dispose();
-        closeSessions(chat, "shutdown");
-      }
+      for (const chat of chats.values()) closeSessions(chat, "shutdown");
       filesWatcher?.close();
     },
   };

@@ -6,6 +6,9 @@ export type TurnEvent =
   | { type: "tool"; name: string; input: string }
   | { type: "compacted"; trigger: "manual" | "auto"; preTokens: number };
 
+/** What a session tells the host: what the turn shows, and the end of a block of text, from a harness that says so before the next event. */
+export type SessionEvent = TurnEvent | { type: "text_end" };
+
 /** What one turn used. */
 export interface TurnUsage {
   inputTokens: number;
@@ -44,7 +47,7 @@ export type CallDecision =
 
 /** What a running session asks of the host. */
 export interface SessionHost {
-  emit: (e: TurnEvent) => void;
+  emit: (e: SessionEvent) => void;
   /** Decides a tool call the harness asks about. The adapter answers with it; it never decides itself. */
   decide: (call: ToolCall) => Promise<CallDecision>;
   log: (line: string) => void;
@@ -71,8 +74,6 @@ export interface HarnessSession {
 
 /** How a harness behaves where harnesses differ. Shared code reads these; it never compares ids. */
 export interface HarnessTraits {
-  /** Whether a chat on it can run in background-tasks mode. */
-  backgroundTasks: boolean;
   /** False: the host refuses to open a bot that must run isolated. */
   confinesShell: boolean;
   /** How long the CLI waits for an MCP call before it gives up; null when it has no limit. */

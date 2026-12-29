@@ -51,7 +51,7 @@ interface GoogleApproval {
 /** What the session's host does with Google's own approval request. */
 export interface GoogleConfirmations {
   /** An unused Allow for exactly this tool and input; using it up is part of the read. */
-  take(tool: string, input: Record<string, unknown>): GoogleApproval | undefined;
+  take: (tool: string, input: Record<string, unknown>) => GoogleApproval | undefined;
   /**
    * Shows the prompt. Attended: resolves with the answer, and an Allow is then used up; `restore` is that of `GoogleApproval`.
    * Unattended: resolves at once with what the bot is told. `signal` aborts when the CLI gives the call up: an answer must then not
@@ -62,6 +62,8 @@ export interface GoogleConfirmations {
     input: Record<string, unknown>;
     prompt: GooglePrompt;
     signal: AbortSignal;
+    /** The goal of the background task that calls, for the card to name. */
+    task?: string;
   }): Promise<{ allowed: true; restore: () => void } | { allowed: false; message: string }>;
 }
 

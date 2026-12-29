@@ -1,16 +1,23 @@
 import { randomBytes } from "node:crypto";
 
-import type { ServerEvent } from "@tomte/contract/events";
+import type { ServerEvent, TaskState } from "@tomte/contract/events";
 
-import { isFinal, type LoopTask, type SessionLog } from "./store.ts";
-import { MAX_FINDINGS, type TaskView, type WorkTask } from "./work-state.ts";
-
-/** How long a dispatched queue entry may wait for its agent to start before the front is asked again. */
-export const DISPATCH_TIMEOUT_MS = 120_000;
-/** How often the front is asked to start a queue entry before the entry fails. */
-export const MAX_DISPATCHES = 2;
-/** How often the queue is looked at, apart from the moments a task changes. */
-const PUMP_EVERY_MS = 5000;
+import type { BotThread, HostDelegate } from "../bots/index.ts";
+import type { TurnEvent } from "../harness/index.ts";
+import {
+  isFinal,
+  type ActivityType,
+  type LoopTask,
+  type Progress,
+  type SessionLog,
+} from "./store.ts";
+import {
+  MAX_FINDINGS,
+  MAX_PARALLEL,
+  endNotice,
+  type TaskView,
+  type WorkTask,
+} from "./work-state.ts";
 
 /** What a task's agent verified so far, newest last: the findings of its progress records, as the page and the work state list them. */
 export function findingsOf(log: SessionLog, taskId: string): string[] {
@@ -49,7 +56,7 @@ export interface TaskDetail {
 
 /**
  * The tasks of a session grouped as the work state lists them, in the order the log holds them. A task that holds a slot is
- * running or interrupted (a restart cut it off; a steer can still continue it), a queued one waits, and an ended one is final;
+ * running or interrupted (a restart cut it off; an instruction can still continue it), a queued one waits, and an ended one is final;
  * `ended` is oldest end first. `detail` adds the status line and findings of the tasks that hold a slot.
  */
 export function foldTasks(
@@ -79,203 +86,458 @@ export function foldTasks(
   };
 }
 
-export type QueueResult = { ok: true; id: string } | { ok: false; error: string };
+/** What the front asks for when it starts or queues a task. `brief` is all the task is told, `goal` that in one line. */
+export interface TaskRequest {
+  goal: string;
+  brief: string;
+  agent: string;
+  model?: string | undefined;
+  effort?: string | undefined;
+}
+
+/** What the front is told of a request. */
+export type TaskAnswer = { ok: true; text: string } | { ok: false; error: string };
+
+/** What a task's session is opened with. */
+export interface TaskSession {
+  model: string;
+  effort: string;
+  agentType: string | undefined;
+  /** The harness's own id of the session to resume. */
+  nativeId: string | undefined;
+  /** Names the task on every card of its. */
+  named: (delegate: HostDelegate) => HostDelegate;
+  onProgress: (progress: Progress) => void;
+  onText: (text: string) => void;
+}
 
 export interface TasksDeps {
   log: SessionLog;
-  /** Agent slots; a queue entry is due only while one is free. */
-  maxParallel: number;
-  /** Asks the front to start a queue entry: gives it a synthetic message. */
-  dispatch: (message: string) => void;
-  /** Shows the page a queued task, or one that failed to start. */
+  /** Opens nothing yet: the thread's first `send` does. */
+  open(taskId: string, o: TaskSession): BotThread;
+  /** The model and effort a task runs on: the bot's as set now, but for what the front asked. A string says why it cannot. */
+  settings(
+    model: string | undefined,
+    effort: string | undefined,
+  ): Promise<{ model: string; effort: string } | string>;
+  /** Shows the page a task, its status line or its report. */
   emit: (e: ServerEvent) => void;
+  /** A task started or ended. */
+  changed: () => void;
+  /** Tells the front something the app says. */
+  tell: (text: string) => void;
+  /** The task's turn is over; true when a card it opened still waits for the owner, whose answer then comes through `answered`. */
+  asking: (taskId: string) => boolean;
+  /** The task was stopped, so the cards it opened are pointless. */
+  dropCards: (taskId: string) => void;
   now?: () => number;
-  /** Runs `fn` every `ms` until the returned function is called. */
-  every?: (fn: () => void, ms: number) => () => void;
-  dispatchTimeoutMs?: number;
 }
 
+/** One task's run: a thread that lives from its first prompt to its report. */
+interface Run {
+  /** Absent until its settings are known. */
+  thread?: BotThread;
+  /** What it is to be told when its turn ends. */
+  steers: string[];
+  /** Set while it has nothing to do until a card is answered. */
+  wake?: (() => void) | undefined;
+  /** It was stopped or the chat closed, so what its thread still does is of no interest. */
+  over: boolean;
+  /** Its session has answered, so its native id is worth keeping. */
+  started: boolean;
+  /** The last thing the agent said. */
+  said: string;
+  /** How many of its calls wait for the owner, and the status line from before the first. */
+  cards: number;
+  before?: string | undefined;
+}
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+const refused = (error: string): TaskAnswer => ({ ok: false, error });
+const unknown = (id: string) =>
+  refused(`No task with id ${JSON.stringify(id)}. Use an id from the latest <work_state>.`);
+
+/** What a tool call of a task is in its log and on its status line; undefined for the host's own tools. */
+function activityOf(name: string, input: string): { type: ActivityType; text: string } | undefined {
+  if (name.startsWith("mcp__loop__") || name.startsWith("mcp__host__")) return undefined;
+  const args = JSON.parse(input) as Record<string, unknown>;
+  const first = (...keys: string[]) =>
+    keys.map((k) => args[k]).find((v): v is string => typeof v === "string");
+  if (name === "WebSearch") return { type: "search", text: first("query") ?? "" };
+  if (name === "WebFetch") return { type: "open", text: first("url") ?? "" };
+  const what = first("command", "file_path", "pattern") ?? JSON.stringify(args);
+  return { type: "tool", text: `${name}: ${clip(what, 300)}` };
+}
+
+const STATUS_WORDS = { search: "Searching for ", open: "Reading ", tool: "" } as const;
+
 /**
- * The app queue of one session, over the task log: a queued task waits for a free slot and, when it has one, for the task it
- * follows to end. Once it is due the front is asked to start it, and the Agent call that names its id claims it. A request the
- * front does not answer is repeated, and a queued task that stays unanswered fails.
+ * The background tasks of one session. Each is a thread of its own on the bot's harness, which the host starts, steers, stops and
+ * resumes; at most `MAX_PARALLEL` run, a queued one waits for a free slot and for the task it follows. A task ends with one report.
  */
 export class Tasks {
-  /** Queue entries the front was asked to start and whose agent has not started yet; `at` 0 is a request that timed out. */
-  private readonly dispatched = new Map<string, { at: number; attempts: number }>();
-  /** The agent id each started queue entry became, so the front's old ids keep working. */
-  private readonly startedAs = new Map<string, string>();
+  private readonly runs = new Map<string, Run>();
+  /** One live line per running task. */
+  private readonly statuses = new Map<string, string>();
   private readonly now: () => number;
-  private readonly every: (fn: () => void, ms: number) => () => void;
-  private stopTimer: (() => void) | undefined;
-  private pumping = false;
-  private disposed = false;
+  private closed = false;
 
   constructor(private readonly d: TasksDeps) {
     this.now = d.now ?? Date.now;
-    this.every =
-      d.every ??
-      ((fn, ms) => {
-        const timer = setInterval(fn, ms);
-        timer.unref();
-        return () => clearInterval(timer);
-      });
-    this.sync();
   }
 
-  /** The agent id a queue id became, or the id itself. */
-  resolve(id: string): string {
-    return this.startedAs.get(id) ?? id;
+  /** How many tasks run now; an interrupted one does not. */
+  running(): number {
+    return this.runs.size;
   }
 
-  private get(id: string): LoopTask | undefined {
-    return this.d.log.getTask(this.resolve(id));
+  isRunning(id: string): boolean {
+    return this.runs.has(id);
   }
 
-  queue(goal: string, agentType: string, after: string | null): QueueResult {
-    let waitsFor: string | undefined;
-    if (after !== null) {
-      const target = this.get(after);
-      if (!target)
-        return {
-          ok: false,
-          error: `No task with id ${after}. Use an id from <work_state>, or null.`,
-        };
-      if (!isFinal(target.status)) waitsFor = target.taskId;
-    }
-    const id = `q-${randomBytes(4).toString("hex")}`;
-    this.d.log.putTask(
-      { taskId: id, agentType, goal, status: "queued", startedAt: this.now(), after: waitsFor },
-      this.now(),
-    );
-    this.emitTask(id);
+  /** The session's tasks grouped as the work state lists them. */
+  view(): TaskView {
+    return foldTasks(this.d.log.tasks(), (t) => ({
+      line: this.statuses.get(t.taskId),
+      findings: findingsOf(this.d.log, t.taskId),
+      steers: this.d.log.events("steer", t.taskId).filter((e) => e.state === "sent").length,
+    }));
+  }
+
+  /** The live status lines, for a page that connects while tasks run. */
+  statusEvents(): ServerEvent[] {
+    return [...this.statuses].map(([taskId, text]) => ({ type: "task_status", taskId, text }));
+  }
+
+  /** The tasks an app restart cut off that nothing will continue by itself; one whose card is open goes on with its answer. */
+  interrupted(): LoopTask[] {
+    return this.d.log.tasks().filter((t) => t.status === "interrupted" && !this.d.asking(t.taskId));
+  }
+
+  async start(o: TaskRequest): Promise<TaskAnswer> {
+    const on = await this.d.settings(o.model, o.effort);
+    if (typeof on === "string") return refused(on);
+    if (this.closed) return refused("This chat was closed.");
+    if (this.free() <= 0)
+      return refused(
+        `All ${MAX_PARALLEL} slots are taken. Queue it with queue_task and after null instead.`,
+      );
+    const t = this.add(o, { ...on, status: "running" });
+    this.run(t, o.brief, "Starting");
+    return { ok: true, text: `Started as ${t.taskId}. Its result will be posted in this chat.` };
+  }
+
+  async queue(o: TaskRequest, after: string | null): Promise<TaskAnswer> {
+    // Without a model of its own it runs on what the bot is set to when it starts.
+    const on = o.model || o.effort ? await this.d.settings(o.model, o.effort) : {};
+    if (typeof on === "string") return refused(on);
+    if (this.closed) return refused("This chat was closed.");
+    const blocker = after === null ? undefined : this.d.log.getTask(after);
+    if (after !== null && !blocker) return unknown(after);
+    const t = this.add(o, {
+      ...on,
+      status: "queued",
+      after: blocker && !isFinal(blocker.status) ? blocker.taskId : undefined,
+    });
     this.pump();
-    return { ok: true, id };
+    return { ok: true, text: `Queued as ${t.taskId}. It starts by itself.` };
   }
 
-  cancelQueued(id: string): QueueResult {
-    const t = this.d.log.getTask(id);
-    if (t?.status !== "queued")
-      return {
-        ok: false,
-        error: `No queued task with id ${id}. Running tasks are stopped with TaskStop.`,
-      };
-    this.cancel(t);
-    this.sync();
-    return { ok: true, id };
-  }
-
-  /** Cancels every queued task, as when the session they belong to ends. */
-  cancelAllQueued(): void {
-    for (const t of this.d.log.tasks()) if (t.status === "queued") this.cancel(t);
-    this.sync();
-  }
-
-  private cancel(t: LoopTask) {
-    this.dispatched.delete(t.taskId);
-    this.d.log.setStatus(t.taskId, "cancelled", this.now());
+  private add(o: TaskRequest, more: Pick<LoopTask, "status"> & Partial<LoopTask>): LoopTask {
+    const now = this.now();
+    const t: LoopTask = {
+      taskId: `t-${randomBytes(4).toString("hex")}`,
+      agentType: o.agent,
+      goal: o.goal.replace(/\s+/g, " ").trim(),
+      brief: o.brief,
+      startedAt: now,
+      updatedAt: now,
+      ...more,
+    };
+    this.d.log.putTask(t, now);
     this.emitTask(t.taskId);
+    return t;
   }
 
-  /** The dispatched queue entry an Agent call belongs to: the one it names. */
-  claim(call: {
-    name?: string | undefined;
-    description?: string | undefined;
-    prompt?: string | undefined;
-  }): string | undefined {
-    for (const id of this.dispatched.keys())
-      if (call.name === id || call.description?.includes(id) || call.prompt?.includes(id))
-        return id;
-    return undefined;
+  /** The front gives a task an instruction: a running one hears it once its turn is over, one that is not running goes on with it. */
+  steer(id: string, instruction: string): TaskAnswer {
+    const t = this.d.log.getTask(id);
+    if (!t) return unknown(id);
+    if (t.status === "queued")
+      return refused(`${id} has not started. Stop it and queue it again with the change.`);
+    const was = this.runs.has(id);
+    const r = this.instruct(t, instruction);
+    if (!r.ok) return r;
+    this.d.log.append({
+      kind: "steer",
+      taskId: id,
+      at: this.now(),
+      state: "sent",
+      text: instruction,
+    });
+    return {
+      ok: true,
+      text: was ? "It gets the instruction after its current step." : "It is running again.",
+    };
   }
 
-  /** The agent `taskId` started the dispatched queue entry `queuedId`: the entry's row goes, and the tasks that waited for it wait for the agent. Returns the entry. */
-  started(queuedId: string, taskId: string): LoopTask | undefined {
-    const entry = this.d.log.getTask(queuedId);
-    this.dispatched.delete(queuedId);
-    if (entry?.status !== "queued") return undefined;
-    this.d.log.removeTask(queuedId);
-    this.d.log.retarget(queuedId, taskId);
-    this.startedAs.set(queuedId, taskId);
-    return entry;
+  /** What became of a card of the task that no call waits for any more, such as the owner's answer; a task that is over has no use for it. */
+  answered(id: string, text: string): void {
+    const t = this.d.log.getTask(id);
+    if (t?.status === "running" || t?.status === "interrupted") this.instruct(t, text);
   }
 
-  /** How many queue entries the front was asked to start and has not answered within the dispatch timeout. */
-  awaiting(): number {
-    const now = this.now();
-    const timeout = this.d.dispatchTimeoutMs ?? DISPATCH_TIMEOUT_MS;
-    return [...this.dispatched.values()].filter((req) => req.at > 0 && now - req.at <= timeout)
-      .length;
-  }
-
-  /** Queue entries whose wait is over, as many as there are free slots, in the order they were queued. */
-  due(): LoopTask[] {
-    const now = this.now();
-    const timeout = this.d.dispatchTimeoutMs ?? DISPATCH_TIMEOUT_MS;
-    for (const [id, req] of this.dispatched)
-      if (req.at > 0 && now - req.at > timeout) this.dispatched.set(id, { ...req, at: 0 });
-    const tasks = this.d.log.tasks();
-    const holding = tasks.filter(
-      (t) => t.status === "running" || t.status === "interrupted",
-    ).length;
-    const waiting = [...this.dispatched.values()].filter((req) => req.at > 0).length;
-    let free = this.d.maxParallel - holding - waiting;
-    const due: LoopTask[] = [];
-    for (const t of tasks) {
-      if (free <= 0) break;
-      if (t.status !== "queued" || (this.dispatched.get(t.taskId)?.at ?? 0) > 0) continue;
-      if (t.after !== undefined) {
-        const blocker = this.get(t.after);
-        if (blocker && !isFinal(blocker.status)) continue;
-      }
-      due.push(t);
-      free--;
-    }
-    return due;
-  }
-
-  /** Asks the front to start what is due, and fails what it did not start after repeated requests. Called whenever a task changes and on a timer. */
-  pump(): void {
-    if (this.pumping || this.disposed) return;
-    this.pumping = true;
-    try {
-      for (const t of this.due()) {
-        const attempts = (this.dispatched.get(t.taskId)?.attempts ?? 0) + 1;
-        if (attempts > MAX_DISPATCHES) {
-          this.dispatched.delete(t.taskId);
-          this.d.log.setStatus(t.taskId, "failed", this.now());
-          this.emitTask(t.taskId);
-          continue;
-        }
-        this.dispatched.set(t.taskId, { at: this.now(), attempts });
-        this.d.dispatch(
-          `Start queued task ${t.taskId} (agent: ${t.agentType ?? "researcher"}): ${t.goal}`,
+  private instruct(t: LoopTask, text: string): TaskAnswer {
+    if (this.closed) return refused("This chat was closed.");
+    const run = this.runs.get(t.taskId);
+    if (run) {
+      run.steers.push(text);
+      run.wake?.();
+    } else {
+      // An interrupted task still holds its slot.
+      if (t.status !== "interrupted" && this.free() <= 0)
+        return refused(
+          `All ${MAX_PARALLEL} slots are taken, so ${t.taskId} cannot go on now. Queue a new task instead.`,
         );
+      const prompt = this.resumePrompt(t, text);
+      const again: LoopTask = { ...t, status: "running", endedAt: undefined };
+      this.d.log.putTask(again, this.now());
+      this.emitTask(t.taskId);
+      this.run(again, prompt, "Resuming");
+    }
+    return { ok: true, text: "" };
+  }
+
+  /** Says everything a session that lost its history needs: the harness may have dropped it, and an older build's task has none. */
+  private resumePrompt(t: LoopTask, instruction: string): string {
+    const report = this.d.log.events("report", t.taskId).at(-1)?.text;
+    const findings = findingsOf(this.d.log, t.taskId);
+    return [
+      "You were given this task earlier:",
+      t.brief ?? t.goal,
+      ...(findings.length
+        ? [`What you had found:\n${findings.map((f) => `- ${f}`).join("\n")}`]
+        : []),
+      ...(report === undefined ? [] : [`Your last report on it:\n${report}`]),
+      `Go on with it. The instruction now:\n${instruction}`,
+    ].join("\n\n");
+  }
+
+  stop(id: string): TaskAnswer {
+    const t = this.d.log.getTask(id);
+    if (!t) return unknown(id);
+    if (isFinal(t.status)) return refused(`${id} has already ended (${t.status}).`);
+    this.end(id, "cancelled");
+    this.d.dropCards(id);
+    this.settled();
+    return { ok: true, text: t.status === "queued" ? `Dropped ${id}.` : `Stopped ${id}.` };
+  }
+
+  /** Cancels every task that is not over, with its cards, because the conversation they belong to ends. */
+  cancelAll(): void {
+    for (const { taskId, status } of this.d.log.tasks())
+      if (!isFinal(status)) {
+        this.end(taskId, "cancelled");
+        this.d.dropCards(taskId);
       }
-    } finally {
-      this.pumping = false;
-    }
-    this.sync();
   }
 
-  /** The queue is looked at on a timer only while something is queued. */
-  private sync() {
-    const queued = !this.disposed && this.d.log.tasks().some((t) => t.status === "queued");
-    if (queued && !this.stopTimer) this.stopTimer = this.every(() => this.pump(), PUMP_EVERY_MS);
-    else if (!queued && this.stopTimer) {
-      this.stopTimer();
-      this.stopTimer = undefined;
+  /** The chat closes: what runs is interrupted and can be continued, what is queued stays. */
+  close(): void {
+    this.closed = true;
+    for (const [id, run] of this.runs) {
+      this.keepSession(id, run);
+      this.end(id, "interrupted");
     }
   }
 
-  /** Stops looking at the queue, as when the chat is gone; what is stored stays. */
-  dispose(): void {
-    this.disposed = true;
-    this.sync();
+  /** Slots no task holds; an interrupted one may still go on, so it keeps its own. */
+  private free(): number {
+    const { running } = foldTasks(this.d.log.tasks());
+    return MAX_PARALLEL - running.length;
+  }
+
+  /** Starts the queued tasks whose wait is over, in the order they were queued, while slots are free. */
+  pump(): void {
+    if (this.closed) return;
+    let free = this.free();
+    for (const t of this.d.log.tasks()) {
+      if (free <= 0) return;
+      if (t.status !== "queued") continue;
+      const blocker = t.after === undefined ? undefined : this.d.log.getTask(t.after);
+      if (blocker && !isFinal(blocker.status)) continue;
+      free--;
+      const started: LoopTask = {
+        ...t,
+        status: "running",
+        startedAt: this.now(),
+        after: undefined,
+      };
+      this.d.log.putTask(started, this.now());
+      this.emitTask(t.taskId);
+      this.run(started, t.brief ?? t.goal, "Starting");
+    }
+  }
+
+  /** Runs a task that the log already has as running. */
+  private run(t: LoopTask, prompt: string, status: string): void {
+    this.setStatus(t.taskId, status);
+    const run: Run = { steers: [], over: false, started: false, said: "", cards: 0 };
+    this.runs.set(t.taskId, run);
+    this.d.changed();
+    this.work(t, run, prompt).catch((e: Error) => {
+      if (run.over) return;
+      // Nobody is left to use an answer to them.
+      this.d.dropCards(t.taskId);
+      this.finish(
+        t.taskId,
+        run,
+        "failed",
+        `This one failed (${e.message}).${run.said ? ` Here is what it had before it broke:\n\n${run.said}` : " It left no output."}`,
+      );
+    });
+  }
+
+  /** The task's turns, one after another, until nothing is left to tell it; what it said last is its report. */
+  private async work(t: LoopTask, run: Run, prompt: string): Promise<void> {
+    const on =
+      t.model !== undefined && t.effort !== undefined
+        ? { model: t.model, effort: t.effort }
+        : await this.d.settings(t.model, t.effort);
+    if (typeof on === "string") throw new Error(on);
+    if (run.over) return;
+    if (on.model !== t.model || on.effort !== t.effort) {
+      this.d.log.putTask({ ...t, ...on }, this.now());
+      this.emitTask(t.taskId);
+    }
+    const open = (nativeId: string | undefined) =>
+      this.d.open(t.taskId, {
+        ...on,
+        agentType: t.agentType,
+        nativeId,
+        named: (delegate) => this.named(t, run, delegate),
+        onProgress: (p) => !run.over && this.recordProgress(t.taskId, p),
+        onText: (text) => {
+          run.said = text;
+        },
+      });
+    const send = (text: string) => {
+      run.thread ??= open(t.nativeId);
+      return run.thread.send(text, (e) => this.observe(t.taskId, run, e));
+    };
+    for (let text = prompt; ; text = run.steers.splice(0).join("\n\n")) {
+      const { text: said } = await send(text).catch((e: Error) => {
+        // The harness may have dropped the session it is to resume; the prompt says all that a new one needs.
+        if (run.over || run.started || t.nativeId === undefined) throw e;
+        run.thread = open(undefined);
+        return send(text);
+      });
+      this.keepSession(t.taskId, run);
+      while (!run.over && !run.steers.length && this.d.asking(t.taskId)) {
+        this.setStatus(t.taskId, "Waiting for your answer");
+        await new Promise<void>((resolve) => {
+          run.wake = resolve;
+        });
+      }
+      if (run.over) return;
+      if (!run.steers.length)
+        return this.finish(
+          t.taskId,
+          run,
+          "done",
+          said.trim() || "(The task finished without a report.)",
+        );
+    }
+  }
+
+  private finish(id: string, run: Run, status: "done" | "failed", report: string) {
+    if (run.over) return;
+    this.end(id, status);
+    const at = this.now();
+    this.d.log.append({ kind: "report", taskId: id, at, text: report });
+    this.d.emit({ type: "report", taskId: id, text: report, at });
+    // Whatever waited for this one runs before the front hears of it, so its work state is current.
+    this.settled();
+    const t = this.d.log.getTask(id);
+    if (t) this.d.tell(endNotice(t, report));
+  }
+
+  /** A task ended without the chat closing: the next may start. */
+  private settled() {
+    this.pump();
+    this.d.changed();
+  }
+
+  private end(id: string, status: TaskState) {
+    const run = this.runs.get(id);
+    this.runs.delete(id);
+    this.d.log.setStatus(id, status, this.now());
+    if (this.statuses.delete(id)) this.d.emit({ type: "task_status", taskId: id, text: "" });
+    this.emitTask(id);
+    if (!run) return;
+    run.over = true;
+    run.thread?.close(`task ${status}`);
+    run.wake?.();
+  }
+
+  /** Its harness has answered or the chat closes; a session that was never saved fails to resume, and the task starts anew. */
+  private keepSession(id: string, run: Run) {
+    if (run.started) return;
+    run.started = true;
+    const nativeId = run.thread?.nativeId;
+    if (nativeId !== undefined) this.d.log.setNativeId(id, nativeId);
+  }
+
+  private observe(id: string, run: Run, e: TurnEvent) {
+    if (run.over) return;
+    this.keepSession(id, run);
+    const activity = e.type === "tool" ? activityOf(e.name, e.input) : undefined;
+    if (!activity) return;
+    this.d.log.append({ kind: "activity", taskId: id, at: this.now(), ...activity });
+    this.setStatus(id, clip(STATUS_WORDS[activity.type] + activity.text, 120));
+  }
+
+  private recordProgress(taskId: string, progress: Progress) {
+    this.d.log.append({ kind: "progress", taskId, at: this.now(), progress });
+    this.setStatus(taskId, progress.phase);
+    if (progress.finding) this.emitTask(taskId);
+  }
+
+  /** The owner's delegate, worded for the task, so a card says whose it is. */
+  private named(t: LoopTask, run: Run, delegate: HostDelegate): HostDelegate {
+    const task = `"${clip(t.goal, 120)}"`;
+    const { confirmations } = delegate;
+    const waiting = async <T>(answer: Promise<T>): Promise<T> => {
+      if (run.cards++ === 0) run.before = this.statuses.get(t.taskId);
+      this.setStatus(t.taskId, "Waiting for your answer");
+      const got = await answer;
+      if (--run.cards === 0 && !run.over) this.setStatus(t.taskId, run.before ?? "Working");
+      return got;
+    };
+    return {
+      ...delegate,
+      askUser: (question, options, eventId) =>
+        waiting(delegate.askUser(`Task ${task} asks: ${question}`, options, eventId)),
+      approve: (tool, input, reason, once) =>
+        waiting(delegate.approve(tool, input, `${reason}, for the task ${task}`, once)),
+      ...(confirmations && {
+        confirmations: {
+          take: confirmations.take,
+          ask: (c) => waiting(confirmations.ask({ ...c, task: clip(t.goal, 120) })),
+        },
+      }),
+    };
+  }
+
+  private setStatus(taskId: string, text: string) {
+    if (this.statuses.get(taskId) === text) return;
+    this.statuses.set(taskId, text);
+    this.d.emit({ type: "task_status", taskId, text });
   }
 
   private emitTask(taskId: string) {
     const t = this.d.log.getTask(taskId);
-    if (t) this.d.emit(taskEvent(t));
+    if (t) this.d.emit(taskEvent(t, findingsOf(this.d.log, taskId)));
   }
 }

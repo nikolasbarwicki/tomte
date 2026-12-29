@@ -223,6 +223,7 @@ export function GoogleConfirmationCard({
       description={
         <>
           Google asks for your approval of <span className="font-mono">{item.tool}</span>
+          {item.task !== undefined && <>, for the task &quot;{item.task}&quot;</>}
         </>
       }
       answer={item.answer === undefined ? undefined : approvalAnswerLabel(item.answer)}

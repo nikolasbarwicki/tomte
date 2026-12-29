@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { setChatMode } from "../bots/index.ts";
+import { say, startsTask } from "../testing/background-tasks.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
 
 const KEY_FILE = "/etc/tomte-test/secrets.key";
@@ -187,19 +188,19 @@ describe("remote mode shell isolation", () => {
     expect(disallowed).toContain(`Read(/${join(h.dataRoot, "claude")}/**)`);
   });
 
-  test("a background-tasks bot without a sandbox has no shell tools either, but keeps TaskStop so its front can stop its agents", async () => {
+  test("a background-tasks bot without a sandbox has no shell tools either, nor have its tasks", async () => {
     const h = await start(REMOTE);
     h.setSandboxAvailable(false);
     const ada = h.createBot("Ada");
     setChatMode(h.dataRoot, ada, "background_tasks");
-    const { sandbox, disallowed } = await launchOf(h, ada);
-
-    expect(sandbox).toBeUndefined();
-    expect(disallowed).toEqual(expect.arrayContaining(["Bash", "PowerShell", "Monitor"]));
-    expect(disallowed).not.toContain("TaskStop");
-    // The worker has no shell to lose: its definition leaves Bash out and the session has no Bash tool.
-    expect(h.launches().at(-1)?.agents?.worker?.tools).not.toContain("Bash");
-    expect(h.launches().at(-1)?.argv.join(" ")).not.toMatch(/--tools=\S*Bash/);
+    h.loopScript(startsTask("tidy", { agent: "worker" }));
+    expect((await h.ui("/api/open", { botId: ada })).status).toBe(200);
+    await say(h, "tidy");
+    await h.until(() => h.launches().length === 2);
+    for (const { argv } of h.launches()) {
+      const disallowed = argv.find((a) => a.startsWith("--disallowedTools="));
+      for (const tool of ["Bash", "PowerShell", "Monitor"]) expect(disallowed).toContain(tool);
+    }
   });
 
   test("a browser bot stays without shell tools when the sandbox cannot run", async () => {

@@ -149,7 +149,7 @@ const NAME = /^[a-z][a-z0-9_]{0,31}$/;
 /** With such a name `mcp__<server>__<tool>` no longer says where the server's name ends, so another server's rule could apply. */
 const AMBIGUOUS = /__|_$/;
 const AMBIGUOUS_NAME = "a name cannot contain two underscores in a row or end with one";
-const RESERVED = new Set(["host", "browser", "bots", "routines", "gmail"]);
+const RESERVED = new Set(["host", "browser", "bots", "routines", "loop", "gmail"]);
 const DISCOVERY_TIMEOUT_MS = 15_000;
 const SIGN_IN_TTL_MS = 10 * 60_000;
 const EXPIRY_MARGIN_MS = 5 * 60_000;

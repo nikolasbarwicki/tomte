@@ -3,11 +3,21 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { botFilesPath, setChatMode } from "../bots/index.ts";
-import { createLoopStore } from "../loop/index.ts";
+import { botFilesPath } from "../bots/index.ts";
+import {
+  backgroundTasksBot,
+  calls,
+  frontCalls,
+  frontHeard,
+  say,
+  startsTask,
+  taskDoes,
+  tasksHeard,
+  tasksOf,
+} from "../testing/background-tasks.ts";
 import { defined } from "../testing/defined.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
-import { watchEvents } from "../testing/watch-events.ts";
+import { watchEvents, type EventsWatch } from "../testing/watch-events.ts";
 
 let host: HandoffHost | undefined;
 let scratch: string;
@@ -33,83 +43,18 @@ afterEach(async () => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-async function backgroundTasksBot(h: HandoffHost) {
-  const id = h.createBot("Dev");
-  setChatMode(h.dataRoot, id, "background_tasks");
-  expect((await h.ui("/api/open", { id, botId: id })).status).toBe(200);
-  return id;
-}
-
-const usage = { input_tokens: 1, output_tokens: 1 };
-const toolUse = (id: string, name: string, input: Record<string, unknown>) => ({
-  emit: {
-    type: "assistant",
-    message: {
-      id: `msg_${id}`,
-      type: "message",
-      role: "assistant",
-      model: "fake",
-      content: [{ type: "tool_use", id, name, input }],
-      stop_reason: "tool_use",
-      usage,
-    },
-    parent_tool_use_id: null,
-  },
+const GOAL = "tidy the invoices";
+const startsWorker = (steps: Record<string, unknown>[], report = "Sorted the invoices.") => [
+  startsTask(GOAL, { agent: "worker" }),
+  taskDoes(GOAL, steps, report),
+];
+const uses = (tool_name: string, input: Record<string, unknown>) => ({
+  canUseTool: { tool_name, input },
 });
-const preToolUse = (
-  id: string,
-  name: string,
-  input: Record<string, unknown>,
-  agentId?: string,
-) => ({
-  hook: "PreToolUse",
-  tool_use_id: id,
-  input: {
-    tool_name: name,
-    tool_input: input,
-    tool_use_id: id,
-    ...(agentId !== undefined && { agent_id: agentId }),
-  },
-});
-const WORKER_CALL = {
-  subagent_type: "worker",
-  description: "tidy the invoices",
-  prompt: "Tidy the invoices.",
-  run_in_background: true,
-};
-/** The front starts a worker, `agent-1`, and the turn ends; `after` is what the worker does next. */
-const startsWorker = (match: string, after: Record<string, unknown>[]) => ({
-  match,
-  steps: [
-    { text: "On it." },
-    toolUse("tu-agent", "Agent", WORKER_CALL),
-    preToolUse("tu-agent", "Agent", WORKER_CALL),
-    {
-      emit: {
-        type: "system",
-        subtype: "task_started",
-        task_id: "agent-1",
-        tool_use_id: "tu-agent",
-        description: WORKER_CALL.description,
-        subagent_type: "worker",
-      },
-    },
-    { result: "On it." },
-    ...after,
-  ],
-});
+const behaviors = (h: HandoffHost) => h.permissionResults().map((r) => r.response?.behavior);
 
-const decision = (response: unknown) =>
-  (response as { hookSpecificOutput?: { permissionDecision?: string } }).hookSpecificOutput
-    ?.permissionDecision;
-const hooked = (h: HandoffHost, tool: string) =>
-  h
-    .hookResults()
-    .filter((r) => r.hook === "PreToolUse" && r.input.tool_name === tool)
-    .map((r) => ({ input: r.input.tool_input, decision: decision(r.response) }));
-
-describe("a worker's file tools", () => {
-  test("work in the workspace and the bot's files folder, and a path outside them is refused and logged for the task", async () => {
+describe("a worker's tools", () => {
+  test("its file tools work in the workspace and the bot's files folder, and nowhere else, approvals off or not", async () => {
     const h = await start();
     const bot = await backgroundTasksBot(h);
     const inside = [join(h.cwd, "notes.md"), join(botFilesPath(h.dataRoot, bot), "invoices.csv")];
@@ -119,71 +64,38 @@ describe("a worker's file tools", () => {
       join(h.dataRoot, "bots", "other", "memory.md"),
     ];
     h.loopScript(
-      startsWorker("tidy", [
-        ...[...inside, ...outside].map((file_path, i) =>
-          preToolUse(`tu-w${i}`, "Write", { file_path, content: "x" }, "agent-1"),
-        ),
-        preToolUse("tu-g", "Glob", { pattern: "/etc/*.conf" }, "agent-1"),
-        { waitFor: "end" },
+      ...startsWorker([
+        ...[...inside, ...outside].map((file_path) => uses("Write", { file_path, content: "x" })),
+        uses("Glob", { pattern: "/etc/*.conf" }),
       ]),
     );
-    expect((await h.ui("/api/send", { text: "tidy the invoices" })).status).toBe(200);
-    await h.until(() => hooked(h, "Glob").length === 1);
+    await say(h, GOAL);
+    await h.until(() => behaviors(h).length === 6);
 
-    expect(hooked(h, "Write")).toEqual([
-      ...inside.map((file_path) => ({ input: { file_path, content: "x" }, decision: undefined })),
-      ...outside.map((file_path) => ({ input: { file_path, content: "x" }, decision: "deny" })),
-    ]);
-    expect(hooked(h, "Glob")[0]?.decision).toBe("deny");
-
-    const activity = createLoopStore(h.db)
-      .session(bot, bot)
-      .events("activity")
-      .map((e) => String(e.text));
-    expect(activity.filter((t) => t.includes("refused"))).toHaveLength(4);
-    expect(activity.find((t) => t.startsWith("Write refused: /etc/passwd"))).toContain(
+    expect(behaviors(h)).toEqual(["allow", "allow", "deny", "deny", "deny", "deny"]);
+    expect(h.permissionResults()[2]?.response?.message).toContain(
       "outside the places you may work in",
     );
-    h.allow("end");
   });
 
-  test("the front's own calls are not held to the boundary", async () => {
-    const h = await start();
-    await backgroundTasksBot(h);
-    h.loopScript({
-      match: "read it",
-      steps: [preToolUse("tu-r", "Read", { file_path: "/etc/hosts" }), { result: "Read it." }],
-    });
-    expect((await h.ui("/api/send", { text: "read it" })).status).toBe(200);
-    await h.until(() => hooked(h, "Read").length === 1);
-
-    expect(hooked(h, "Read")[0]?.decision).toBeUndefined();
-  });
-});
-
-describe("TaskStop", () => {
-  test("stops an agent of the chat, and is refused for an id that is not one", async () => {
+  test("a launch gives it files, the shell and the bot's persona, and its question tool, but no memory tools", async () => {
     const h = await start();
     const bot = await backgroundTasksBot(h);
-    h.loopScript(startsWorker("tidy", [{ waitFor: "end" }]), {
-      match: "stop things",
-      steps: [
-        preToolUse("tu-s1", "TaskStop", { task_id: "agent-1" }),
-        preToolUse("tu-s2", "TaskStop", { task_id: "bash-77" }),
-        preToolUse("tu-s3", "TaskStop", { shell_id: "agent-1" }),
-        { result: "Done." },
-      ],
-    });
-    expect((await h.ui("/api/send", { text: "tidy the invoices" })).status).toBe(200);
-    await h.until(() => createLoopStore(h.db).session(bot, bot).getTask("agent-1") !== undefined);
-    expect((await h.ui("/api/send", { text: "stop things" })).status).toBe(200);
-    await h.until(() => hooked(h, "TaskStop").length === 3);
+    h.loopScript(...startsWorker([calls("remember", { scope: "user", text: "x" }, "host")]));
+    await say(h, GOAL);
+    await h.until(() => tasksOf(h, bot).status(GOAL) === "done");
 
-    expect(hooked(h, "TaskStop").map((r) => r.decision)).toEqual([undefined, "deny", "deny"]);
-    h.allow("end");
+    const launch = defined(h.launches()[1], "the task's launch");
+    expect(launch.argv).toContain("--tools=Read,Write,Edit,NotebookEdit,Glob,Grep,Bash");
+    expect(launch.argv).toContain(`--add-dir=${botFilesPath(h.dataRoot, bot)}`);
+    expect(launch.appendSystemPrompt).toContain("# This bot");
+    expect(launch.appendSystemPrompt).toContain("mcp__host__ask_user");
+    expect(h.loopCalls().find((c) => c.tool === "remember")?.result).not.toMatchObject({
+      isError: false,
+    });
   });
 
-  test("under a disabled shell the front keeps TaskStop while Bash is gone from the worker and the session", async () => {
+  test("where the bot's shell cannot be confined it has none, and is told so", async () => {
     const h = await start([
       "--mode",
       "remote",
@@ -192,182 +104,210 @@ describe("TaskStop", () => {
     ]);
     h.setSandboxAvailable(false);
     const bot = await backgroundTasksBot(h);
-    h.loopScript({ steps: [] });
-    expect((await h.ui("/api/send", { text: "hello" })).status).toBe(200);
-    await h.until(() => h.messagesOf(bot).length === 1);
-
-    const launch = defined(h.launches().at(-1), "launch");
-    const disallowed = defined(
-      launch.argv.find((a) => a.startsWith("--disallowedTools=")),
-      "--disallowedTools",
-    );
-    expect(disallowed).toContain("Bash");
-    expect(disallowed).not.toContain("TaskStop");
-    expect(launch.argv.join(" ")).toMatch(/--tools=Agent,SendMessage,TaskStop,/);
-    expect(launch.argv.join(" ")).not.toMatch(/--tools=\S*Bash/);
-    expect(launch.agents?.worker?.tools).not.toContain("Bash");
+    h.loopScript(...startsWorker([]));
+    await say(h, GOAL);
+    await h.until(() => tasksOf(h, bot).status(GOAL) === "done");
+    for (const launch of h.launches())
+      expect(launch.argv.find((a) => a.startsWith("--disallowedTools="))).toContain("Bash");
+    expect(h.launches()[1]?.appendSystemPrompt).toContain("You have no shell here");
   });
 });
 
-describe("the agent definitions a launch carries", () => {
-  test("the worker has the shell where the bot has one and the front is denied every agent tool", async () => {
-    const h = await start();
-    const bot = await backgroundTasksBot(h);
-    h.loopScript({ steps: [] });
-    expect((await h.ui("/api/send", { text: "hello" })).status).toBe(200);
-    await h.until(() => h.messagesOf(bot).length === 1);
-
-    const agents = defined(h.launches()[0]?.agents, "agents");
-    const worker = defined(agents.worker, "worker");
-    const front = defined(agents.front, "front");
-    expect(worker.tools).toContain("Bash");
-    expect(worker.tools).toContain("mcp__host__ask_user");
-    expect(worker.prompt).toContain("Dev");
-    for (const tool of [...(worker.tools ?? []), ...(agents.researcher?.tools ?? [])])
-      expect(front.disallowedTools ?? []).toContain(tool);
-    expect(front.disallowedTools).not.toContain("mcp__loop__queue_task");
-    expect(front.disallowedTools).not.toContain("Agent");
+test("stop_task and steer_task refuse an id that is no task of the chat", async () => {
+  const h = await start();
+  const bot = await backgroundTasksBot(h);
+  h.loopScript(...startsWorker([{ waitFor: "never" }]), {
+    match: "stop things",
+    steps: [
+      calls("stop_task", { id: "bash-77" }),
+      calls("steer_task", { id: "bash-77", instruction: "x" }),
+    ],
   });
+  await say(h, GOAL);
+  await tasksOf(h, bot).running(GOAL);
+  await say(h, "stop things");
+  await h.until(() => h.loopCalls().length === 3);
+  expect(h.loopCalls().map((c) => c.result?.isError)).toEqual([false, true, true]);
+  expect(tasksOf(h, bot).status(GOAL)).toBe("running");
 });
+
+const cardsOf = (watch: EventsWatch, type: string) => watch.events().filter((e) => e.type === type);
+/** The last status line of the task. */
+const statusOf = (watch: EventsWatch) => cardsOf(watch, "task_status").at(-1)?.text;
 
 describe("a worker's question", () => {
-  test("is a card that names the task, and the answer goes back to the worker; one from the front is a plain card", async () => {
-    const h = await start();
-    await backgroundTasksBot(h);
-    const watch = await watchEvents(h);
-    const ask = (tool_use_id: string, question: string) => ({
-      mcp: { server: "host", tool: "ask_user", args: { question }, tool_use_id },
-    });
-    h.loopScript(
-      startsWorker("tidy", [
-        preToolUse("tu-ask", "mcp__host__ask_user", { question: "Which folder?" }, "agent-1"),
-        ask("tu-ask", "Which folder?"),
-      ]),
-      { match: "front asks", steps: [ask("tu-front", "Sure?"), { result: "Asked." }] },
-    );
-    expect((await h.ui("/api/send", { text: "tidy the invoices" })).status).toBe(200);
-    const questions = () => watch.events().filter((e) => e.type === "ask");
-    await h.until(() => questions().length === 1);
-    expect(questions()[0]?.question).toBe('Task "tidy the invoices" asks: Which folder?');
+  const ASKS = calls("ask_user", { question: "Which folder?" }, "host");
 
-    expect(
-      (await h.ui("/api/answer", { id: String(questions()[0]?.id), value: "Invoices" })).status,
-    ).toBe(200);
-    await h.until(() => h.loopCalls().some((c) => c.tool === "ask_user"));
+  test("is a card that names the task, and the answer goes back to the worker", async () => {
+    const h = await start();
+    const bot = await backgroundTasksBot(h);
+    const watch = await watchEvents(h);
+    h.loopScript(...startsWorker([ASKS]));
+    await say(h, GOAL);
+    await h.until(() => cardsOf(watch, "ask").length === 1);
+    const card = defined(cardsOf(watch, "ask")[0]);
+    expect(card.question).toBe('Task "tidy the invoices" asks: Which folder?');
+    await h.until(() => statusOf(watch) === "Waiting for your answer");
+
+    expect((await h.ui("/api/answer", { id: String(card.id), value: "Invoices" })).status).toBe(
+      200,
+    );
+    await h.until(() => tasksOf(h, bot).status(GOAL) === "done");
     expect(h.loopCalls().find((c) => c.tool === "ask_user")?.result?.content[0]?.text).toContain(
       "Invoices",
     );
-
-    // A call with no agent in front of it, or one the hook never saw, is the front's own.
-    expect((await h.ui("/api/send", { text: "front asks" })).status).toBe(200);
-    await h.until(() => questions().length === 2);
-    expect(questions()[1]?.question).toBe("Sure?");
     watch.stop();
+  });
+
+  test("answered after a restart, it has the task go on where it was, and the front is not told to resume it", async () => {
+    const h = await start();
+    const bot = await backgroundTasksBot(h);
+    const watch = await watchEvents(h);
+    const scripts = startsWorker([{ text: "Looking." }, ASKS]);
+    h.loopScript(...scripts);
+    await say(h, GOAL);
+    await h.until(() => cardsOf(watch, "ask").length === 1);
+    watch.stop();
+    const id = String(defined(cardsOf(watch, "ask")[0]).id);
+    const native = defined(tasksOf(h, bot).find(GOAL)?.nativeId);
+
+    h.loopScript(...scripts, { match: "Invoices", steps: [{ result: "All in Invoices." }] });
+    await h.restart();
+    expect((await h.ui("/api/answer", { id, value: "Invoices" })).status).toBe(200);
+    await h.until(() => tasksOf(h, bot).status(GOAL) === "done");
+    expect(tasksHeard(h, bot).at(-1)).toMatchObject({
+      sessionId: native,
+      text: expect.stringContaining("Invoices"),
+    });
+    expect(tasksOf(h, bot).log.events("report").at(-1)?.text).toBe("All in Invoices.");
+    // The notice would have come before this one.
+    await h.until(() => frontHeard(h, bot).some((t) => t.startsWith("<task-ended")));
+    expect(frontHeard(h, bot).filter((t) => t.startsWith("<app-restarted>"))).toEqual([]);
+  });
+
+  test("a stopped task takes its card with it, and an answer to it then is refused", async () => {
+    const h = await start();
+    const bot = await backgroundTasksBot(h);
+    const watch = await watchEvents(h);
+    h.loopScript(...startsWorker([ASKS]), frontCalls("drop it", "stop_task", { id: "{task}" }));
+    await say(h, GOAL);
+    await h.until(() => cardsOf(watch, "ask").length === 1);
+    watch.stop();
+    await say(h, "drop it");
+    await h.until(() => tasksOf(h, bot).status(GOAL) === "cancelled");
+    const id = String(defined(cardsOf(watch, "ask")[0]).id);
+    expect((await h.ui("/api/answer", { id, value: "Invoices" })).status).toBe(404);
+    expect(tasksHeard(h, bot)).toHaveLength(1);
+  });
+});
+
+describe("a card whose task is over", () => {
+  const ASKS = calls("ask_user", { question: "Which folder?" }, "host");
+  const answerTo = async (h: HandoffHost, watch: EventsWatch) =>
+    (
+      await h.ui("/api/answer", {
+        id: String(defined(cardsOf(watch, "ask")[0]).id),
+        value: "Invoices",
+      })
+    ).status;
+
+  test("goes when the task's CLI dies, whose failure is what the user reads", async () => {
+    const h = await start([], { TOMTE_ASK_APPROVAL: "1" });
+    const bot = await backgroundTasksBot(h);
+    const watch = await watchEvents(h);
+    h.loopScript(...startsWorker([ASKS]));
+    await say(h, GOAL);
+    await h.until(() => cardsOf(watch, "ask").length === 1);
+    process.kill(defined(h.launches()[1]).pid);
+    await h.until(() => tasksOf(h, bot).status(GOAL) === "failed");
+    watch.stop();
+    expect(await answerTo(h, watch)).toBe(404);
+  });
+
+  /** A task a restart cut off while its question was open. */
+  async function cutOff() {
+    const h = await start();
+    const bot = await backgroundTasksBot(h);
+    const watch = await watchEvents(h);
+    h.loopScript(...startsWorker([ASKS]));
+    await say(h, GOAL);
+    await h.until(() => cardsOf(watch, "ask").length === 1);
+    watch.stop();
+    await h.restart();
+    return { h, bot, watch, before: h.messagesOf(bot).length };
+  }
+
+  test("stopping it after a restart withdraws the card, and the front hears nothing of it", async () => {
+    const { h, bot, watch, before } = await cutOff();
+    h.loopScript(
+      ...startsWorker([ASKS]),
+      frontCalls("drop it", "stop_task", { id: defined(tasksOf(h, bot).find(GOAL)).taskId }),
+    );
+    await say(h, "drop it");
+    await h.until(() => tasksOf(h, bot).status(GOAL) === "cancelled");
+    expect(await answerTo(h, watch)).toBe(404);
+    await say(h, "thanks");
+    await h.until(() => frontHeard(h, bot).includes("thanks"));
+    expect(frontHeard(h, bot).slice(before)).toEqual(["drop it", "thanks"]);
+  });
+
+  test("a new session ends the task and withdraws the card, so no other conversation gets the answer", async () => {
+    const { h, bot, watch } = await cutOff();
+    expect((await h.ui("/api/session/new", {})).status).toBe(200);
+    expect(tasksOf(h, bot).status(GOAL)).toBe("cancelled");
+    expect(await answerTo(h, watch)).toBe(404);
+    await say(h, "hello");
+    await h.until(() => h.launches().length === 3);
+    expect(h.turns(bot).some((t) => t.text.includes("<human-wait-result"))).toBe(false);
   });
 });
 
 describe("approvals asked of a worker", () => {
-  const BASH = { command: "ls invoices" };
+  const BASH = uses("Bash", { command: "ls invoices" });
 
   test("become a card that names the task while the front keeps answering, and the worker goes on once the user allows it", async () => {
     const h = await start([], { TOMTE_ASK_APPROVAL: "1" });
     const bot = await backgroundTasksBot(h);
     const watch = await watchEvents(h);
-    h.loopScript(
-      startsWorker("tidy", [
-        { canUseTool: { tool_name: "Bash", input: BASH, agent_id: "agent-1" } },
-        {
-          emit: {
-            type: "system",
-            subtype: "task_notification",
-            task_id: "agent-1",
-            status: "completed",
-            output_file: "",
-            summary: "done",
-          },
-        },
-        {
-          hook: "SubagentStop",
-          input: {
-            agent_id: "agent-1",
-            agent_type: "worker",
-            agent_transcript_path: "",
-            stop_hook_active: false,
-            last_assistant_message: "Sorted the invoices into folders.",
-          },
-        },
-      ]),
-      { match: "status", steps: [{ text: "Still on the invoices." }, { result: "Still." }] },
-    );
-    expect((await h.ui("/api/send", { text: "tidy the invoices" })).status).toBe(200);
-
-    const card = async () => {
-      await h.until(() => watch.events().some((e) => e.type === "approve"));
-      return defined(
-        watch.events().find((e) => e.type === "approve"),
-        "approve card",
-      );
-    };
-    expect(await card()).toMatchObject({
+    h.loopScript(...startsWorker([BASH]), {
+      match: "status",
+      steps: [{ text: "Still on the invoices." }, { result: "Still." }],
+    });
+    await say(h, GOAL);
+    await h.until(() => cardsOf(watch, "approve").length === 1);
+    const card = defined(cardsOf(watch, "approve")[0]);
+    expect(card).toMatchObject({
       tool: "Bash",
       reason: 'shell command, for the task "tidy the invoices"',
     });
-    expect(h.permissionResults()).toEqual([]);
 
     // The card waits for the user; the front still takes the next message.
-    expect((await h.ui("/api/send", { text: "status?" })).status).toBe(200);
-    await h.until(() =>
-      watch.events().some((e) => e.type === "delta" && String(e.text).includes("Still")),
-    );
+    await say(h, "status?");
+    await h.until(() => cardsOf(watch, "delta").some((e) => String(e.text).includes("Still")));
     expect(h.permissionResults()).toEqual([]);
 
-    const id = String((await card()).id);
-    expect((await h.ui("/api/answer", { id, value: "allow" })).status).toBe(200);
-    await h.until(() => h.permissionResults().length === 1);
-    expect(h.permissionResults()[0]).toMatchObject({
-      tool_name: "Bash",
-      agent_id: "agent-1",
-      response: { behavior: "allow" },
-    });
-    await h.until(() => watch.events().some((e) => e.type === "report"));
-    expect(watch.events().find((e) => e.type === "report")).toMatchObject({
-      taskId: "agent-1",
-      text: "Sorted the invoices into folders.",
-    });
-    expect(createLoopStore(h.db).session(bot, bot).getTask("agent-1")?.status).toBe("done");
+    expect((await h.ui("/api/answer", { id: String(card.id), value: "allow" })).status).toBe(200);
+    await h.until(() => cardsOf(watch, "report").length === 1);
+    expect(behaviors(h)).toEqual(["allow"]);
+    expect(cardsOf(watch, "report")[0]?.text).toBe("Sorted the invoices.");
+    expect(tasksOf(h, bot).status(GOAL)).toBe("done");
     watch.stop();
   });
 
   test("a declined approval is denied to the worker, which then carries on", async () => {
     const h = await start([], { TOMTE_ASK_APPROVAL: "1" });
-    await backgroundTasksBot(h);
+    const bot = await backgroundTasksBot(h);
     const watch = await watchEvents(h);
-    h.loopScript(
-      startsWorker("tidy", [
-        {
-          canUseTool: {
-            tool_name: "Bash",
-            input: BASH,
-            agent_id: "agent-1",
-            ifDenied: [preToolUse("tu-after", "Glob", { pattern: "*.csv" }, "agent-1")],
-          },
-        },
-      ]),
-    );
-    expect((await h.ui("/api/send", { text: "tidy the invoices" })).status).toBe(200);
-    await h.until(() => watch.events().some((e) => e.type === "approve"));
-    const id = String(
-      defined(
-        watch.events().find((e) => e.type === "approve"),
-        "card",
-      ).id,
-    );
+    h.loopScript(...startsWorker([BASH, uses("Read", { file_path: join(h.cwd, "a.csv") })]));
+    await say(h, GOAL);
+    await h.until(() => cardsOf(watch, "approve").length === 1);
+    const id = String(defined(cardsOf(watch, "approve")[0]).id);
     expect((await h.ui("/api/answer", { id, value: "deny" })).status).toBe(200);
-    await h.until(() => hooked(h, "Glob").length === 1);
-
-    expect(h.permissionResults()[0]).toMatchObject({
-      response: { behavior: "deny", message: "user declined" },
-    });
+    await h.until(() => tasksOf(h, bot).status(GOAL) === "done");
+    expect(h.permissionResults()).toMatchObject([
+      { response: { behavior: "deny", message: "user declined" } },
+      { response: { behavior: "allow" } },
+    ]);
     watch.stop();
   });
 });

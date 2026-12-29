@@ -138,12 +138,17 @@ describe("an Antigravity bot", () => {
     expect(getBot(h.dataRoot, id)).toMatchObject({ model: "fake-orchestrator", effort: "high" });
   });
 
-  test("a background-tasks bot cannot move to Antigravity, and an Antigravity bot cannot become one", async () => {
+  test("becomes a background-tasks bot, whose front has a session without the file and shell instructions", async () => {
     const h = await start();
     const id = await antigravityBot(h);
     const res = await h.ui("/api/bots/chat-mode", { botId: id, chatMode: "background_tasks" });
-    expect(res.status).toBe(409);
-    expect(getBot(h.dataRoot, id)?.chatMode).toBe("standard");
+    expect(res.status).toBe(200);
+    expect(getBot(h.dataRoot, id)?.chatMode).toBe("background_tasks");
+    expect((await h.ui("/api/send", { text: "hello there" })).status).toBe(200);
+    await h.until(() => echoed("hello there"), 8000);
+    const opened = JSON.stringify(requests(h, "session/new").at(-1)?.params);
+    expect(opened).toContain("Every action takes two beats");
+    expect(opened).not.toContain("## Your files");
   });
 
   test("the owner's approval decides whether the agent runs a command", async () => {

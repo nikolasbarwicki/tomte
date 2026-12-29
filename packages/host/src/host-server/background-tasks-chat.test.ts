@@ -67,7 +67,7 @@ async function settled(botId: string) {
 }
 
 describe("a background-tasks bot's front session", () => {
-  test("two messages a second apart are both sent, never queued, and share one CLI process", async () => {
+  test("two messages a second apart are both sent, never queued, and answered one after the other in one CLI process", async () => {
     const bot = await backgroundTasksBot();
     host.hold();
 
@@ -81,26 +81,27 @@ describe("a background-tasks bot's front session", () => {
     expect(presenceOf(busy)).toBe("typing");
     expect(statusOf(busy, bot)).toBe("working");
     expect(await send("second")).toEqual({ ok: true, outcome: "sent" });
-    await host.until(() => host.messagesOf(bot).length === 2);
+    expect(await send("third")).toEqual({ ok: true, outcome: "sent" });
 
     host.release();
+    await host.until(() => host.messagesOf(bot).length === 2);
     const events = await settled(bot);
     expect(events.some((e) => e.type === "queued")).toBe(false);
-    expect(events.filter((e) => e.type === "user").map((e) => e.text)).toEqual(["first", "second"]);
+    expect(events.filter((e) => e.type === "user").map((e) => e.text)).toEqual([
+      "first",
+      "second",
+      "third",
+    ]);
 
     expect(host.launches()).toHaveLength(1);
     const [first, second] = host.messagesOf(bot);
     expect(first).toStartWith("first\n\n<work_state>\nrunning (0 of 3 slots): (none)\n");
     expect(first).toEndWith("</work_state>");
-    expect(second).toStartWith("second\n\n<work_state>\n");
-    // The CLI takes a message mid-turn only with priority `next`, and treats one with a human origin as typed by the user.
-    expect(host.messageRecords(bot)).toMatchObject([
-      { priority: "next", origin: { kind: "human" } },
-      { priority: "next", origin: { kind: "human" } },
-    ]);
+    // What came during a turn is answered together in the next.
+    expect(second).toStartWith("second\n\nthird\n\n<work_state>\n");
   });
 
-  test("a message is sent to the front's session, which opens on haiku with the front's tools and the interrupted-turn flag", async () => {
+  test("a message is sent to the front's session, which opens on haiku without thinking and without tools of Claude Code's own", async () => {
     const bot = await backgroundTasksBot();
     await send("hello");
     await host.until(() => host.messagesOf(bot).length === 1);
@@ -108,14 +109,33 @@ describe("a background-tasks bot's front session", () => {
     const launch = defined(host.launches()[0], "launch");
     expect(launch.argv).toContain("--model=claude-haiku-5-5");
     expect(launch.argv).toContain("--thinking=disabled");
-    expect(launch.argv).toContain(
-      "--tools=Agent,SendMessage,TaskStop,WebSearch,WebFetch,Read,Write,Edit,NotebookEdit,Glob,Grep,Bash",
-    );
+    expect(launch.argv).toContain("--tools=");
     expect(launch.argv).toContain(`--session-id=${bot}`);
-    expect(launch.env.CLAUDE_CODE_RESUME_INTERRUPTED_TURN).toBe("1");
     expect(launch.appendSystemPrompt).toContain("You are the chat voice of an assistant");
     // The front hands off and manages routines: no browser server.
     expect(Object.keys(launch.mcpServers)).toEqual(["bots", "routines"]);
+    await settled(bot);
+  });
+
+  test("the front is refused every tool but the host's own, approvals off or not", async () => {
+    const bot = await backgroundTasksBot();
+    host.loopScript({
+      steps: [
+        { canUseTool: { tool_name: "Read", input: { file_path: "notes.md" } } },
+        { canUseTool: { tool_name: "Bash", input: { command: "ls" } } },
+        { canUseTool: { tool_name: "mcp__github__search", input: {} } },
+        { canUseTool: { tool_name: "mcp__loop__stop_task", input: { id: "t-1" } } },
+      ],
+    });
+    await send("hello");
+    await host.until(() => host.permissionResults().length === 4);
+    expect(host.permissionResults().map((r) => r.response?.behavior)).toEqual([
+      "deny",
+      "deny",
+      "deny",
+      "allow",
+    ]);
+    expect(host.permissionResults()[0]?.response?.message).toContain("start_task");
     await settled(bot);
   });
 
@@ -172,7 +192,7 @@ describe("a background-tasks bot's front session", () => {
     expect((await pageEvents(host)).some((e) => e.type === "rate_limit")).toBe(false);
   });
 
-  test("an external event is delivered to the front as it comes, while a user message is still running", async () => {
+  test("an external event that comes while the front answers is its next turn, after what the user said meanwhile", async () => {
     const bot = await backgroundTasksBot();
     host.hold();
     await send("go");
@@ -192,15 +212,15 @@ describe("a background-tasks bot's front session", () => {
       }),
     });
     expect(posted.status).toBe(202);
-    await host.until(() => host.messagesOf(bot).length === 2);
-    expect(host.messagesOf(bot)[1]).toContain("<<<EXTERNAL_EVENT");
-    expect(host.messagesOf(bot)[1]).toContain("</work_state>");
-    const [typed, app] = host.messageRecords(bot);
-    expect(typed).toMatchObject({ priority: "next", origin: { kind: "human" } });
-    expect(app).toMatchObject({ priority: "next", isSynthetic: true });
-    expect(app).not.toHaveProperty("origin");
+    // The page shows it as it comes.
+    expect((await pageEvents(host)).filter((e) => e.type === "external")).toHaveLength(1);
+    await send("and another thing");
 
     host.release();
+    await host.until(() => host.messagesOf(bot).length === 3);
+    expect(host.messagesOf(bot)[1]).toStartWith("and another thing");
+    expect(host.messagesOf(bot)[2]).toStartWith("<<<EXTERNAL_EVENT");
+    expect(host.messagesOf(bot)[2]).toContain("</work_state>");
     const events = await settled(bot);
     expect(events.some((e) => e.type === "queued")).toBe(false);
     expect(events.filter((e) => e.type === "external")).toHaveLength(1);
@@ -234,11 +254,10 @@ describe("a background-tasks bot's front session", () => {
 
   test("a CLI that dies is reported, and the next message resumes the session", async () => {
     const bot = await backgroundTasksBot();
-    host.askOnMessage("anything?", undefined, { afterHold: true, crash: true });
-    host.hold();
+    host.loopScript({ match: "go", steps: [{ waitFor: "die" }, { exit: 1 }] });
     await send("go");
     await host.until(() => host.messagesOf(bot).length === 1);
-    host.release();
+    host.allow("die");
 
     const events = await pageOnce(
       (seen) => seen.some((e) => e.type === "error") && presenceOf(seen) === "idle",
@@ -246,7 +265,6 @@ describe("a background-tasks bot's front session", () => {
     expect(events.some((e) => e.type === "error")).toBe(true);
     expect(presenceOf(events)).toBe("idle");
 
-    host.stopAsking();
     await send("again");
     await host.until(() => host.launches().length === 2);
     expect(host.launches()[1]?.argv).toContain(`--resume=${bot}`);
@@ -305,6 +323,12 @@ describe("a background-tasks bot's reloaded transcript", () => {
         extra: { origin: { kind: "task-notification" } },
       },
       { role: "assistant", text: "Back." },
+      // What the app says since tasks are sessions of their own starts with a tag; every message there is written alike.
+      {
+        role: "user",
+        text: `<task-ended id="t-1" status="done">\nTask: x\n</task-ended>\n\n${state}`,
+        extra: { origin: { kind: "human" } },
+      },
       { role: "user", text: `and now?\n\n${state}`, extra: { origin: { kind: "human" } } },
       { role: "assistant", text: "Same." },
     ]);

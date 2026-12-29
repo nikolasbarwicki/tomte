@@ -33,33 +33,18 @@ import { type HostDelegate } from "./session-kit.ts";
 
 export { CORE_BEHAVIOR_INSTRUCTIONS } from "./behavior.ts";
 export type { BotThread, ThreadEnv, TurnResult } from "./bot-thread.ts";
-export { permissionResult } from "./claude-session.ts";
-export { adapterBinding, hasSession, openClaudeThread, sessionRecords } from "./harnesses.ts";
-export { HarnessThread } from "./harness-thread.ts";
+export {
+  adapterBinding,
+  hasSession,
+  openClaudeThread,
+  openHarnessThread,
+  sessionRecords,
+} from "./harnesses.ts";
+export { HarnessThread, type SessionRole } from "./harness-thread.ts";
 export { agentSessionOf, startSessionLog } from "./session-log.ts";
-export {
-  TurnError,
-  createUsageMeter,
-  deleteBotUsage,
-  sessionsOfBot,
-  type UsageMeter,
-} from "./usage.ts";
-export {
-  Inbox,
-  MEMORY_INSTRUCTIONS,
-  createToolRules,
-  createHostMcpServer,
-  memorySections,
-  toolUseIdOf,
-  type HostDelegate,
-} from "./session-kit.ts";
-export {
-  instructionsPath,
-  readMemory,
-  userMemoryPath,
-  writeMemory,
-  type MemoryPaths,
-} from "./memory.ts";
+export { TurnError, createUsageMeter, deleteBotUsage, sessionsOfBot } from "./usage.ts";
+export { MEMORY_INSTRUCTIONS, memorySections, type HostDelegate } from "./session-kit.ts";
+export { instructionsPath, readMemory, userMemoryPath, writeMemory } from "./memory.ts";
 export { deleteActivity, getActivity, markSeen, recordMessage } from "./activity-store.ts";
 export { deleteOrigin, getOrigin, ownerMessageTimes, setOrigin } from "./origin-store.ts";
 export { readBotOrder, writeBotOrder } from "./order-store.ts";
@@ -375,6 +360,7 @@ export function frontContext(dataRoot: string, bot: Bot) {
     persona: () => botIdentity(dataRoot, freshBot(dataRoot, bot)).join("\n"),
     workerPersona: full.persona,
     files: botFilesPath(dataRoot, bot.id),
+    sessionsDir: sessionsPath(dataRoot, bot.id),
     memory: full.memory,
   };
 }

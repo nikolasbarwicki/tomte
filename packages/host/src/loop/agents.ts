@@ -1,36 +1,25 @@
-import { isDeepStrictEqual } from "node:util";
-
-import {
-  createSdkMcpServer,
-  tool,
-  type AgentDefinition,
-  type EffortLevel,
-} from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 
-import { CORE_BEHAVIOR_INSTRUCTIONS, toolUseIdOf } from "../bots/index.ts";
+import {
+  CORE_BEHAVIOR_INSTRUCTIONS,
+  MEMORY_INSTRUCTIONS,
+  memorySections,
+  type SessionRole,
+} from "../bots/index.ts";
+import { FRONT_PROMPT } from "./prompt.ts";
 import type { Progress } from "./store.ts";
-import type { QueueResult } from "./tasks.ts";
+import type { TaskAnswer, TaskRequest } from "./tasks.ts";
 
-export const LOOP_SERVER = "loop";
-export const RECORD_PROGRESS = `mcp__${LOOP_SERVER}__record_progress`;
-export const QUEUE_TASK = `mcp__${LOOP_SERVER}__queue_task`;
-export const CANCEL_QUEUED = `mcp__${LOOP_SERVER}__cancel_queued`;
-export const ASK_USER = "mcp__host__ask_user";
-const REMEMBER = "mcp__host__remember";
-const REWRITE_MEMORY = "mcp__host__rewrite_memory";
-
-/** The agent types the front can start or queue. */
+/** The agent types the front can start or queue: web research, and hands-on work with files and the connected services. */
 const AGENT_TYPES = ["researcher", "worker"] as const;
 
-/** Turns an agent may take before Claude Code stops it. */
-const RESEARCHER_MAX_TURNS = 60;
-const WORKER_MAX_TURNS = 80;
+const ASK_USER = "mcp__host__ask_user";
 
 const PROGRESS_RULES = `The user follows your work only through record_progress. Call it when your phase changes or you learn something concrete, in the same turn as your next tool calls, never as a step on its own.
 "finding" must be a specific fact you verified (or null); "next" is what you will do now.
 
-Messages that arrive while you work come from the person who launched you. Treat each as a course correction and follow the latest one; if you had already stopped, continue where you stopped.`;
+Messages that arrive later come from the person who launched you. Treat each as a course correction and follow the latest one; if you had already stopped, continue where you stopped.`;
 
 /** The final reply is posted in the chat as the bot's own message, so it is written as one. */
 const RESULT_RULES = `Your final reply is posted to the user as a chat message, unedited, so write it as the message itself, in the first person, in the language requested by the prompt (matching the user's language; never slip back into English for a non-English request).
@@ -51,39 +40,17 @@ ${PROGRESS_RULES}
 
 ${RESULT_RULES}`;
 
-/** The built-in tools of the researcher: what the front pre-approves, because nobody answers a card for web research. */
-export const RESEARCH_TOOLS = ["WebSearch", "WebFetch"];
+/** The built-in web tools; nobody answers a card for web research, so a task uses them without one. */
+const WEB_TOOLS = ["WebSearch", "WebFetch"];
 
-/** The built-in tools of the worker that read and write files, always inside its boundary (`loop/guard.ts`). */
-const WORKER_FILE_TOOLS = ["Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep"];
+/** The built-in tools of the worker on Claude Code; the bot's isolation takes Bash away where the shell is off. */
+const WORKER_TOOLS = ["Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep", "Bash"];
 
-/** Built-in tools only the front uses; the session's `tools` hold them and the agents' own tools beside them. */
-export const FRONT_BUILTIN_TOOLS = ["Agent", "SendMessage", "TaskStop"];
-
-/**
- * Everything the front itself may use (decision 5 of ADR-0011), besides the handoff and routine tools the host's `bots` and `routines` servers add. This is
- * the one list the front's tool set is held to: whatever an agent has and is not here is denied to the front.
- */
-const FRONT_TOOLS = [...FRONT_BUILTIN_TOOLS, QUEUE_TASK, CANCEL_QUEUED, REMEMBER, REWRITE_MEMORY];
-
-/** MCP servers the host itself defines; an integration of the same name would shadow one, so it is left out of the session. */
-export const HOST_SERVER_NAMES = ["host", "loop", "bots", "browser", "routines"];
-
-/** What the worker is set up with when the front session opens: the bot's shell, its integrations and who it is. */
-export interface WorkerSetup {
-  /** False when the bot's isolation disables its shell: the worker then has no Bash. */
-  shell: boolean;
-  /** Names of the integration MCP servers the session connects; the worker has every tool of each. */
-  integrationServers: string[];
-  /** The bot's persona and memory, which the worker's prompt ends with. */
-  context: string;
-}
-
-const workerPrompt = ({
-  shell,
-  context,
-}: WorkerSetup) => `You are a careful analyst and engineer doing a hands-on task for the assistant you work for: analysing data, writing and running scripts, producing files, and using the assistant's connected services.
-You work in your working directory and in the files folder named below; the file tools refuse every other place, so never try to reach outside them. ${shell ? "Shell commands run in a sandbox, and some may need the user's approval, which you wait for." : "You have no shell here: do the work with the file tools and the connected services."}
+const workerPrompt = (
+  shell: boolean,
+  context: string,
+) => `You are a careful analyst and engineer doing a hands-on task for the assistant you work for: analysing data, writing and running scripts, producing files, and using the assistant's connected services.
+You work in your working directory and in the files folder named below; the file tools refuse every other place, so never try to reach outside them. ${shell ? "Some shell commands may need the user's approval, which you wait for." : "You have no shell here: do the work with the file tools and the connected services."}
 Ask the user with ${ASK_USER} when an irreversible or externally visible action needs approval, or when a wrong guess would cost them something and you cannot go on without the answer; the question waits for their reply while the other tasks continue. Otherwise do not ask: state your assumptions in your final reply.
 
 ${PROGRESS_RULES}
@@ -93,105 +60,40 @@ Name the files you produced.
 
 ${context}`;
 
-/** The bot's own model and effort setting, which its background agents run on. */
-export interface AgentSettings {
-  model: string;
-  effort: EffortLevel;
-}
-
-/** The agent types the front can start with the Agent tool, running on the bot's model and effort. */
-export function agentDefinitions(
-  { model, effort }: AgentSettings,
-  worker: WorkerSetup,
-): Record<string, AgentDefinition> {
-  return {
-    researcher: {
-      description:
-        "Web research that ends in a sourced answer, written as a chat message. Use for anything that needs searching and reading sources.",
-      prompt: RESEARCHER_PROMPT,
-      model,
-      effort,
-      tools: [...RESEARCH_TOOLS, RECORD_PROGRESS],
-      maxTurns: RESEARCHER_MAX_TURNS,
-      background: true,
-    },
-    worker: {
-      description: `Hands-on work in the bot's workspace and files folder: analysis, files${worker.shell ? ", scripts run in a sandbox" : ""} and the bot's connected services. No browser. May ask the user a question. Ends in a chat message with the results.`,
-      prompt: workerPrompt(worker),
-      model,
-      effort,
-      tools: [
-        ...WORKER_FILE_TOOLS,
-        ...(worker.shell ? ["Bash"] : []),
-        ...worker.integrationServers.map((name) => `mcp__${name}`),
-        ASK_USER,
-        RECORD_PROGRESS,
-      ],
-      maxTurns: WORKER_MAX_TURNS,
-      background: true,
-    },
-  };
-}
-
-/** Every tool some agent has, as the agent definitions name them: built-in tools, MCP tools and whole MCP servers (`mcp__name`). */
-const agentTools = (agents: Record<string, AgentDefinition>) => [
-  ...new Set(Object.values(agents).flatMap((a) => a.tools ?? [])),
-];
-
-/** The session's built-in tools: the front's and those of every agent, because subagents only see what the session has. */
-export const sessionTools = (agents: Record<string, AgentDefinition>) => [
-  ...new Set([...FRONT_BUILTIN_TOOLS, ...agentTools(agents).filter((t) => !t.startsWith("mcp__"))]),
-];
-
-/**
- * The agent the main thread runs as, so its tool set is the front's and not the session's whole one. It has no tool list of its
- * own to be kept in step with: it is denied every tool an agent has that the front does not, computed from the agent
- * definitions, so a tool added to an agent never reaches the front. What is left is the session's other tools: the front's own
- * (`FRONT_TOOLS`) and the host's handoff and routine tools. Its instructions are the session's system prompt, which wins over an agent's own.
- */
-export function frontAgent(agents: Record<string, AgentDefinition>): AgentDefinition {
-  return {
-    description: "The chat voice itself. Never start it as a task.",
-    prompt: "You are the chat voice of the assistant.",
-    disallowedTools: agentTools(agents).filter((t) => !FRONT_TOOLS.includes(t)),
-  };
-}
-
-/**
- * Which agent made a call: `record_progress` and `ask_user` are in-process MCP tools whose handler can't see its caller. The
- * PreToolUse hook notes every such call first and the handler takes the matching note: by tool use id when the CLI passes one,
- * else by identical arguments.
- */
-export class ProgressAttribution {
-  private readonly pending: { toolUseId: string; agentId: string; input: unknown }[] = [];
-
-  note(toolUseId: string, agentId: string, input: unknown): void {
-    this.pending.push({ toolUseId, agentId, input });
-    if (this.pending.length > 200) this.pending.shift();
-  }
-
-  take(toolUseId: string | undefined, args: unknown): string | undefined {
-    let i = toolUseId ? this.pending.findIndex((p) => p.toolUseId === toolUseId) : -1;
-    if (i === -1) i = this.pending.findIndex((p) => isDeepStrictEqual(p.input, args));
-    return i === -1 ? undefined : this.pending.splice(i, 1)[0]?.agentId;
-  }
-}
+const joined = (...parts: (string | undefined)[]) => parts.filter(Boolean).join("\n\n");
 
 const text = (s: string, isError = false) => ({
   content: [{ type: "text" as const, text: s }],
   isError,
 });
+const answer = (r: TaskAnswer) => text(r.ok ? r.text : r.error, !r.ok);
 
-/** The in-process `loop` MCP server the front session hosts: `record_progress` for the agents, the queue tools for the front. */
-export function createLoopServer(o: {
-  attribution: ProgressAttribution;
-  /** Stores a finding for the task the call was attributed to. */
-  onProgress: (taskId: string, progress: Progress) => void;
-  queue: (goal: string, agentType: string, after: string | null) => QueueResult;
-  cancelQueued: (id: string) => QueueResult;
-}) {
-  let last: { taskId: string; progress: Progress } | undefined;
-  const recordProgress = tool(
+/** What a background task's session is: its agent type's prompt, tools and rules, and `record_progress`. */
+export function taskRole(
+  agentType: string | undefined,
+  onProgress: (progress: Progress) => void,
+): SessionRole {
+  const worker = agentType === "worker";
+  return {
+    prompt: (p) =>
+      worker
+        ? workerPrompt(
+            p.shell,
+            joined(p.integrationInstructions, p.skills, p.persona) + memorySections(p.memory),
+          )
+        : RESEARCHER_PROMPT,
+    asks: worker,
+    remembers: false,
+    builtins: worker ? WORKER_TOOLS : WEB_TOOLS,
+    thinks: true,
+    rules: { free: WEB_TOOLS, confined: true },
+    server: () => createSdkMcpServer({ name: "loop", tools: [recordProgress(onProgress)] }),
+  };
+}
+
+function recordProgress(onProgress: (progress: Progress) => void) {
+  let last = "";
+  return tool(
     "record_progress",
     "Record where you are in the task and what you just learned. Shown to the user.",
     {
@@ -202,28 +104,71 @@ export function createLoopServer(o: {
         .describe("One verified, specific fact learned since the last call, or null."),
       next: z.string().describe("What you will do next."),
     },
-    async (args, extra) => {
-      const taskId = o.attribution.take(toolUseIdOf(extra), args);
-      if (!taskId)
-        return text("Not recorded: the call could not be matched to a running task.", true);
-      if (last?.taskId === taskId && isDeepStrictEqual(last.progress, args))
-        return text("Already recorded. Continue the task.");
-      last = { taskId, progress: args };
-      o.onProgress(taskId, args);
+    async ({ phase, finding, next }) => {
+      const now = JSON.stringify([phase, finding, next]);
+      if (now === last) return text("Already recorded. Continue the task.");
+      last = now;
+      onProgress({ phase, finding, next });
       return text("Recorded. Continue the task.");
     },
     { annotations: { readOnlyHint: true }, alwaysLoad: true },
   );
-  const queueTask = tool(
+}
+
+/** What the front's tools do; `Tasks` behind them. */
+export interface TaskControl {
+  start(o: TaskRequest): Promise<TaskAnswer>;
+  queue(o: TaskRequest, after: string | null): Promise<TaskAnswer>;
+  steer(id: string, instruction: string): TaskAnswer;
+  stop(id: string): TaskAnswer;
+}
+
+/** What the front of a background-tasks chat is: it talks, and starts, steers, queues and stops tasks. */
+export const frontRole = (tasks: TaskControl): SessionRole => ({
+  prompt: (p) =>
+    joined(FRONT_PROMPT, MEMORY_INSTRUCTIONS, p.leaseInstructions, p.persona) +
+    memorySections(p.memory),
+  asks: false,
+  remembers: true,
+  builtins: [],
+  thinks: false,
+  rules: {
+    only: "You only talk with the user here. Start a background task for this with mcp__loop__start_task.",
+  },
+  server: () => createSdkMcpServer({ name: "loop", tools: taskTools(tasks) }),
+});
+
+const request = {
+  goal: z.string().describe("What the task is to do, in one line. Shown to the user."),
+  brief: z
+    .string()
+    .describe(
+      "Everything the task needs to know, as it sees nothing of this chat: the goal, the scope, the shape of the result, and the user's language when it is not English.",
+    ),
+  agent: z
+    .enum(AGENT_TYPES)
+    .describe(
+      "researcher: web research that ends in a sourced answer. worker: hands-on work in the bot's workspace, files folder and connected services; it may ask the user a question.",
+    ),
+  model: z.string().optional().describe("Only when the user asked for one for this task."),
+  effort: z.string().optional().describe("Only when the user asked for one for this task."),
+};
+
+const taskId = z.string().describe("Id of the task, from the latest <work_state>.");
+
+const taskTools = (tasks: TaskControl) => [
+  tool(
+    "start_task",
+    "Start a background task now. Its result is posted in this chat when it is done.",
+    request,
+    async (args) => answer(await tasks.start(args)),
+    { alwaysLoad: true },
+  ),
+  tool(
     "queue_task",
-    "Queue a background task to start later: after another task ends, or when a slot frees. The app tells you when to start it.",
+    "Queue a background task to start on its own later: after another task ends, or when a slot frees.",
     {
-      goal: z
-        .string()
-        .describe(
-          "Self-contained goal including scope, the expected shape of the result, and the user's language when non-English.",
-        ),
-      agent: z.enum(AGENT_TYPES).describe("Agent type that will run it."),
+      ...request,
       after: z
         .string()
         .nullable()
@@ -231,24 +176,24 @@ export function createLoopServer(o: {
           "Id of the running or queued task to wait for, from <work_state>; null to start as soon as a slot is free.",
         ),
     },
-    async (args) => {
-      const r = o.queue(args.goal, args.agent, args.after);
-      return r.ok ? text(`Queued as ${r.id}.`) : text(r.error, true);
-    },
+    async ({ after, ...args }) => answer(await tasks.queue(args, after)),
     { alwaysLoad: true },
-  );
-  const cancelQueued = tool(
-    "cancel_queued",
-    "Drop a queued task that has not started.",
-    { id: z.string().describe("Queued task id (q-…) from <work_state>.") },
-    async (args) => {
-      const r = o.cancelQueued(args.id);
-      return r.ok ? text(`Dropped ${r.id}.`) : text(r.error, true);
+  ),
+  tool(
+    "steer_task",
+    "Give a running task an instruction, or continue one that was interrupted or has ended.",
+    {
+      id: taskId,
+      instruction: z.string().describe("A self-contained instruction for the task."),
     },
+    async ({ id, instruction }) => answer(tasks.steer(id, instruction)),
     { alwaysLoad: true },
-  );
-  return createSdkMcpServer({
-    name: LOOP_SERVER,
-    tools: [recordProgress, queueTask, cancelQueued],
-  });
-}
+  ),
+  tool(
+    "stop_task",
+    "Stop a running or interrupted task, or drop a queued one.",
+    { id: taskId },
+    async ({ id }) => answer(tasks.stop(id)),
+    { alwaysLoad: true },
+  ),
+];

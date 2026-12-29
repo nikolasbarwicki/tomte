@@ -114,12 +114,12 @@ function tooLong(w: Wait): string | undefined {
 
 /** Google's message and the call's input: in full when the card can show both, else each cut so that both fit. */
 function confirmationText(w: Confirmation, full: boolean): string {
-  const { question, tool } = w.payload;
+  const { question, tool, task } = w.payload;
   const message = full ? w.payload.message : cut(w.payload.message, CUT_MESSAGE_BUDGET);
   const input = full
     ? inputOf(w)
     : cut(inputOf(w), SHOWN_BUDGET - Math.min(question.length, QUESTION_BUDGET) - message.length);
-  return `${plainText(message)}\n\nTool: ${tool}\n\nInput:\n${input}`;
+  return `${plainText(message)}\n\nTool: ${tool}${task === undefined ? "" : `\nTask: ${task}`}\n\nInput:\n${input}`;
 }
 
 /** A question linked to an external event is answered by that event's own card (through `pendingAskFor`), so it gets none. */

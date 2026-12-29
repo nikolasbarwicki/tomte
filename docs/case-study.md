@@ -22,7 +22,7 @@ One owner, on their own machine or server. That narrow scope removed whole class
 
 ### Use the sign-in the owner already has
 
-Bots run on the Claude CLI's own sign-in (Pro or Max), so there is no API key and no Tomte account. The cost of that choice is a dependency on the CLI's behaviour. Tomte answers it by pinning the managed CLI version (`harness/cli.ts`), and by owning every child process's environment: billing variables from the owner's shell are stripped so a bot never bills an API key by accident, and credentials reach the CLI over a pipe, never in an environment variable or a file a bot could read (`harness/claude-access.ts`).
+Bots run on the Claude CLI's own sign-in (Pro or Max), so there is no API key and no Tomte account. The cost of that choice is a dependency on the CLI's behaviour. Tomte answers it by installing a CLI of its own that it can check and update (`harness/install.ts`), and by owning every child process's environment: billing variables from the owner's shell are stripped so a bot never bills an API key by accident, and credentials reach the CLI over a pipe, never in an environment variable or a file a bot could read (`harness/claude-access.ts`).
 
 ### An unattended run that needs you waits for you
 
@@ -34,7 +34,7 @@ Gmail also shows a decision that was reversed. It first ran on the Gmail REST AP
 
 ### A chat that never blocks
 
-A standard chat is turn-based: while a bot researches for four minutes, you wait. The background-tasks mode puts a fast front session in charge of every message and runs heavy work in background agents that the front starts, steers and stops ([ADR-0011](adr/0011-background-tasks-chat-mode.md)). It was built as a throwaway prototype first and ported only after the prototype showed front replies in 0.7 to 3.4 seconds with agents running. The front's routing is checked by a labelled evaluation of 31 cases against the real model, gated at 90%. The last recorded run scored 30 of 31, and the miss is written up in the ADR.
+A standard chat is turn-based: while a bot researches for four minutes, you wait. The background-tasks mode puts a fast front session in charge of every message and runs heavy work in background tasks that the front starts, steers and stops ([ADR-0011](adr/0011-background-tasks-chat-mode.md)). The host runs each task as a session of its own, so the mode works on every harness ([ADR-0019](adr/0019-host-runs-background-tasks.md)). It was built as a throwaway prototype first and ported only after the prototype showed front replies in 0.7 to 3.4 seconds with work running. The front's routing is checked by a labelled evaluation of 31 cases against the real model, gated at 90%. The last recorded run, from before the host ran the tasks, scored 30 of 31, and the miss is written up in ADR-0011.
 
 ### Guard the owner's plan, not just their data
 
