@@ -1,21 +1,9 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createInterface } from "node:readline";
-
 import type { HarnessModel } from "@tomte/contract/api";
 import { z } from "zod";
 
+import { INVALID_PARAMS, JsonRpcChild, RpcError, type ChildLaunch } from "./json-rpc-child.ts";
 import type { HostMcpServer } from "./mcp-gateway.ts";
 import type { ToolCall } from "./session.ts";
-
-export interface AcpLaunch {
-  /** The harness's name, for error messages. */
-  name: string;
-  path: string;
-  args: string[];
-  env: Record<string, string | undefined>;
-  cwd: string;
-  log: (line: string) => void;
-}
 
 /** A tool call as an ACP agent reports it, in a `tool_call` update or a permission request. */
 export const AcpToolCall = z.object({
@@ -103,14 +91,6 @@ export const AcpPromptResult = z.object({
     .nullish(),
 });
 
-const RpcError = z.object({ code: z.number(), message: z.string() });
-const Message = z.object({
-  id: z.union([z.number(), z.string()]).optional(),
-  method: z.string().optional(),
-  params: z.unknown().optional(),
-  result: z.unknown().optional(),
-  error: RpcError.optional(),
-});
 const Notification = z.object({
   sessionId: z.string(),
   update: z.object({ sessionUpdate: z.string() }).loose(),
@@ -126,59 +106,26 @@ const PermissionRequest = z.object({
   options: z.array(z.object({ optionId: z.string(), kind: z.string() })),
 });
 
-export class AcpError extends Error {
-  constructor(
-    readonly method: string,
-    readonly code: number,
-    message: string,
-  ) {
-    super(`${method}: ${message}`);
-  }
-}
-
 /** The `initialize` request every client sends first: protocol version 1, and no file system or terminal of the client's to offer. */
 const INITIALIZE = { protocolVersion: 1, clientCapabilities: {} };
 
-const STDERR_TAIL = 2000;
-
 /**
- * One ACP agent CLI child, spoken to over its stdin and stdout: newline-delimited JSON-RPC 2.0. `request` sends a request and
- * resolves with its result; the agent's `session/update` notifications go to `onUpdate`, and its permission requests to
- * `onPermission`. Any other request of the agent's is refused as unknown. The child exiting rejects every pending request with
- * the end of its stderr.
+ * One ACP agent CLI. The agent's `session/update` notifications go to `onUpdate`, and its permission requests to `onPermission`. Any
+ * other request of the agent's is refused as unknown.
  */
 export class AcpClient {
-  private readonly child: ChildProcessWithoutNullStreams;
-  private nextId = 0;
-  private readonly pending = new Map<
-    number,
-    { method: string; resolve: (v: unknown) => void; reject: (e: Error) => void }
-  >();
-  private stderr = "";
-  private ended?: Error;
+  private readonly rpc: JsonRpcChild;
   private update: (sessionId: string, u: AcpUpdate) => void = () => {};
   private permission: (sessionId: string, call: AcpToolCall) => Promise<AcpPermission> = async () =>
     "deny";
 
-  constructor(private readonly launch: AcpLaunch) {
-    this.child = spawn(launch.path, launch.args, { cwd: launch.cwd, env: launch.env });
-    createInterface({ input: this.child.stdout }).on("line", (l) => this.receive(l));
-    createInterface({ input: this.child.stderr }).on("line", (l) => {
-      launch.log(`[${launch.name} stderr] ${l}`);
-      this.stderr = (this.stderr + l + "\n").slice(-STDERR_TAIL);
-    });
-    // A write to an agent that already exited fails here; the exit itself is what rejects the requests.
-    this.child.stdin.on("error", () => {});
-    this.child.on("error", (e) =>
-      this.end(new Error(`${launch.name} could not start: ${e.message}`)),
-    );
-    this.child.on("exit", (code, signal) => {
-      const tail = this.stderr.trim();
-      this.end(
-        new Error(
-          `${launch.name} exited (${code ?? signal})${tail ? `: ${tail.split("\n").slice(-5).join(" | ")}` : ""}`,
-        ),
-      );
+  constructor(private readonly launch: ChildLaunch) {
+    this.rpc = new JsonRpcChild(launch, {
+      notified: (method, params) => {
+        if (method === "session/update") this.notified(params);
+      },
+      asked: (method, params) =>
+        method === "session/request_permission" ? this.decide(params) : undefined,
     });
   }
 
@@ -187,12 +134,7 @@ export class AcpClient {
   }
 
   request(method: string, params: unknown): Promise<unknown> {
-    if (this.ended) return Promise.reject(this.ended);
-    const id = this.nextId++;
-    const { promise, resolve, reject } = Promise.withResolvers<unknown>();
-    this.pending.set(id, { method, resolve, reject });
-    this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-    return promise;
+    return this.rpc.request(method, params);
   }
 
   onUpdate(listener: (sessionId: string, u: AcpUpdate) => void) {
@@ -206,49 +148,7 @@ export class AcpClient {
 
   /** Stops the agent; pending requests reject. */
   close() {
-    this.end(new Error(`${this.launch.name} closed`));
-    this.child.kill();
-  }
-
-  private end(e: Error) {
-    if (this.ended) return;
-    this.ended = e;
-    for (const p of this.pending.values()) p.reject(e);
-    this.pending.clear();
-  }
-
-  private reply(id: number | string, outcome: { result: unknown } | { error: unknown }) {
-    if (this.ended) return;
-    this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, ...outcome }) + "\n");
-  }
-
-  private receive(line: string) {
-    if (!line.trim()) return;
-    let raw: unknown;
-    try {
-      raw = JSON.parse(line);
-    } catch {
-      this.launch.log(`[${this.launch.name}] not JSON on stdout: ${line.slice(0, 200)}`);
-      return;
-    }
-    const m = Message.safeParse(raw);
-    if (!m.success)
-      return this.launch.log(`[${this.launch.name}] unreadable message: ${line.slice(0, 200)}`);
-    const { id, method, params, result, error } = m.data;
-    if (method === undefined) {
-      if (typeof id !== "number") return;
-      const p = this.pending.get(id);
-      if (!p) return;
-      this.pending.delete(id);
-      if (error) p.reject(new AcpError(p.method, error.code, error.message));
-      else p.resolve(result);
-    } else if (id === undefined) {
-      if (method === "session/update") this.notified(params);
-    } else if (method === "session/request_permission") {
-      void this.decide(id, params);
-    } else {
-      this.reply(id, { error: { code: -32601, message: `method not found: ${method}` } });
-    }
+    this.rpc.close();
   }
 
   private notified(params: unknown) {
@@ -279,12 +179,10 @@ export class AcpClient {
     }
   }
 
-  private async decide(id: number | string, params: unknown) {
+  private async decide(params: unknown) {
     const req = PermissionRequest.safeParse(params);
-    if (!req.success) {
-      this.reply(id, { error: { code: -32602, message: "invalid permission request" } });
-      return;
-    }
+    if (!req.success)
+      throw new RpcError("session/request_permission", INVALID_PARAMS, "invalid parameters");
     const { sessionId, toolCall, options } = req.data;
     let decision: AcpPermission;
     try {
@@ -296,13 +194,11 @@ export class AcpClient {
     const option = options.find(
       (o) => o.kind === (decision === "allow" ? "allow_once" : "reject_once"),
     );
-    this.reply(id, {
-      result: {
-        outcome: option
-          ? { outcome: "selected", optionId: option.optionId }
-          : { outcome: "cancelled" },
-      },
-    });
+    return {
+      outcome: option
+        ? { outcome: "selected", optionId: option.optionId }
+        : { outcome: "cancelled" },
+    };
   }
 }
 
@@ -320,7 +216,7 @@ export const acpMcpServers = (servers: HostMcpServer[]) =>
  * reading its `thought_level` option each time. A model without one has no efforts.
  */
 export async function discoverCatalog(
-  launch: AcpLaunch,
+  launch: ChildLaunch,
   timeoutMs = DISCOVERY_TIMEOUT_MS,
 ): Promise<{ models: HarnessModel[]; defaultModel: string | null }> {
   const client = new AcpClient(launch);

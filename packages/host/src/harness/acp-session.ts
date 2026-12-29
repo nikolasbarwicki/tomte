@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import {
   AcpClient,
   AcpConfigResult,
-  AcpError,
   AcpPromptResult,
   AcpSession,
   acpMcpServers,
@@ -12,6 +11,7 @@ import {
   type AcpProfile,
 } from "./acp.ts";
 import { looksSignedOut, type HarnessProbe, type SessionSpec } from "./adapter.ts";
+import { RpcError } from "./json-rpc-child.ts";
 import type { HarnessSession, SessionHost, TurnEnd } from "./session.ts";
 
 /** Asks an ACP agent for its models, on a throwaway session in the temp folder. */
@@ -64,7 +64,7 @@ export async function openAcpSession(
           await client.request(method, { sessionId: spec.resume, cwd, mcpServers }),
         );
       } catch (e) {
-        if (!(e instanceof AcpError)) throw e;
+        if (!(e instanceof RpcError)) throw e;
         host.log(
           `[host] ${profile.name} refused to resume session ${spec.resume} (${e.message}); starting a new one`,
         );

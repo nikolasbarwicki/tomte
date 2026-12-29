@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { AcpClient, AcpError, acpMcpServers } from "./acp.ts";
+import { AcpClient, acpMcpServers } from "./acp.ts";
+import { RpcError } from "./json-rpc-child.ts";
 
 /**
  * An agent that answers `crash` by exiting with a reason on stderr, `refuse` with an error, and `ask` by sending the client the
@@ -80,7 +81,7 @@ describe("an ACP agent", () => {
 
   test("that refuses a request is told apart from one that broke", async () => {
     const refused = connect().request("refuse", {});
-    await expect(refused).rejects.toBeInstanceOf(AcpError);
+    await expect(refused).rejects.toBeInstanceOf(RpcError);
     await expect(refused).rejects.toThrow("refuse: no such session");
   });
 
