@@ -1,6 +1,7 @@
 # Google / Gmail OAuth: research notes
 
 Status: research. Gmail's direction is decided in [ADR 0012](../adr/0012-gmail-is-a-built-in-integration-on-the-rest-api.md): a built-in integration on the Gmail REST API with the owner's own client. Sections 1, 2 and 4 to 7 record what was known before that decision; section 6 now states what was adopted and what was not.
+Sections 1 and 3 describe Google's Gmail MCP server as a Developer Preview without a send tool, and an unverified client as the only choice for a personal account. Both have changed, and section 6 leaves out the AI-agent setting that Google's setup now asks for: [integrations/google.md](integrations/google.md) has the current facts.
 Scope: how tomte should handle Gmail setup for a public release; how competitors handle it.
 Gathered: against repo clones and Google docs fetched during one session. Competitor stars, plans and prices are snapshots.
 

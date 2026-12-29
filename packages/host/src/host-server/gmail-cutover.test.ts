@@ -102,7 +102,7 @@ test("a hosted Gmail row becomes one built-in card that asks the owner to sign i
   });
   expect(card.auth.ownClient.scope).toBe("https://www.googleapis.com/auth/gmail.modify");
   expect(JSON.stringify(cards)).not.toContain("hosted-gmail");
-  expect(card.auth.ownClient.steps.join(" ")).not.toMatch(/Developer Preview|MCP API|AI-powered/);
+  expect(card.auth.ownClient.steps.join(" ")).not.toMatch(/Developer Preview/);
 });
 
 test("the hosted tools are replaced by the built-in list; only a tool switched Off carries over, label tools onto modify_labels", async () => {

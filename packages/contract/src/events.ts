@@ -490,9 +490,13 @@ export const IntegrationTransport = z.union([
   }),
 ]);
 export type IntegrationTransport = z.infer<typeof IntegrationTransport>;
-/** An OAuth client the user registers with the provider, because the provider rejects dynamic registration. */
+/**
+ * An OAuth client the user registers with the provider, because the provider rejects dynamic registration. `setupUrl` is the
+ * provider's page where the steps start.
+ */
 export const OwnClient = z.object({
   appLabel: z.string(),
+  setupUrl: z.string().exactOptional(),
   steps: z.array(z.string()),
   scope: z.string().exactOptional(),
 });
