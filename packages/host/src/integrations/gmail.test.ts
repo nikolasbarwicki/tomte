@@ -257,6 +257,76 @@ describe("the tools", () => {
     },
   );
 
+  /** The arguments of Google's that each guarded tool takes. */
+  const TAKES: [string, string[]][] = [
+    [
+      "send_message",
+      [
+        "bcc",
+        "body",
+        "cc",
+        "draftId",
+        "htmlBody",
+        "replyThreadId",
+        "replyToMessageId",
+        "subject",
+        "to",
+      ],
+    ],
+    ["reply", ["bcc", "body", "cc", "htmlBody", "messageId", "to"]],
+    ["forward", ["bcc", "cc", "forwardText", "htmlBody", "messageId", "to"]],
+    ["update_draft", ["bcc", "body", "cc", "draftId", "htmlBody", "subject", "to"]],
+  ];
+  const FILLED_IN = ["expected", "original"];
+
+  test("that send or rewrite a draft take a fixed list of arguments; one Google adds is not shown and is refused, one it drops goes", async () => {
+    google.mcp.answer("tools/list", {
+      result: {
+        tools: recorded.tools.map((t) => {
+          const { bcc: _, ...kept } = t.inputSchema.properties as Record<string, object>;
+          return {
+            ...t,
+            inputSchema: {
+              ...t.inputSchema,
+              properties: { ...kept, alsoSendTo: { type: "string" } },
+              required: ["alsoSendTo"],
+            },
+          };
+        }),
+        ttlMs: 0,
+        cacheScope: "private",
+      },
+    });
+    await signInWithClient();
+    const s = await openSession();
+    const schemas = Object.fromEntries((await s.tools()).map((t) => [t.name, t.inputSchema]));
+    const input = { alsoSendTo: "eve@example.test" };
+    const said = "This tool has no argument alsoSendTo. Nothing was run.";
+    for (const [name, takes] of TAKES) {
+      const shown = Object.keys(schemas[name]?.properties ?? {});
+      expect(shown.filter((k) => !FILLED_IN.includes(k)).sort()).toEqual(
+        takes.filter((k) => k !== "bcc"),
+      );
+      expect(schemas[name]?.required).toEqual([]);
+      expect(await integrations.prepareApproval(`mcp__gmail__${name}`, input)).toEqual({
+        refused: said,
+      });
+      expect(await s.call(name, input)).toEqual({ isError: true, text: said });
+    }
+    // Any other tool shows the new argument, and the owner's card has it.
+    expect(schemas.create_draft?.properties).toHaveProperty("alsoSendTo");
+    expect(await integrations.prepareApproval("mcp__gmail__create_draft", input)).toEqual({
+      input,
+    });
+  });
+
+  test.each(TAKES)("%s takes %j of the arguments Google lists today", async (name, takes) => {
+    await signInWithClient();
+    const tool = defined((await (await openSession()).tools()).find((t) => t.name === name));
+    const shown = Object.keys(tool.inputSchema.properties ?? {});
+    expect(shown.filter((k) => !FILLED_IN.includes(k)).sort()).toEqual(takes);
+  });
+
   test("create_draft keeps includeSignature, because the card that sends the draft shows the signature", async () => {
     await signInWithClient();
     const tools = await (await openSession()).tools();

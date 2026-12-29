@@ -43,8 +43,8 @@ const SERVICES: [GoogleService, string[], string[], Record<string, Shown>][] = [
       download_file_content: READ,
       create_file: WRITE,
       copy_file: WRITE,
-      update_file: WRITE,
-      upload_file_revision: WRITE,
+      update_file: DELETE,
+      upload_file_revision: DELETE,
       add_comment_reply: WRITE,
       resolve_comment_thread: WRITE,
       request_access: WRITE,
@@ -56,7 +56,7 @@ const SERVICES: [GoogleService, string[], string[], Record<string, Shown>][] = [
     "google-docs",
     ["drive.readonly", "drive.file", "documents"],
     docs.tools.map((t) => t.name),
-    { read_doc: READ, update_doc: WRITE },
+    { read_doc: READ, update_doc: DELETE },
   ],
   [
     "google-sheets",
@@ -65,7 +65,7 @@ const SERVICES: [GoogleService, string[], string[], Record<string, Shown>][] = [
     {
       get_spreadsheet: READ,
       get_values: READ,
-      update_spreadsheet: WRITE,
+      update_spreadsheet: DELETE,
       update_values: WRITE,
       update_formulas: WRITE,
       append_values: WRITE,
@@ -205,6 +205,13 @@ describe.each([
         "is off in the Google Cloud project",
       ],
       ["a lost answer", tool, { lost: "stream-ends" }, "answer was lost"],
+      ["HTTP 408", tool, { status: 408 }, "(408)"],
+      ["HTTP 429", tool, { status: 429 }, "rate limit"],
+      ["HTTP 500", tool, { status: 500 }, "(500)"],
+      ["HTTP 503", tool, { status: 503 }, "(503)"],
+      ["a tool error with code 408", tool, toolError({ code: 408 }), `refused to run ${tool}`],
+      ["a tool error with code 429", tool, toolError({ code: 429 }), `refused to run ${tool}`],
+      ["a tool error with code 504", tool, toolError({ code: 504 }), `refused to run ${tool}`],
       ["no connection to the server", "server/discover", { status: 503 }, "nothing was run"],
     ])("%s does not", async (_name, op, answer, error) => {
       google.mcp.answer(op, answer);

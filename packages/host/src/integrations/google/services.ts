@@ -86,8 +86,8 @@ export const GOOGLE_SERVICES: Record<GoogleService, GoogleServiceSpec> = {
       download_file_content: "read",
       create_file: "organize",
       copy_file: "organize",
-      update_file: "organize",
-      upload_file_revision: "organize",
+      update_file: "delete",
+      upload_file_revision: "delete",
       add_comment_reply: "organize",
       resolve_comment_thread: "organize",
       request_access: "organize",
@@ -99,7 +99,7 @@ export const GOOGLE_SERVICES: Record<GoogleService, GoogleServiceSpec> = {
   "google-docs": {
     url: "https://docsmcp.googleapis.com/mcp/v1",
     scope: "drive.readonly drive.file documents",
-    tools: { read_doc: "read", update_doc: "organize" },
+    tools: { read_doc: "read", update_doc: "delete" },
     verify: (call) => readMissing(call, "read_doc", "documentId"),
   },
   "google-sheets": {
@@ -108,7 +108,7 @@ export const GOOGLE_SERVICES: Record<GoogleService, GoogleServiceSpec> = {
     tools: {
       get_spreadsheet: "read",
       get_values: "read",
-      update_spreadsheet: "organize",
+      update_spreadsheet: "delete",
       update_values: "organize",
       update_formulas: "organize",
       append_values: "organize",
@@ -130,22 +130,22 @@ async function readOnce(call: GoogleCall, tool: string, args: Record<string, unk
 
 /** Shaped like the id of a Google file; no file has it. */
 const MISSING_FILE_ID = "1TomteSignInCheckNoFileHasThisId000000000000";
-/** What says nothing for the sign-in: no answer, a rejected token, and a refusal. */
-const NO_PROOF: ReadonlySet<number | undefined> = new Set([0, 401, 403]);
+/** The statuses that say nothing for the sign-in: no answer, a rejected token, a refusal, a timeout, a rate limit and a server failure. */
+const provesNothing = (status: number) => [0, 401, 403, 408, 429].includes(status) || status >= 500;
 
 /**
  * The sign-in check of a service without a tool that lists anything: every read needs a file's id, and the host knows none. It reads a
- * file that does not exist. Google checks the token, its scopes and the client before it runs a tool, so any answer of the tool itself,
- * such as "not found", proves the sign-in; ADR-0016 lists that as not yet confirmed with a signed-in account. A 403 stays a failure even if Google means the file by it, because a missing scope, a refused
- * client and a service that is off are 403 too.
+ * file that does not exist. Google checks the token, its scopes and the client before it runs a tool, so an answer of the tool itself,
+ * such as "not found", proves the sign-in; ADR-0016 lists that as not yet confirmed with a signed-in account. A 403 stays a failure even
+ * if Google means the file by it, because a missing scope, a refused client and a service that is off are 403 too.
  */
 async function readMissing(call: GoogleCall, tool: string, idArgument: string) {
   try {
     const r = await call(tool, { [idArgument]: MISSING_FILE_ID });
-    if (r.type === "complete" && r.code !== undefined && NO_PROOF.has(r.code))
+    if (r.type === "complete" && r.code !== undefined && provesNothing(r.code))
       throw refusedToRun(r.code, tool);
   } catch (e) {
-    if (!(e instanceof GoogleError) || e.unsent || NO_PROOF.has(e.status)) throw e;
+    if (!(e instanceof GoogleError) || e.unsent || provesNothing(e.status)) throw e;
   }
 }
 

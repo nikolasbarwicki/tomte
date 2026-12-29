@@ -76,6 +76,7 @@ function open(db: Database, secrets = memorySecrets()) {
   };
 }
 
+/** What `modify_labels` could do. */
 const LABEL_TOOLS_OFF = {
   label_thread: "off",
   unlabel_thread: "off",
@@ -84,6 +85,12 @@ const LABEL_TOOLS_OFF = {
   update_message_labels: "off",
   create_label: "off",
   update_label: "off",
+  mark_thread_spam: "off",
+  unmark_thread_spam: "off",
+  mark_message_spam: "off",
+  unmark_message_spam: "off",
+  untrash_thread: "off",
+  untrash_message: "off",
 };
 
 describe.each([
@@ -156,7 +163,6 @@ test("the built-in server's tools keep their settings, and one that was Off swit
     get_message: "off",
     create_draft: "auto",
     ...LABEL_TOOLS_OFF,
-    untrash_thread: "ask",
     trash_thread: "off",
     trash_message: "off",
     send_message: "off",
@@ -167,19 +173,30 @@ test("the built-in server's tools keep their settings, and one that was Off swit
   db.close();
 });
 
-test.each([
-  ["ask", { get_thread: "ask", list_drafts: "ask" }, { get_message: "ask", get_draft: "ask" }],
-  ["off", { get_thread: "off", list_drafts: "off" }, { get_message: "off", get_draft: "off" }],
-  ["auto", { get_thread: "auto", list_drafts: "auto" }, { get_message: "auto", get_draft: "auto" }],
+type Reads = Record<"get_thread" | "get_message" | "list_drafts" | "get_draft", string>;
+const reads = (
+  get_thread: string,
+  get_message: string,
+  list_drafts: string,
+  get_draft: string,
+): Reads => ({ get_thread, get_message, list_drafts, get_draft });
+
+test.each<[old: Partial<Reads>, now: Reads]>([
+  [{ get_thread: "auto", list_drafts: "auto" }, reads("auto", "auto", "auto", "auto")],
+  [{ get_thread: "ask", list_drafts: "auto" }, reads("ask", "ask", "ask", "ask")],
+  [{ get_thread: "off", list_drafts: "auto" }, reads("off", "off", "off", "off")],
+  [{ get_thread: "auto", list_drafts: "ask" }, reads("auto", "auto", "ask", "ask")],
+  [{ get_thread: "auto", list_drafts: "off" }, reads("auto", "auto", "off", "off")],
+  [{ get_thread: "ask", list_drafts: "off" }, reads("ask", "ask", "off", "off")],
+  [{ get_thread: "off", list_drafts: "ask" }, reads("off", "off", "off", "off")],
   [
-    "the stricter of two",
-    { get_thread: "ask", get_message: "off", list_drafts: "off", get_draft: "ask" },
-    { get_message: "off", get_draft: "off" },
+    { get_thread: "ask", get_message: "off", list_drafts: "ask", get_draft: "off" },
+    reads("ask", "off", "ask", "off"),
   ],
-])("a read keeps its setting for the tool that reads the same: %s", async (_name, old, carried) => {
+])("reads on Ask or Off carry to the tools that give out the same: %j", async (old, now) => {
   oldDatabase(32, BUILTIN, old).close();
   const db = await openDb(scratch, memorySecrets());
-  expect(open(db).policies()).toMatchObject({ search_threads: "auto", ...carried });
+  expect(open(db).policies()).toMatchObject({ search_threads: "auto", ...now });
   db.close();
 });
 

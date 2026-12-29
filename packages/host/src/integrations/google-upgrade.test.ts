@@ -22,10 +22,28 @@ const KEPT = ALL.filter((s) => s !== "gmail");
 const POLICIES: Record<GoogleService, Record<string, "auto" | "ask" | "off">> = {
   gmail: { create_draft: "off" },
   "google-calendar": { list_events: "ask", create_event: "auto", delete_event: "off" },
-  "google-drive": { search_files: "ask", create_file: "auto", trash_file: "off" },
+  "google-drive": {
+    search_files: "ask",
+    create_file: "auto",
+    trash_file: "off",
+    update_file: "auto",
+    upload_file_revision: "off",
+  },
   "google-docs": { read_doc: "off", update_doc: "auto" },
-  "google-sheets": { get_values: "ask", append_values: "auto", batch_clear_values: "off" },
+  "google-sheets": {
+    get_values: "ask",
+    append_values: "auto",
+    batch_clear_values: "off",
+    update_spreadsheet: "auto",
+  },
 };
+/** Tools that overwrite; the old database has them without the destructive mark. */
+const OVERWRITES: [GoogleService, string][] = [
+  ["google-drive", "update_file"],
+  ["google-drive", "upload_file_revision"],
+  ["google-docs", "update_doc"],
+  ["google-sheets", "update_spreadsheet"],
+];
 const RULES = [
   "mcp__gmail__label_message",
   "mcp__google-calendar__update_event",
@@ -135,6 +153,11 @@ test("five connected services keep four sign-ins, every policy and rule, and nee
   expect(first.states()).toEqual({ ...connected, gmail: "needs-auth" });
   expect(signIns()).toEqual(before);
   expect(first.policies()).toMatchObject(POLICIES);
+  for (const [service, name] of OVERWRITES)
+    expect(first.card(service).tools.find((t) => t.name === name)).toMatchObject({
+      destructive: true,
+      policy: defined(POLICIES[service][name]),
+    });
   expect(first.rules()).toEqual(RULES);
   for (const service of ALL)
     expect(first.card(service).transport).toEqual({ type: "google", service });

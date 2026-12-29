@@ -149,11 +149,19 @@ const filledIn = (what: string) => ({
 });
 
 const sendMessage: GoogleGuard = {
+  takes: [
+    "draftId",
+    "to",
+    "cc",
+    "bcc",
+    "subject",
+    "body",
+    "htmlBody",
+    "replyThreadId",
+    "replyToMessageId",
+  ],
+  instead: "Tomte does not offer includeSignature: write any signature into the body yourself.",
   adds: { expected: filledIn("The content of the draft that draftId names.") },
-  hides: {
-    arguments: ["includeSignature"],
-    instead: "Tomte does not offer includeSignature: write any signature into the body yourself.",
-  },
   async prepare(call, input) {
     const message = without(input, "expected");
     if (message.draftId === undefined) {
@@ -197,14 +205,16 @@ const forwardedText = ({ plaintextBody, htmlBody }: z.infer<typeof Message>) => 
 
 /** For a tool whose input names the message it works on only by id. A message never changes, so it is read once, for the card. */
 const showsOriginal = (o: {
+  takes: readonly string[];
+  instead: string;
   /** The arguments of which one has to name a recipient. */
   recipients: readonly string[];
   /** Whether the message itself is sent on, so that the card shows its text too. */
   forwards: boolean;
-  hides: NonNullable<GoogleGuard["hides"]>;
 }): GoogleGuard => ({
+  takes: o.takes,
+  instead: o.instead,
   adds: { original: filledIn("The message that messageId names.") },
-  hides: o.hides,
   async prepare(call, input) {
     const rest = without(input, "original");
     requireRecipient(rest, o.recipients);
@@ -251,22 +261,22 @@ async function keepsAttachments(call: GoogleCall, input: Record<string, unknown>
 export const GMAIL_GUARDS: Record<string, GoogleGuard> = {
   send_message: sendMessage,
   reply: showsOriginal({
+    takes: ["messageId", "to", "cc", "bcc", "body", "htmlBody"],
+    instead:
+      "Tomte does not offer replyAll or includeSignature: name everyone who gets the reply in to and cc, and write any signature into the body yourself.",
     recipients: ["to"],
     forwards: false,
-    hides: {
-      arguments: ["replyAll", "includeSignature"],
-      instead:
-        "Tomte does not offer replyAll or includeSignature: name everyone who gets the reply in to and cc, and write any signature into the body yourself.",
-    },
   }),
   forward: showsOriginal({
+    takes: ["messageId", "to", "cc", "bcc", "forwardText", "htmlBody"],
+    instead:
+      "Tomte does not offer includeSignature: write any signature into forwardText or htmlBody yourself.",
     recipients: ["to", "cc", "bcc"],
     forwards: true,
-    hides: {
-      arguments: ["includeSignature"],
-      instead:
-        "Tomte does not offer includeSignature: write any signature into forwardText or htmlBody yourself.",
-    },
   }),
-  update_draft: { prepare: keepsAttachments, check: keepsAttachments },
+  update_draft: {
+    takes: ["draftId", "to", "cc", "bcc", "subject", "body", "htmlBody"],
+    prepare: keepsAttachments,
+    check: keepsAttachments,
+  },
 };

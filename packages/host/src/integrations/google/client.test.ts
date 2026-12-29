@@ -229,6 +229,16 @@ describe("a 403", () => {
     expect(e.signInLost).toBe(false);
     expect(e.detail).toBe("No access, see [removed] and [removed]");
   });
+
+  test("has Google's words cut at 300 characters, never inside a surrogate pair", async () => {
+    const said = async (message: string) => {
+      google.mcp.answer("get_event", { status: 403, body: { error: { code: 403, message } } });
+      return (await failureOf(client.call("get_event", { eventId: "e1" }))).detail;
+    };
+    const words = "no ".repeat(100);
+    expect(await said(`${words}more`)).toBe(words);
+    expect(await said(`${words.slice(1)}😀`)).toBe(words.slice(1));
+  });
 });
 
 describe("a write whose answer is lost", () => {
@@ -402,6 +412,7 @@ describe("Google's approval request", () => {
   for (const [what, inputRequired] of [
     ["does not offer Allow once", form({ state: "s", enum: ["ALLOW_ALWAYS", "DENY_ONCE"] })],
     ["carries no state", form({})],
+    ["carries neither a form nor a state", { inputRequests: {} }],
     ["asks for something else too", form({ state: "s", second: true })],
   ] as const)
     test(`that ${what} is an error and runs nothing`, async () => {

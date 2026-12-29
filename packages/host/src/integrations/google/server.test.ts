@@ -223,6 +223,13 @@ describe("a result", () => {
     expect(r.text.length).toBeLessThan(100_400);
   });
 
+  test("is never cut inside a surrogate pair, and the count of what is missing includes the whole pair", async () => {
+    google.mcp.result("list_events", `${"x".repeat(99_999)}😀${"y".repeat(10)}`);
+    const { text } = await (await session()).call("list_events");
+    expect(text).not.toMatch(/[\ud800-\udfff]/u);
+    expect(text).toContain("x\n[… 12 more characters not shown]");
+  });
+
   test("Google's error text is wrapped too, Tomte's own is not", async () => {
     google.mcp.answer("create_event", { rpcError: { code: -32602, message: "Bad startTime" } });
     google.mcp.answer("create_event", { status: 503 });

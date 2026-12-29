@@ -9,6 +9,8 @@ import {
 import type { GoogleService } from "@tomte/contract/events";
 import { z } from "zod";
 
+import { firstChars } from "../../platform/untrusted-text.ts";
+
 const PROTOCOL_VERSION = "2026-07-28";
 const CONNECT_TIMEOUT_MS = 15_000;
 const CALL_TIMEOUT_MS = 60_000;
@@ -91,7 +93,7 @@ const URL_OR_TOKEN = /https?:\/\/\S+|\bya29\.[\w.-]+|\b[\w-]{40,}\b/g;
 
 /** Google's error text without URLs and token-like strings, which never reach a bot through an error. */
 export const safeGoogleText = (text: string) =>
-  text.replace(URL_OR_TOKEN, "[removed]").slice(0, 300);
+  firstChars(text.replace(URL_OR_TOKEN, "[removed]"), 300);
 
 /** The parts of Google's error shape the client reads: an HTTP error body, a JSON-RPC error and `google.com/error` share it. */
 const GoogleErrorBody = z.object({
@@ -270,12 +272,12 @@ const Prompt = z.object({
   }),
 });
 
+const cannotShow = () =>
+  new NotRun(new GoogleError(400, "Google asked for an approval in a form Tomte cannot show"));
+
 function promptOf(result: unknown): GooglePrompt {
   const p = Prompt.safeParse(result);
-  if (!p.success)
-    throw new NotRun(
-      new GoogleError(400, "Google asked for an approval in a form Tomte cannot show"),
-    );
+  if (!p.success) throw cannotShow();
   const { params } = p.data.inputRequests.approval_choice;
   return {
     message: params.message,
@@ -284,12 +286,20 @@ function promptOf(result: unknown): GooglePrompt {
   };
 }
 
+/** How the library marks an approval request with neither a form nor a state, which it rejects itself instead of handing it over. */
+const EMPTY_REQUEST = "input-required-missing-both";
+
 /** The failure of a call as a GoogleError: one the fetch wrapper raised (the library may wrap it as a cause), or the library's own. */
 function toGoogleError(e: unknown): GoogleError {
   if (e instanceof GoogleError) return e;
   if (e instanceof Error && e.cause instanceof GoogleError) return e.cause;
   if (SdkError.isInstance(e) && e.code === SdkErrorCode.RequestTimeout)
     return new GoogleError(0, "Google did not answer in time");
+  if (
+    SdkError.isInstance(e) &&
+    (e.data as { violation?: unknown } | undefined)?.violation === EMPTY_REQUEST
+  )
+    return cannotShow();
   return new GoogleError(0, "Google's answer could not be read");
 }
 

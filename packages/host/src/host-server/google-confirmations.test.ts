@@ -161,17 +161,18 @@ describe("while the call waits", () => {
     const [first, second, ...more] = requests();
     expect(more).toEqual([]);
     expect(first?.requestState).toBeUndefined();
+    const requestState = defined(second?.requestState);
+    expect(requestState).toMatch(/^state-/);
     expect(second).toMatchObject({
       name: "create_event",
       arguments: CREATE,
-      requestState: expect.stringMatching(/^state-/),
       inputResponses: ALLOWED,
     });
     await idle(bot);
     await host.until(() => page.needsYou(bot) === 0);
     // The call that waited got the answer, so the bot is sent no message, and nothing is left to use.
     expect(host.messagesOf(bot)).toEqual(["plan the talk"]);
-    expect(JSON.stringify(page.events())).not.toContain(second?.requestState);
+    expect(JSON.stringify(page.events())).not.toContain(requestState);
   });
 
   test("Don't allow ends the call with nothing sent, and the card takes no other answer", async () => {

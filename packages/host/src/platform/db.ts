@@ -716,7 +716,10 @@ const SCHEMA_V32 = (db: Database) => {
   if (sql !== undefined && !sql.includes("'google_confirmation'")) db.run(REBUILD_HUMAN_WAITS);
 };
 
-/** The tools of Google's Gmail server that are Off when the built-in server's tool was: they do the same, or do it to a message. */
+/**
+ * The tools of Google's Gmail server that are Off when the built-in server's tool was, because they do what it could do. `modify_labels`
+ * could also add and remove the label SPAM and remove the label TRASH.
+ */
 const GMAIL_OFF_ALSO: Record<string, readonly string[]> = {
   modify_labels: [
     "label_thread",
@@ -726,19 +729,28 @@ const GMAIL_OFF_ALSO: Record<string, readonly string[]> = {
     "update_message_labels",
     "create_label",
     "update_label",
+    "mark_thread_spam",
+    "unmark_thread_spam",
+    "mark_message_spam",
+    "unmark_message_spam",
+    "untrash_thread",
+    "untrash_message",
   ],
   send_message: ["reply", "forward"],
   trash_thread: ["trash_message"],
 };
-/** The tools of Google's Gmail server that read what a tool of the built-in server read, so they are Ask or Off when it was. */
+/**
+ * The tools of Google's Gmail server that are Ask or Off when the built-in server's tool was, because they give out what it did. Only
+ * `get_thread` gave out the text of a mail; `list_drafts` gave a snippet, and Google's gives the text.
+ */
 const GMAIL_READS_ALSO: Record<string, readonly string[]> = {
-  get_thread: ["get_message"],
+  get_thread: ["get_message", "get_draft", "list_drafts"],
   list_drafts: ["get_draft"],
 };
 
 // The host calls Google's Gmail server itself, in place of the built-in server on the REST API. Each other Gmail row becomes a needs-auth
 // Google row: the owner signs in once, with the Google client already stored (the secret sweep before this step took the tokens
-// out). A tool that keeps its name keeps its policy, one switched Off switches its counterparts Off, and a read on Ask puts its counterpart
+// out). A tool that keeps its name keeps its policy, one switched Off switches its counterparts Off, and a read on Ask puts its counterparts
 // on Ask; of two policies for one tool the stricter wins. The start-up sync removes the tools that are gone and adds the rest. The
 // arguments have other names, so no approval of a Gmail call holds any longer: open ones are cancelled, and an Allow not used yet is used
 // up. A converted row means the step has run, so it leaves everything alone.
