@@ -136,6 +136,17 @@ test("Google's own approval request is an Approval row with Google's question an
   expect(needsYouRows(undefined, "b1", [{ ...google, answer: "deny" } as Item])).toEqual([]);
 });
 
+test("the row of an approval names who gets the mail, also for a saved draft", () => {
+  const recipients = (item: object) =>
+    needsYouRows(undefined, "b1", [item as Item]).map(
+      (r) => r.type === "request" && r.request.recipients,
+    );
+  const draft = JSON.stringify({ draftId: "r1", expected: { to: ["a@example.test"] } });
+  expect(recipients({ ...approve, input: draft })).toEqual(["To: a@example.test"]);
+  expect(recipients({ ...google, input: draft })).toEqual(["To: a@example.test"]);
+  expect(recipients({ ...google, input: "{}" })).toEqual([undefined]);
+});
+
 test("answered, resolved and expired cards are not rows", () => {
   expect(
     needsYouRows(undefined, "b1", [

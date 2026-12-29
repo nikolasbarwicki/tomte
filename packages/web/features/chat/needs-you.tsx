@@ -161,8 +161,13 @@ export function NeedsYou({ bot }: { bot: BotSummary }) {
                   className={rowClass}
                 >
                   <Icon className="size-4 shrink-0" />
-                  <span className="min-w-0 flex-1 basis-48 truncate">
-                    <span className="font-semibold">{request.label}</span> · {request.title}
+                  <span className="flex min-w-0 flex-1 basis-48 flex-col">
+                    <span className="truncate">
+                      <span className="font-semibold">{request.label}</span> · {request.title}
+                    </span>
+                    {request.recipients && (
+                      <span className="text-xs [overflow-wrap:anywhere]">{request.recipients}</span>
+                    )}
                   </span>
                   {request.actions.map((action) => (
                     <Button

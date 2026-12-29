@@ -121,6 +121,11 @@ function ToolRow({
     <li className="flex items-center gap-3 px-4 py-2">
       <div className="flex min-w-0 flex-1 flex-col">
         <code className="truncate font-mono text-xs">{t.name}</code>
+        {t.locked && (
+          <span className="text-xs">
+            Sends in your name, so it always asks. Auto is not offered.
+          </span>
+        )}
         {t.description && (
           <span className="text-muted-foreground truncate text-xs" title={t.description}>
             {t.description}

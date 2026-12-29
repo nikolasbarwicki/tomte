@@ -40,7 +40,7 @@
 
 **Ubuntu server: bot shells fail with `bwrap: loopback: Failed RTM_NEWADDR`.** Ubuntu 24.04 restricts the user namespaces bubblewrap needs. The installer warns about it; the fix is an AppArmor profile for `/usr/bin/bwrap`, described in [deploy/README.md](../deploy/README.md).
 
-**Gmail says it needs a sign-in after an update.** Gmail moved to Google's MCP server, and the old sign-in does not carry over. Press Connect on the Gmail card. If your Google client was made without **Use this client for an AI-powered agent**, make a new one with the steps on the card.
+**Gmail says it needs a sign-in after an update.** Gmail moved to Google's MCP server, and the old sign-in does not carry over. Open Gmail under Integrations and press **Sign in**. If your Google client was made without **Use this client for an AI-powered agent**, open **Use a different Google OAuth client** there and follow the steps to make a new one.
 
 **A routine is `waiting`.** It met an `ask` tool or a question and is waiting for you. Answer from the Work section, the needs-you card or Telegram; it resumes where it stopped. Unanswered after 24 hours, it fails with "approval expired".
 

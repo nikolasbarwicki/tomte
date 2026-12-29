@@ -61,6 +61,8 @@ export type RequestRow = {
   /** What kind of request it is: "Takeover", "Approval" or "Question". */
   label: string;
   title: string;
+  /** Who gets what an approval sends (`recipientsLine`), because the row can be allowed without its card in view. */
+  recipients?: string | undefined;
   /** The card's own buttons. A question without options has none: it is answered in its card. */
   actions: RequestAction[];
 };
@@ -83,6 +85,7 @@ function requestOf(item: Item): RequestRow | undefined {
             id: item.id,
             label: "Approval",
             title: `Allow ${item.tool}?`,
+            recipients: recipientsLine(item.input),
             actions: item.actions.map((a) => ({ label: a.label, value: a.id })),
           };
     case "google_confirmation":
@@ -93,6 +96,7 @@ function requestOf(item: Item): RequestRow | undefined {
             id: item.id,
             label: "Approval",
             title: `Google asks: ${item.question}`,
+            recipients: recipientsLine(item.input),
             actions: item.actions.map((a) => ({ label: a.label, value: a.id })),
           };
     case "ask":
