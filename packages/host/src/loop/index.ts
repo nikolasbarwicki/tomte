@@ -1,4 +1,4 @@
-import type { Bot, MemoryScope, ServerEvent } from "@tomte/contract/events";
+import { EffortLevel, type Bot, type MemoryScope, type ServerEvent } from "@tomte/contract/events";
 
 import { frontContext, type HostDelegate, type ThreadEnv } from "../bots/index.ts";
 import { ProgressAttribution, createLoopServer } from "./agents.ts";
@@ -94,7 +94,7 @@ export function openFront(
       cancelQueued: (id) => tasks.cancelQueued(id),
     }),
     onStopped: () => observer.interruptRunning(),
-    agentSettings: { model: bot.model, effort: bot.effort },
+    agentSettings: { model: bot.model, effort: EffortLevel.parse(bot.effort) },
     // Nothing closes the front for an expiring token while agents run; the session is read at open, as a standard thread's is.
     integrations,
     onMessage: (m) => {

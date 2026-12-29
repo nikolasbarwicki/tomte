@@ -1,4 +1,4 @@
-# 0016: Google's services run through Google's hosted MCP servers, called by the host
+# 0017: Google's services run through Google's hosted MCP servers, called by the host
 
 Status: accepted. Supersedes [ADR-0012](0012-gmail-is-a-built-in-integration-on-the-rest-api.md). Relates to [ADR-0003](0003-feature-modules-and-dependency-rules.md) (the integrations module keeps its layer), [ADR-0009](0009-unattended-runs-park-on-durable-human-waits.md) (an unattended call parks on its approval) and [ADR-0010](0010-channels-deliver-needs-you-items.md) (a channel shows the wait's own actions). The spec is `.scratch/google-mcp/spec.md`; the research is [`docs/research/integrations/google.md`](../research/integrations/google.md).
 

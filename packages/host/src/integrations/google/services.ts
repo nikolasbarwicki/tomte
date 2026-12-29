@@ -136,7 +136,7 @@ const provesNothing = (status: number) => [0, 401, 403, 408, 429].includes(statu
 /**
  * The sign-in check of a service without a tool that lists anything: every read needs a file's id, and the host knows none. It reads a
  * file that does not exist. Google checks the token, its scopes and the client before it runs a tool, so an answer of the tool itself,
- * such as "not found", proves the sign-in; ADR-0016 lists that as not yet confirmed with a signed-in account. So does a JSON-RPC error
+ * such as "not found", proves the sign-in; ADR-0017 lists that as not yet confirmed with a signed-in account. So does a JSON-RPC error
  * over HTTP 200, whatever its code, unless it refuses the caller. A 403 stays a failure even if Google means the file by it, because a
  * missing scope, a refused client and a service that is off are 403 too.
  */

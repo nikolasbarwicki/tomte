@@ -1,8 +1,9 @@
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { ArrowsSplitIcon, CaretDownIcon } from "@phosphor-icons/react";
-import { BotModel, EffortLevel, type BotSummary, type ChatMode } from "@tomte/contract/events";
-import { useTransition, type ReactNode } from "react";
+import type { HarnessCatalog, HarnessChoice } from "@tomte/contract/api";
+import type { BotSummary, ChatMode } from "@tomte/contract/events";
+import { useCallback, useEffect, useState, useTransition, type ReactNode } from "react";
 
 import { confirmAction } from "@/components/confirm.tsx";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
@@ -12,17 +13,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useChat, useOpenBotId } from "@/host/hooks.ts";
 import { cn } from "@/lib/utils";
 
-import { setChatMode, setEffort, setModel } from "./api.ts";
-import { livePresence } from "./model.ts";
-
-const MODEL_LABELS: Record<BotModel, string> = { opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
-const EFFORT_LABELS: Record<EffortLevel, string> = {
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  xhigh: "X-high",
-  max: "Max",
-};
+import { loadHarnesses, setChatMode, setEffort, setHarness, setModel } from "./api.ts";
+import { livePresence, modelLabel } from "./model.ts";
 
 const MODES: { id: ChatMode; title: string; body: string }[] = [
   {
@@ -37,10 +29,31 @@ const MODES: { id: ChatMode; title: string; body: string }[] = [
   },
 ];
 
+type Option = HarnessChoice & { disabled?: boolean; hint?: string };
+
+function useHarnesses() {
+  const [harnesses, setHarnesses] = useState<HarnessCatalog[]>();
+  const [error, setError] = useState<string>();
+  const load = useCallback(
+    () =>
+      void loadHarnesses().then(
+        (h) => {
+          setHarnesses(h);
+          setError(undefined);
+        },
+        (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
+      ),
+    [],
+  );
+  useEffect(load, [load]);
+  return { harnesses, error, load };
+}
+
 /** The chip in the message box that says what the bot runs on ("Sonnet · High", with a split arrow for a background-tasks bot) and opens how it chats, what it runs on and how hard it thinks. */
 export function ModelChip({ bot }: { bot: BotSummary }) {
+  const { harnesses, error, load } = useHarnesses();
   return (
-    <Popover>
+    <Popover onOpenChange={(open) => open && load()}>
       <PopoverTrigger
         render={
           <InputGroupButton
@@ -51,25 +64,39 @@ export function ModelChip({ bot }: { bot: BotSummary }) {
       >
         {bot.chatMode === "background_tasks" && <ArrowsSplitIcon className="size-3.5 opacity-70" />}
         <span>
-          {MODEL_LABELS[bot.model]} · {EFFORT_LABELS[bot.effort]}
+          {modelLabel(
+            bot,
+            harnesses?.find((h) => h.id === bot.harness),
+          )}
         </span>
         <CaretDownIcon className="size-3 opacity-60" />
       </PopoverTrigger>
       <PopoverContent side="top" align="start" className="grid w-80 gap-5">
-        <ModelSettings bot={bot} />
+        <ModelSettings bot={bot} harnesses={harnesses} error={error} />
       </PopoverContent>
     </Popover>
   );
 }
 
-/** How the bot chats and what it runs on, saved with the bot. Switching mode starts a new conversation, so it asks first. */
-function ModelSettings({ bot }: { bot: BotSummary }) {
+function ModelSettings({
+  bot,
+  harnesses,
+  error,
+}: {
+  bot: BotSummary;
+  harnesses: HarnessCatalog[] | undefined;
+  error: string | undefined;
+}) {
   const busy = livePresence(bot.chatMode, useChat()) !== "idle";
   const backgroundTasks = bot.chatMode === "background_tasks";
   const [switching, startSwitch] = useTransition();
   const [applying, startApply] = useTransition();
   // Model and effort apply to the chat the host streams, which is another bot's for a moment after switching.
   const streamed = useOpenBotId() === bot.id;
+  const harness = harnesses?.find((h) => h.id === bot.harness);
+  const model = harness?.models.find((m) => m.id === bot.model);
+  const tasksHarnesses = harnesses?.filter((h) => h.backgroundTasks).map((h) => h.name) ?? [];
+  const noBackgroundTasks = harness !== undefined && !harness.backgroundTasks;
 
   const switchTo = async (mode: ChatMode) => {
     const next = mode === "background_tasks";
@@ -86,6 +113,31 @@ function ModelSettings({ bot }: { bot: BotSummary }) {
         await setChatMode(bot.id, mode);
       });
   };
+
+  const switchHarness = async (next: HarnessCatalog) => {
+    const ok = await confirmAction({
+      title: `Switch ${bot.name} to ${next.name}?`,
+      description:
+        "A new conversation starts and the bot forgets this one. Memory, files and routines are kept.",
+      action: "Switch and start new",
+    });
+    if (ok)
+      startSwitch(async () => {
+        await setHarness(next.id);
+      });
+  };
+
+  const harnessOptions: Option[] = (harnesses ?? []).map((h) => ({
+    id: h.id,
+    name: h.name,
+    ...(h.id === bot.harness
+      ? {}
+      : !h.available
+        ? { disabled: true, hint: h.detail }
+        : backgroundTasks && !h.backgroundTasks
+          ? { disabled: true, hint: "No background tasks; switch to One thread first." }
+          : {}),
+  }));
 
   return (
     <div className="grid gap-5" data-testid="model-settings">
@@ -104,6 +156,7 @@ function ModelSettings({ bot }: { bot: BotSummary }) {
             <Radio.Root
               key={m.id}
               value={m.id}
+              disabled={m.id === "background_tasks" && noBackgroundTasks}
               className={cn(
                 "grid content-start gap-1 rounded-xl p-3 text-left ring-1 ring-inset outline-none transition-colors",
                 "focus-visible:ring-ring/50 focus-visible:ring-3 data-disabled:opacity-60",
@@ -120,37 +173,68 @@ function ModelSettings({ bot }: { bot: BotSummary }) {
             </Radio.Root>
           ))}
         </RadioGroup>
-        {busy && (
+        {busy ? (
           <p className="text-muted-foreground text-xs">
             {backgroundTasks
               ? "Switching is available once no task runs and the bot is not replying."
               : "Switching is available once the bot finishes its turn."}
           </p>
+        ) : (
+          noBackgroundTasks &&
+          tasksHarnesses.length > 0 && (
+            <p className="text-muted-foreground text-xs">
+              Background tasks need {tasksHarnesses.join(" or ")}.
+            </p>
+          )
         )}
       </Section>
-      <Section title={backgroundTasks ? "Background tasks run on" : "Model"}>
-        <Choice
-          label="Model"
-          options={BotModel.options}
-          labels={MODEL_LABELS}
-          value={bot.model}
-          disabled={applying || !streamed}
-          onChange={(model) => startApply(async () => void (await setModel(model)))}
-        />
-        <Choice
-          label="Reasoning effort"
-          options={EffortLevel.options}
-          labels={EFFORT_LABELS}
-          value={bot.effort}
-          disabled={applying || !streamed}
-          onChange={(effort) => startApply(async () => void (await setEffort(effort)))}
-        />
-        <p className="text-muted-foreground text-xs text-pretty">
-          {backgroundTasks
-            ? "Replies come from Haiku, which answers in seconds. Applies from the next task."
-            : "Applies from the next reply."}
-        </p>
-      </Section>
+      {error && <p className="text-destructive text-xs break-words">{error}</p>}
+      {harnesses && (
+        <Section
+          title="Harness"
+          hint="The agent the bot runs in. Switching starts a new conversation."
+        >
+          <Choice
+            label="Harness"
+            options={harnessOptions}
+            value={bot.harness}
+            disabled={busy || switching || !streamed}
+            onChange={(id) => {
+              const next = harnesses.find((h) => h.id === id);
+              if (next) void switchHarness(next);
+            }}
+          />
+        </Section>
+      )}
+      {harness && (
+        <Section title={backgroundTasks ? "Background tasks run on" : "Model"}>
+          {harness.models.length === 0 ? (
+            <p className="text-muted-foreground text-xs break-words">{harness.detail}</p>
+          ) : (
+            <Choice
+              label="Model"
+              options={harness.models}
+              value={bot.model}
+              disabled={applying || !streamed}
+              onChange={(id) => startApply(async () => void (await setModel(id)))}
+            />
+          )}
+          {model && model.efforts.length > 0 && (
+            <Choice
+              label="Reasoning effort"
+              options={model.efforts}
+              value={bot.effort}
+              disabled={applying || !streamed}
+              onChange={(id) => startApply(async () => void (await setEffort(id)))}
+            />
+          )}
+          <p className="text-muted-foreground text-xs text-pretty">
+            {backgroundTasks
+              ? "Replies come from Haiku, which answers in seconds. Applies from the next task."
+              : "Applies from the next reply."}
+          </p>
+        </Section>
+      )}
     </div>
   );
 }
@@ -167,43 +251,53 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
   );
 }
 
-function Choice<T extends string>({
+function Choice({
   label,
   options,
-  labels,
   value,
   disabled,
   onChange,
 }: {
   label: string;
-  options: readonly T[];
-  labels: Record<T, string>;
-  value: T;
+  options: Option[];
+  value: string;
   disabled: boolean;
-  onChange: (value: T) => void;
+  onChange: (id: string) => void;
 }) {
+  const hints = options.filter((o) => o.disabled && o.hint);
   return (
     <Field>
       <FieldLabel className="text-muted-foreground text-xs">{label}</FieldLabel>
       <ToggleGroup
         size="sm"
         variant="outline"
-        spacing={0}
+        spacing={1}
         aria-label={label}
         disabled={disabled}
         value={[value]}
-        className="w-full"
+        className="w-full flex-wrap"
         onValueChange={(values: string[]) => {
-          const next = options.find((o) => o === values[0]);
-          if (next && next !== value) onChange(next);
+          const next = options.find((o) => o.id === values[0]);
+          if (next && next.id !== value) onChange(next.id);
         }}
       >
         {options.map((o) => (
-          <ToggleGroupItem key={o} value={o} className="flex-1 px-1.5 text-xs">
-            {labels[o]}
+          <ToggleGroupItem
+            key={o.id}
+            value={o.id}
+            disabled={o.disabled}
+            title={o.hint}
+            className="flex-auto px-2 text-xs"
+          >
+            {o.name}
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
+      {hints.map((o) => (
+        <FieldDescription key={o.id} className="text-xs break-words">
+          {o.name}: {o.hint}
+        </FieldDescription>
+      ))}
     </Field>
   );
 }

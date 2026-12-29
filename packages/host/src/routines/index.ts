@@ -10,9 +10,9 @@ import {
   getBot,
   openThread,
   touchBot,
+  type BotThread,
   type HostDelegate,
   TurnError,
-  type Thread,
   type ThreadEnv,
   type TurnUsage,
 } from "../bots/index.ts";
@@ -108,7 +108,7 @@ export function runHeadless(
   { bot, routine, prompt, ownSession }: RoutineJob,
   delegate: HostDelegate,
 ): ReturnType<Executor> {
-  let thread: Thread | undefined;
+  let thread: BotThread | undefined;
   let stopped: string | undefined;
   const done = (async () => {
     const sessionId = ownSession ?? currentSession(bot);

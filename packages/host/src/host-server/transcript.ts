@@ -1,10 +1,6 @@
 import type { Database } from "bun:sqlite";
 
-import {
-  getSessionInfo,
-  getSessionMessages,
-  type SessionMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+import { getSessionInfo } from "@anthropic-ai/claude-agent-sdk";
 import { RunTrigger, type Bot, type LastMessage, type ServerEvent } from "@tomte/contract/events";
 import { z } from "zod";
 
@@ -14,8 +10,11 @@ import {
   listBots,
   markSeen,
   getActivity,
+  hasSession,
   parseAttachments,
   recordMessage,
+  sessionRecords,
+  sessionsPath,
 } from "../bots/index.ts";
 import type { Events } from "../events/index.ts";
 import { parseMentions, type Handoffs } from "../handoffs/index.ts";
@@ -40,19 +39,6 @@ const ToolInput = z
       Object.entries(input).filter((e): e is [string, string] => typeof e[1] === "string"),
     ),
   );
-
-/** Whether the app wrote a user message, not the user: a message that did not come from a person carries another origin than `human` in the session file (`getSessionMessages` already leaves out the ones Claude Code marks as meta). The field is not in the SDK's type. */
-function writtenByApp(m: SessionMessage): boolean {
-  const { origin } = m as SessionMessage & { origin?: { kind?: string } };
-  return origin !== undefined && origin.kind !== "human";
-}
-
-/** When Claude Code wrote a session message, in epoch milliseconds; the field is not in the SDK's type. */
-function writtenAt(m: SessionMessage): number | undefined {
-  const { timestamp } = m as SessionMessage & { timestamp?: unknown };
-  const ms = typeof timestamp === "string" ? Date.parse(timestamp) : Number.NaN;
-  return Number.isNaN(ms) ? undefined : ms;
-}
 
 /**
  * A session's replayed events with what the loop stored for it: each task joins at its start and each report at its post time,
@@ -81,7 +67,7 @@ function withLoopLog(events: ServerEvent[], stamps: number[], log: SessionLog): 
   return merged;
 }
 
-/** Rebuilds UI transcripts from Claude Code's own session files. */
+/** Rebuilds UI transcripts from each session's record: Claude Code's own session file, or the host's log of a session on another harness. */
 export function createTranscripts({
   cwd,
   dataRoot,
@@ -97,7 +83,6 @@ export function createTranscripts({
   events: Pick<Events, "split">;
   loop: LoopStore;
 }) {
-  /** Rebuild the UI transcript of a bot's session from Claude Code's own session file. */
   async function replay(sessionId: string, ownerId: string): Promise<ServerEvent[]> {
     const out: ServerEvent[] = [];
     /** When the message each event of `out` came from was written, parallel to `out`. */
@@ -108,26 +93,17 @@ export function createTranscripts({
     };
     // A background-tasks front's messages carry a work state; its tool calls start and steer tasks, which the chat shows only as their reports.
     let front = false;
-    for (const m of await getSessionMessages(sessionId, { dir: cwd })) {
+    for (const r of await sessionRecords(cwd, sessionsPath(dataRoot, ownerId), sessionId)) {
       stamp();
-      const written = writtenAt(m);
-      at = written ?? at;
-      const sent = written === undefined ? {} : { at: written };
-      const msg = m.message;
-      const content = msg && typeof msg === "object" && "content" in msg ? msg.content : undefined;
-      if (m.parent_tool_use_id) continue;
-      if (m.type === "user") {
-        const texts =
-          typeof content === "string"
-            ? [content]
-            : Array.isArray(content)
-              ? content.flatMap((b) => (b.type === "text" ? [b.text] : []))
-              : [];
+      at = r.at ?? at;
+      const sent = r.at === undefined ? {} : { at: r.at };
+      if (r.kind === "user") {
+        const { texts } = r;
         // A background-tasks front's messages end with the work state the app appended, which the user never saw. What the app itself wrote there (a queued task's dispatch, a restart notice) is not the user's text either; the cards its events and handoffs become still show.
         const stripped = texts.map(withoutWorkState);
         const hadWorkState = stripped.some((t, i) => t !== texts[i]);
         front ||= hadWorkState;
-        const appText = writtenByApp(m) && hadWorkState;
+        const appText = r.byApp && hadWorkState;
         for (const piece of stripped.flatMap((t) => events.split(ownerId, t))) {
           if (typeof piece !== "string") out.push(piece);
           else {
@@ -158,18 +134,15 @@ export function createTranscripts({
             }
           }
         }
-      } else if (m.type === "assistant" && Array.isArray(content)) {
-        for (const b of content) {
-          if (b.type === "text")
-            out.push({ type: "text_start", ...sent }, { type: "delta", text: b.text });
-          if (b.type === "tool_use")
-            out.push(
-              ...(front
-                ? []
-                : [{ type: "tool" as const, name: b.name, input: JSON.stringify(b.input) }]),
-              ...handoffs.sentCards(b.name, ToolInput.parse(b.input), ownerId),
-            );
-        }
+      } else if (r.kind === "text") {
+        out.push({ type: "text_start", ...sent }, { type: "delta", text: r.text });
+      } else {
+        out.push(
+          ...(front
+            ? []
+            : [{ type: "tool" as const, name: r.name, input: JSON.stringify(r.input) }]),
+          ...handoffs.sentCards(r.name, ToolInput.parse(r.input), ownerId),
+        );
       }
     }
     stamp();
@@ -179,20 +152,17 @@ export function createTranscripts({
   }
 
   return {
-    /** Reads a bot's whole transcript, across its sessions, from Claude Code's session files. */
+    /** Reads a bot's whole transcript, across its sessions. */
     async transcript(bot: Bot): Promise<Transcript> {
-      // getSessionInfo has no summary for a session whose first message is a host tag (<handoff>, <scheduled-routine>), so fall back to its messages.
       const current = currentSession(bot);
-      const hasSession =
-        current !== undefined &&
-        (!!(await getSessionInfo(current, { dir: cwd })) ||
-          (await getSessionMessages(current, { dir: cwd })).length > 0);
+      const resumable =
+        current !== undefined && (await hasSession(cwd, sessionsPath(dataRoot, bot.id), current));
       const history: ServerEvent[] = [];
       for (const [i, id] of bot.sessions.entries()) {
         if (i > 0) history.push({ type: "session" });
-        if (i < bot.sessions.length - 1 || hasSession) history.push(...(await replay(id, bot.id)));
+        if (i < bot.sessions.length - 1 || resumable) history.push(...(await replay(id, bot.id)));
       }
-      return { history, hasSession };
+      return { history, hasSession: resumable };
     },
 
     /** Seeds sidebar activity for bots that predate it, from their newest session with chat messages; counts it as seen. */

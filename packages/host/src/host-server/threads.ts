@@ -1,7 +1,7 @@
 import type { PermissionResult } from "@anthropic-ai/claude-agent-sdk";
 import type { Bot, MemoryScope } from "@tomte/contract/events";
 
-import { openThread, type HostDelegate, type Thread, type ThreadEnv } from "../bots/index.ts";
+import { openThread, type BotThread, type HostDelegate, type ThreadEnv } from "../bots/index.ts";
 import type { GoogleConfirmations } from "../integrations/index.ts";
 
 export interface ThreadHooks {
@@ -48,13 +48,12 @@ export function hostDelegate(hooks: ThreadHooks): HostDelegate {
   };
 }
 
-/** Opens a bot's Claude Code thread in the host. */
 export function openBotThread(
   env: ThreadEnv,
   bot: Bot,
   resume: boolean,
   hooks: ThreadHooks,
-): Thread {
+): BotThread {
   return openThread(env, bot, {
     resume,
     idleMs: 10 * 60_000,

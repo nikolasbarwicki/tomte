@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { McpServerConfig, Options, SdkPluginConfig } from "@anthropic-ai/claude-agent-sdk";
 
 import { GATEWAY_TOKEN_ENV } from "./claude-access.ts";
+import type { HostMcpServer } from "./mcp-bridge.ts";
 
 export {
   BILLING_ENV,
@@ -19,13 +20,20 @@ export {
 } from "./claude-access.ts";
 export { authCommand, installManagedCli, isMusl, resolveCli, type ResolvedCli } from "./cli.ts";
 export { spawnOptions } from "./spawn.ts";
-
-/** An HTTP MCP server owned by the host; the token travels as a bearer header, never in argv. */
-interface HostMcpServer {
-  name: string;
-  url: string;
-  token: string;
-}
+export {
+  AcpClient,
+  AcpConfigResult,
+  AcpError,
+  AcpPromptResult,
+  AcpSession,
+  acpMcpServers,
+  optionOf,
+  type AcpConfigOption,
+  type AcpProfile,
+} from "./acp.ts";
+export { antigravityProfile, antigravityVersion, resolveAntigravity } from "./antigravity.ts";
+export { bridgeMcpServers, type McpBridge } from "./mcp-bridge.ts";
+export { createHarnessCatalogs, type HarnessCatalogSource } from "./catalogs.ts";
 
 /** The host servers one live harness session may use; `release` revokes their tokens when the session closes. */
 export interface HostServerLease {

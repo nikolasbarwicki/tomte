@@ -55,7 +55,7 @@ Bot shells run under Claude Code's sandbox with a host-built deny list (sign-in 
 
 - **Per-tool policy** on every integration tool: `off`, `ask` or `auto`.
 - **Always ask**: `mcp__bots__create_bot` is in `ALWAYS_ASK_TOOLS` and asks even when everything else is allowed or approved. It has no "always allow", and an unattended run is denied at once.
-- **Locked tools**: Gmail's `send_message`, `reply` and `forward` always ask or are off. No rule, chat mode or setting skips the card. An unattended run parks on it. Drive's `request_access` and `share_file` and Calendar's `create_event`, `update_event` and `respond_to_event` can make Google notify other people too; they start on `ask` and are not locked, so you can set them to `auto`. [ADR-0016](adr/0016-google-services-run-through-googles-mcp-servers.md).
+- **Locked tools**: Gmail's `send_message`, `reply` and `forward` always ask or are off. No rule, chat mode or setting skips the card. An unattended run parks on it. Drive's `request_access` and `share_file` and Calendar's `create_event`, `update_event` and `respond_to_event` can make Google notify other people too; they start on `ask` and are not locked, so you can set them to `auto`. [ADR-0017](adr/0017-google-services-run-through-googles-mcp-servers.md).
 - **Unattended runs** park on a durable wait instead of acting: the run becomes `waiting`, the owner answers on the same cards, the run resumes in its session, and an unanswered park expires after 24 hours and fails. [ADR-0009](adr/0009-unattended-runs-park-on-durable-human-waits.md).
 - **Content from outside** (browser page text, external event payloads and the results of Google's tools) is wrapped as untrusted before the bot sees it. Tomte does not wrap the results of other integrations, because the Claude CLI calls those servers itself.
 
@@ -79,7 +79,7 @@ Releases are built in GitHub Actions from a tag that must match `VERSION`; asset
 
 ### 11. Google's services and prompt injection
 
-Mail, calendar events and documents carry text that other people wrote, and any of it can contain instructions for the bot. Google [requires](https://developers.google.com/workspace/guides/configure-mcp-security) an app on its MCP servers to use its Model Armor service or a documented solution of its own. **Tomte does not use Model Armor, and it does not scan text for attacks.** It assumes that an injected instruction can reach the model, and it limits what the bot can then do. By connecting a Google service you accept that. [ADR-0016](adr/0016-google-services-run-through-googles-mcp-servers.md).
+Mail, calendar events and documents carry text that other people wrote, and any of it can contain instructions for the bot. Google [requires](https://developers.google.com/workspace/guides/configure-mcp-security) an app on its MCP servers to use its Model Armor service or a documented solution of its own. **Tomte does not use Model Armor, and it does not scan text for attacks.** It assumes that an injected instruction can reach the model, and it limits what the bot can then do. By connecting a Google service you accept that. [ADR-0017](adr/0017-google-services-run-through-googles-mcp-servers.md).
 
 What Tomte does:
 
