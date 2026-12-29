@@ -263,6 +263,7 @@ describe("human wait: takeover request", () => {
     await until(() => messages().length === 1);
     expect(messages()[0]).toContain("finished the takeover");
     expect(messages()[0]).toContain("fresh snapshot");
+    await until(() => received.some((e) => e.type === "wait_resolved"));
     expect(received).toContainEqual({ type: "wait_resolved", id: wait.id, label: "I'm done" });
     // The same answer twice finds nothing.
     expect((await ui("/api/waits/answer", { id: wait.id, action: "done" })).status).toBe(404);

@@ -542,6 +542,9 @@ describe("a background-tasks bot's parallel tasks", () => {
     expect(state).toContain("    findings (newest last, max 8):\n      - X costs $20 a month.");
     expect(state).toContain("    instructions sent so far: 1");
     expect(state).toContain("  - id agent-2 researcher sonnet/medium");
+    await host.until(() =>
+      watch.events().some((e) => e.taskId === "agent-2" && e.state === "cancelled"),
+    );
     expect(
       watch
         .events()
@@ -562,7 +565,11 @@ describe("a background-tasks bot's parallel tasks", () => {
       agentType: "researcher",
       after: "agent-1",
     });
-    expect(host.loopCalls().at(-1)?.result?.content[0]?.text).toBe(`Queued as ${queued.taskId}.`);
+    // The store and the front's own record are written before the page's event and the tool's result arrive.
+    await host.until(() => watch.events().some((e) => e.taskId === queued.taskId));
+    await host.until(
+      () => host.loopCalls().at(-1)?.result?.content[0]?.text === `Queued as ${queued.taskId}.`,
+    );
     expect(createLoopStore(host.db).hasActive(bot)).toBe(true);
     expect(records().some((m) => m.text.startsWith("Start queued task"))).toBe(false);
     expect(
@@ -580,6 +587,7 @@ describe("a background-tasks bot's parallel tasks", () => {
     expect(dispatch.text).toStartWith(
       `Start queued task ${queued.taskId} (agent: researcher): compare plans`,
     );
+    await host.until(() => reportsIn(watch.events()).length > 0);
     expect(reportsIn(watch.events())).toEqual([
       { type: "report", taskId: "agent-1", text: REPORT, at: expect.any(Number) },
     ]);
@@ -592,6 +600,7 @@ describe("a background-tasks bot's parallel tasks", () => {
       agentType: "researcher",
       status: "running",
     });
+    await host.until(() => watch.events().some((e) => e.taskId === "agent-3"));
     const started = watch.events().find((e) => e.type === "task" && e.taskId === "agent-3");
     expect(started).toMatchObject({ state: "running", queuedId: queued.taskId });
     expect(records().filter((m) => m.text.startsWith("Start queued task"))).toHaveLength(1);

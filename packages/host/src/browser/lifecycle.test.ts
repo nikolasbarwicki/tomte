@@ -28,7 +28,7 @@ import { removeBotBrowser } from "./cleanup.ts";
 import type { EgressProxy } from "./egress-proxy.ts";
 import { createBrowserEndpoint } from "./endpoint.ts";
 import { sessionName } from "./engine-cli.ts";
-import { isAlive } from "./process.ts";
+import { chromePid, isAlive } from "./process.ts";
 import { createBrowserRuntimes, type BrowserRuntimeOptions } from "./runtime.ts";
 import { Takeover } from "./takeover.ts";
 
@@ -124,7 +124,12 @@ async function fakeDaemon(botId: string, { ignoreTerm = false } = {}) {
   });
   daemon.unref();
   spawned.push(daemon.pid!);
-  await Bun.sleep(150);
+  // The runtime reads the daemon's first child as its Chrome, so the pid file waits for that child.
+  const deadline = Date.now() + 4000;
+  while (chromePid(daemon.pid!) === undefined) {
+    if (Date.now() >= deadline) throw new Error("the fake daemon started no child");
+    await Bun.sleep(10);
+  }
   writeFileSync(join(sockets, `${sessionName(botId)}.pid`), String(daemon.pid));
   return daemon.pid!;
 }

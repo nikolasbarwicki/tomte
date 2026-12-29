@@ -29,7 +29,7 @@
     "probe:google-mcp-memory": "bun scripts/probe-google-mcp-memory.ts",
     "probe:credential-fd": "bun scripts/probe-credential-fd.ts",
     "typecheck": "bun --filter '*' typecheck && tsc -p scripts",
-    "test": "bun test && bun scripts/check-coverage.ts",
+    "test": "bun test --parallel=4 --no-isolate && bun scripts/check-coverage.ts",
     "depcheck": "depcruise packages",
     "check": "bun run fmt:check && bun run lint && bun run knip && bun run typecheck && bun run depcheck && bun run test",
     "fmt": "oxfmt",

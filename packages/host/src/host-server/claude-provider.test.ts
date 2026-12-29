@@ -75,7 +75,9 @@ describe("signing in from the web UI", () => {
     await start();
     host.completeLoginCallback();
     let provider = await claude();
-    for (let i = 0; i < 160 && provider.status !== "connected"; i++) {
+    // The CLI is signed in shortly before its login process exits, which is what ends the sign-in.
+    const settled = () => provider.status === "connected" && provider.login === null;
+    for (let i = 0; i < 160 && !settled(); i++) {
       await Bun.sleep(25);
       provider = await claude();
     }

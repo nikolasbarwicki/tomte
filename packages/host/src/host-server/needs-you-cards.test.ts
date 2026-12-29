@@ -287,7 +287,7 @@ describe("a button", () => {
     expect(t.edits(c)[0]!.params.text).toBe("auth-sso · Which database?\n\nHandled");
     expect(t.keyboard(t.edits(c)[0]!)).toEqual([]);
     // The transcript and the counts follow as for any answer.
-    expect(t.page.events().some((e) => e.type === "user" && e.text === OPTION)).toBe(true);
+    await t.host.until(() => t.page.events().some((e) => e.type === "user" && e.text === OPTION));
     await t.host.until(() => t.page.needsYou(botId) === 0);
   });
 
@@ -302,10 +302,9 @@ describe("a button", () => {
     expect(await t.press(c, "SQLite")).toContain("already handled");
     expect(await t.press(c, "Postgres")).toContain("already handled");
     await t.host.until(() => t.edits(c).length === 1);
-    await t.host.until(() => t.host.messagesOf(botId).includes(OPTION));
-    expect(t.host.messagesOf(botId).filter((m) => m.startsWith("auth-sso · Which"))).toEqual([
-      OPTION,
-    ]);
+    const answers = () => t.host.messagesOf(botId).filter((m) => m.startsWith("auth-sso · Which"));
+    await t.host.until(() => answers().length > 0);
+    expect(answers()).toEqual([OPTION]);
     expect(t.edits(c)).toHaveLength(1);
   });
 

@@ -182,6 +182,7 @@ describe("tool approvals", () => {
       tool_name: TOOL,
       response: { behavior: "allow" },
     });
+    await host.until(() => page.events().some((e) => e.type === "answered"));
     expect(page.events()).toContainEqual({ type: "answered", id: card.id, value: "allow" });
 
     await host.until(() => host.messagesOf(botId).length === 1);
@@ -260,6 +261,7 @@ describe("questions", () => {
     await host.until(() => host.messagesOf(botId).length === 2);
     expect(sent(botId, ask.id)).toHaveLength(1);
     expect(sent(botId, ask.id)[0]).toContain("Postgres");
+    await host.until(() => page.events().some((e) => e.type === "answered"));
     expect(page.events()).toContainEqual({ type: "answered", id: ask.id, value: "Postgres" });
     await Bun.sleep(150);
     expect(host.messagesOf(botId)).toHaveLength(2);

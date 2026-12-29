@@ -11,7 +11,7 @@
     "@modelcontextprotocol/client": "^2.6.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@tomte/contract": "workspace:*",
-    "vite": "^8.3.5",
+    "vite": "^8.3.7",
     "zod": "^4.6.7"
   },
   "devDependencies": {

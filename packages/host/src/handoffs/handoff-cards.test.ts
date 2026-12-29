@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { startHandoffHost, parse, type HandoffHost } from "../testing/test-host.ts";
-import { eventsOf } from "../testing/watch-events.ts";
+import { pageEvents } from "../testing/watch-events.ts";
 
 let host: HandoffHost;
 let claudeConfig: string;
@@ -48,28 +48,8 @@ type Card = {
   text: string;
 };
 
-/** What a page connecting now would be sent for the open bot's transcript. */
-async function pageEvents(): Promise<{ type: string; [k: string]: unknown }[]> {
-  const ctl = new AbortController();
-  const res = await fetch(`${host.clientUrl}/api/events`, {
-    signal: ctl.signal,
-    headers: host.authHeaders,
-  });
-  const reader = res.body!.getReader();
-  let text = "";
-  const deadline = Date.now() + 400;
-  while (Date.now() < deadline) {
-    const r = await Promise.race([reader.read(), Bun.sleep(100).then(() => undefined)]);
-    if (r?.value) text += new TextDecoder().decode(r.value);
-  }
-  ctl.abort();
-  return text
-    .split("\n\n")
-    .filter((l) => l.startsWith("data: "))
-    .flatMap((l) => eventsOf(l.slice(6)));
-}
 const cards = async () =>
-  (await pageEvents()).filter((e): e is Card & typeof e => e.type === "handoff");
+  (await pageEvents(host)).filter((e): e is Card & typeof e => e.type === "handoff");
 const open = (id: string) => host.ui("/api/open", { id, botId: id });
 
 describe("handoff cards", () => {
@@ -80,7 +60,7 @@ describe("handoff cards", () => {
     const alice = await host.actAs(a);
     await alice.call("hand_off", { to: b, title: "Flights", brief: "find <one> & cheap" });
     await host.until(() => host.messagesOf(b).length === 1);
-    const events = await pageEvents();
+    const events = await pageEvents(host);
     expect(events.filter((e) => e.type === "handoff")).toEqual([
       {
         type: "handoff",
@@ -142,7 +122,9 @@ describe("handoff cards", () => {
     host.hold();
     await (await host.actAs(a)).call("hand_off", { to: b, title: "t", brief: "x" });
     await host.until(() => host.messagesOf(b).length === 1);
-    const bots = (await pageEvents()).find((e) => e.type === "bots") as unknown as {
+    // No bot is open, so the page is sent no chat.
+    const sidebar = await pageEvents(host, (events) => events.some((e) => e.type === "bots"));
+    const bots = sidebar.find((e) => e.type === "bots") as unknown as {
       bots: { id: string; status: string }[];
     };
     expect(bots.bots.find((x) => x.id === b)?.status).toBe("working");
@@ -223,7 +205,7 @@ describe("handoff cards", () => {
     expect(logs.find((l) => l.includes("query opened") && l.includes(`session=${b}`))).toContain(
       "(resume)",
     );
-    const events = await pageEvents();
+    const events = await pageEvents(host);
     expect(
       events
         .filter((e) => e.type === "handoff")
