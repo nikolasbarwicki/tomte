@@ -1,14 +1,20 @@
 // The MCP half of the fake Google (`fake-google.ts`): one endpoint per hosted service at `/mcp/<service>`, speaking protocol 2026-07-28.
 // `server/discover` and `tools/list` answer without a sign-in, as Google's do; `tools/call` needs a token the fake issued. The tool
 // lists are Google's own, recorded 2026-12-29 and cut to names, first sentences and input schemas (`google-<service>-tools.json`).
-// A tool answers `{"ok":true}` unless `result` sets another answer; `answer` scripts the next answers of one tool or method.
+// Gmail's drafts and messages are kept in `fake-gmail.ts`. Any other tool answers `{"ok":true}`. `result` sets another answer for a tool,
+// and `answer` scripts the next answers of one tool or method.
 
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import type { GoogleService } from "@tomte/contract/events";
 
+import { fakeGmail, type FakeGmail } from "./fake-gmail.ts";
 import calendar from "./google-calendar-tools.json" with { type: "json" };
+import docs from "./google-docs-tools.json" with { type: "json" };
+import drive from "./google-drive-tools.json" with { type: "json" };
+import gmail from "./google-gmail-tools.json" with { type: "json" };
+import sheets from "./google-sheets-tools.json" with { type: "json" };
 
 const PROTOCOL_VERSION = "2026-07-28";
 
@@ -42,9 +48,17 @@ export interface FakeMcp {
   addTool(tool: { name: string; description: string; inputSchema: object }): void;
   /** The calls that ran, oldest first. A refused call and a call waiting for an approval did not. */
   ran(): FakeMcpCall[];
+  /** The mailbox of the Gmail server. */
+  readonly gmail: FakeGmail;
 }
 
-const TOOLS: Record<GoogleService, readonly object[]> = { "google-calendar": calendar.tools };
+const TOOLS: Record<GoogleService, readonly object[]> = {
+  gmail: gmail.tools,
+  "google-calendar": calendar.tools,
+  "google-drive": drive.tools,
+  "google-docs": docs.tools,
+  "google-sheets": sheets.tools,
+};
 
 export const isFakeMcpPath = (path: string) =>
   path.startsWith("/mcp/") && path.slice("/mcp/".length) in TOOLS;
@@ -73,6 +87,7 @@ export function fakeGoogleMcp(): FakeMcp & {
   const approvals = new Map<string, { message: string; question: string }>();
   const extra: object[] = [];
   const ran: FakeMcpCall[] = [];
+  const mailbox = fakeGmail();
   /** The approval forms sent and not answered yet, by requestState. */
   const forms = new Map<string, FakeMcpCall>();
 
@@ -135,6 +150,7 @@ export function fakeGoogleMcp(): FakeMcp & {
     },
     addTool: (tool) => void extra.push(tool),
     ran: () => ran,
+    gmail: mailbox,
 
     async handle(req, path, body, authorized) {
       if (req.method !== "POST") return new Response(null, { status: 405 });
@@ -215,7 +231,8 @@ export function fakeGoogleMcp(): FakeMcp & {
         forms.delete(params.requestState);
       }
       ran.push(call);
-      return reply(results.get(call.tool) ?? text('{"ok":true}'));
+      const kept = path === "/mcp/gmail" ? mailbox.run(call.tool, call.args) : undefined;
+      return reply(results.get(call.tool) ?? kept ?? text('{"ok":true}'));
     },
   };
 }

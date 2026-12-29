@@ -325,7 +325,7 @@ const botMemory = (dataRoot: string, id: string) => ({
 const freshBot = (dataRoot: string, bot: Bot) => getBot(dataRoot, bot.id) ?? bot;
 
 /**
- * Thread options that bind a thread to a bot's identity, session, memory and files folder; user memory is the data root's.
+ * Thread options that bind a thread to a bot's identity, session and memory; user memory is the data root's. Makes the files folder.
  * The persona is computed when the session opens, from the bot and the instructions as saved then.
  */
 export function botContext(dataRoot: string, bot: Bot) {
@@ -344,7 +344,6 @@ export function botContext(dataRoot: string, bot: Bot) {
     sessionId: currentSession(bot),
     persona,
     memory: botMemory(dataRoot, bot.id),
-    filesDir: files,
   };
 }
 

@@ -1,0 +1,644 @@
+{
+  "tools": [
+    {
+      "name": "add_comment_reply",
+      "description": "Call this tool to reply to a comment thread in a Google Drive file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commentId": {
+            "type": "string"
+          },
+          "fileId": {
+            "type": "string"
+          },
+          "replyContent": {
+            "type": "string"
+          }
+        },
+        "required": ["fileId", "commentId", "replyContent"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "copy_file",
+      "description": "Call this tool to copy an existing File in Google Drive.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fileId": {
+            "type": "string"
+          },
+          "parentId": {
+            "type": "string"
+          },
+          "pregeneratedId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": ["fileId"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "create_file",
+      "description": "Call this tool to create or upload a File to Google Drive.",
+      "inputSchema": {
+        "type": "object",
+        "$defs": {
+          "AppProperty": {
+            "properties": {
+              "isPublic": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": ["name"],
+            "type": "object"
+          }
+        },
+        "properties": {
+          "addAppProperties": {
+            "items": {
+              "$ref": "#/$defs/AppProperty"
+            },
+            "type": "array"
+          },
+          "base64Content": {
+            "type": "string"
+          },
+          "content": {
+            "deprecated": true,
+            "type": "string"
+          },
+          "contentMimeType": {
+            "type": "string"
+          },
+          "disableConversionToGoogleType": {
+            "type": "boolean"
+          },
+          "inheritedPermissionsDisabled": {
+            "type": "boolean"
+          },
+          "mimeType": {
+            "deprecated": true,
+            "type": "string"
+          },
+          "parentId": {
+            "type": "string"
+          },
+          "pregeneratedId": {
+            "type": "string"
+          },
+          "textContent": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": ["title"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "download_file_content",
+      "description": "Call this tool to download the content of a Drive file as a base64 encoded string.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exportMimeType": {
+            "type": "string"
+          },
+          "fileId": {
+            "type": "string"
+          },
+          "revisionId": {
+            "type": "string"
+          }
+        },
+        "required": ["fileId"]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_file_metadata",
+      "description": "Call this tool to find general metadata about a user's Drive file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "excludeContentSnippets": {
+            "type": "boolean"
+          },
+          "fileId": {
+            "type": "string"
+          },
+          "includeExternalityState": {
+            "type": "boolean"
+          },
+          "includeRichMetadata": {
+            "type": "boolean"
+          },
+          "snippetVerbosity": {
+            "enum": ["UNSPECIFIED", "BRIEF", "MEDIUM", "DETAILED", "MAX_ALLOWED"],
+            "type": "string"
+          }
+        },
+        "required": ["fileId"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_file_permissions",
+      "description": "Call this tool to list the permissions of a Drive File.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fileId": {
+            "type": "string"
+          }
+        },
+        "required": ["fileId"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_shared_drive_metadata",
+      "description": "Call this tool to find general metadata about a user's shared drive.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sharedDriveId": {
+            "type": "string"
+          }
+        },
+        "required": ["sharedDriveId"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_file_revisions",
+      "description": "Call this tool to list the revisions of a Google Drive file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fileId": {
+            "type": "string"
+          }
+        },
+        "required": ["fileId"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_recent_files",
+      "description": "Call this tool to find recent files for a user specified a sort order.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "excludeContentSnippets": {
+            "type": "boolean"
+          },
+          "includeExternalityState": {
+            "type": "boolean"
+          },
+          "orderBy": {
+            "type": "string"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageToken": {
+            "type": "string"
+          },
+          "snippetVerbosity": {
+            "enum": ["UNSPECIFIED", "BRIEF", "MEDIUM", "DETAILED", "MAX_ALLOWED"],
+            "type": "string"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_shared_drives",
+      "description": "Search for shared drives using a structured query (syntax: `query_term operator values`).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageToken": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "read_file_content",
+      "description": "Call this tool to fetch a natural language representation of a known Drive file, and if specified, its comments.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fileId": {
+            "type": "string"
+          },
+          "includeComments": {
+            "type": "boolean"
+          }
+        },
+        "required": ["fileId"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "request_access",
+      "description": "Call this tool to request access to a Google Drive file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "emailMessage": {
+            "type": "string"
+          },
+          "fileId": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": ["fileId", "role"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "resolve_comment_thread",
+      "description": "Call this tool to resolve or re-open a comment thread in a Google Drive file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commentId": {
+            "type": "string"
+          },
+          "fileId": {
+            "type": "string"
+          },
+          "operation": {
+            "enum": ["OPERATION_UNSPECIFIED", "RESOLVE", "REOPEN"],
+            "type": "string"
+          }
+        },
+        "required": ["fileId", "commentId", "operation"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "search_files",
+      "description": "Search for Drive files using a structured query (`query_term operator values`).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "excludeContentSnippets": {
+            "type": "boolean"
+          },
+          "includeExternalityState": {
+            "type": "boolean"
+          },
+          "includeRichMetadata": {
+            "type": "boolean"
+          },
+          "orderBy": {
+            "type": "string"
+          },
+          "pageSize": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageToken": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "snippetVerbosity": {
+            "enum": ["UNSPECIFIED", "BRIEF", "MEDIUM", "DETAILED", "MAX_ALLOWED"],
+            "type": "string"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "share_file",
+      "description": "Call this tool to share a Google Drive file with a user, group, Google Chat space, or anyone with the link.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chatSpaceId": {
+            "type": "string"
+          },
+          "emailAddress": {
+            "type": "string"
+          },
+          "expirationTime": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "fileId": {
+            "type": "string"
+          },
+          "permissionId": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": ["fileId", "role"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "trash_file",
+      "description": "Moves a Google Drive file to the user's trash.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fileId": {
+            "type": "string"
+          }
+        },
+        "required": ["fileId"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "update_file",
+      "description": "Call this tool to update the metadata of, or lock/unlock, a Google Drive file.",
+      "inputSchema": {
+        "type": "object",
+        "$defs": {
+          "AppProperty": {
+            "properties": {
+              "isPublic": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": ["name"],
+            "type": "object"
+          },
+          "DownloadRestriction": {
+            "properties": {
+              "restrictedReader": {
+                "type": "boolean"
+              },
+              "restrictedWriter": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "downloadRestriction": {
+            "$ref": "#/$defs/DownloadRestriction"
+          },
+          "etag": {
+            "type": "string"
+          },
+          "fileId": {
+            "type": "string"
+          },
+          "folderColorRgb": {
+            "type": "string"
+          },
+          "inheritedPermissionsDisabled": {
+            "type": "boolean"
+          },
+          "parentId": {
+            "type": "string"
+          },
+          "readOnly": {
+            "type": "boolean"
+          },
+          "readOnlyReason": {
+            "type": "string"
+          },
+          "removeAppProperties": {
+            "items": {
+              "$ref": "#/$defs/AppProperty"
+            },
+            "type": "array"
+          },
+          "starred": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "upsertAppProperties": {
+            "items": {
+              "$ref": "#/$defs/AppProperty"
+            },
+            "type": "array"
+          },
+          "writersCanShare": {
+            "type": "boolean"
+          }
+        },
+        "required": ["fileId"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "upload_file_revision",
+      "description": "Call this tool to upload a new content revision for an existing blob file in Google Drive.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "base64Content": {
+            "type": "string"
+          },
+          "contentMimeType": {
+            "type": "string"
+          },
+          "etag": {
+            "type": "string"
+          },
+          "fileId": {
+            "type": "string"
+          },
+          "textContent": {
+            "type": "string"
+          }
+        },
+        "required": ["fileId"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    }
+  ]
+}

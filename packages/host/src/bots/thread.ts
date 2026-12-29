@@ -86,8 +86,6 @@ export interface ThreadOptions {
   meter?: UsageMeter;
   /** The bot this thread belongs to, saved with the usage mark of its session. */
   botId?: string;
-  /** The bot's files folder, handed to built-in integrations so a tool can save a file where the bot and the owner see it. */
-  filesDir?: string;
 }
 
 const HOST_INSTRUCTIONS = `${ASK_INSTRUCTIONS}\n\n${MEMORY_INSTRUCTIONS}`;
@@ -141,7 +139,6 @@ export class Thread {
     const inbox = new Inbox();
     await this.o.claude.requireSignIn();
     const session = await this.o.integrations?.session({
-      filesDir: this.o.filesDir,
       confirmations: this.o.delegate.confirmations,
     });
     const lease = this.o.hostServers?.();
@@ -176,7 +173,7 @@ export class Thread {
             includePartialMessages: true,
             canUseTool: this.canUseTool,
             mcpServers: {
-              ...session?.builtinServers,
+              ...session?.googleServers,
               host: createHostMcpServer({
                 delegate: this.o.delegate,
                 memory: this.o.memory,

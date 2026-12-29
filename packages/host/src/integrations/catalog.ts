@@ -1,5 +1,4 @@
 import type {
-  BuiltinService,
   CatalogInfo,
   GoogleService,
   IntegrationAuth,
@@ -9,17 +8,13 @@ import type {
 import { GOOGLE_SERVICES } from "./google/services.ts";
 import { ICONS } from "./icons.ts";
 
-/** A built-in service. Adding one means adding an entry here, not a new code path. It names a hosted MCP server by `url`, a server the host runs itself by `builtin`, or a Google service, whose URL and scopes `GOOGLE_SERVICES` holds, by `google`. */
+/** A built-in service. Adding one means adding an entry here, not a new code path. It names a hosted MCP server by `url`, or a Google service, whose URL and scopes `GOOGLE_SERVICES` holds, by `google`. */
 export type CatalogEntry = CatalogInfo & {
   id: string;
   label: string;
   /** What the screen asks for; "none" until an auth flow for the service exists. */
   auth: IntegrationAuth;
-} & (
-    | { url: string; builtin?: undefined; google?: undefined }
-    | { builtin: BuiltinService; url?: undefined; google?: undefined }
-    | { google: GoogleService; url?: undefined; builtin?: undefined }
-  );
+} & ({ url: string; google?: undefined } | { google: GoogleService; url?: undefined });
 
 const GITHUB_OAUTH: OwnClient = {
   appLabel: "GitHub OAuth App",
@@ -35,11 +30,11 @@ const GITHUB_OAUTH: OwnClient = {
  * Every Google service shares this `appLabel`, so the client the user enters for one is reused by the rest. `setupUrl` opens
  * Google's Personal mode page, which enables the Workspace APIs and MCP services and creates the client.
  */
-const googleClient = (scope: string): OwnClient => ({
+const googleClient = (service: GoogleService): OwnClient => ({
   appLabel: "Google OAuth client",
   setupUrl:
     "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=web&isAgent=true",
-  scope: scope
+  scope: GOOGLE_SERVICES[service].scope
     .split(" ")
     .map((s) => `https://www.googleapis.com/auth/${s}`)
     .join(" "),
@@ -71,8 +66,8 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "gmail",
     label: "Gmail",
-    builtin: "gmail",
-    auth: { kind: "oauth", client: "own", ownClient: googleClient("gmail.modify") },
+    google: "gmail",
+    auth: { kind: "oauth", client: "own", ownClient: googleClient("gmail") },
     category: "Communication",
     tagline: "Search, read, draft and send email",
     icon: ICONS.gmail,
@@ -87,11 +82,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     id: "google-calendar",
     label: "Google Calendar",
     google: "google-calendar",
-    auth: {
-      kind: "oauth",
-      client: "own",
-      ownClient: googleClient(GOOGLE_SERVICES["google-calendar"].scope),
-    },
+    auth: { kind: "oauth", client: "own", ownClient: googleClient("google-calendar") },
     category: "Productivity",
     tagline: "Events, availability and invitations",
     icon: ICONS.googleCalendar,
@@ -104,12 +95,8 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "google-sheets",
     label: "Google Sheets",
-    url: "https://sheetsmcp.googleapis.com/mcp/v1",
-    auth: {
-      kind: "oauth",
-      client: "own",
-      ownClient: googleClient("drive.readonly drive.file spreadsheets"),
-    },
+    google: "google-sheets",
+    auth: { kind: "oauth", client: "own", ownClient: googleClient("google-sheets") },
     category: "Productivity",
     tagline: "Read and update spreadsheets",
     icon: ICONS.googleSheets,
@@ -121,12 +108,8 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "google-docs",
     label: "Google Docs",
-    url: "https://docsmcp.googleapis.com/mcp/v1",
-    auth: {
-      kind: "oauth",
-      client: "own",
-      ownClient: googleClient("drive.readonly drive.file documents"),
-    },
+    google: "google-docs",
+    auth: { kind: "oauth", client: "own", ownClient: googleClient("google-docs") },
     category: "Productivity",
     tagline: "Read and edit documents",
     icon: ICONS.googleDocs,
@@ -138,8 +121,8 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "google-drive",
     label: "Google Drive",
-    url: "https://drivemcp.googleapis.com/mcp/v1",
-    auth: { kind: "oauth", client: "own", ownClient: googleClient("drive.readonly drive.file") },
+    google: "google-drive",
+    auth: { kind: "oauth", client: "own", ownClient: googleClient("google-drive") },
     category: "Productivity",
     tagline: "Search, read and create files",
     icon: ICONS.googleDrive,

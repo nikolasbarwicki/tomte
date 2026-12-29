@@ -191,7 +191,6 @@ export class FrontSession {
     const input = new Inbox();
     await this.o.claude.requireSignIn();
     const session = await this.o.integrations.session({
-      filesDir: this.o.files,
       confirmations: this.o.delegate.confirmations,
     });
     const lease = this.o.hostServers();
@@ -199,12 +198,12 @@ export class FrontSession {
     const integrationServers = Object.entries(session.mcpServers).filter(
       ([name]) => !HOST_SERVER_NAMES.includes(name),
     );
-    const builtinServers = Object.entries(session.builtinServers).filter(
+    const googleServers = Object.entries(session.googleServers).filter(
       ([name]) => !HOST_SERVER_NAMES.includes(name),
     );
     const worker: WorkerSetup = {
       shell: lease.isolation?.shell !== "disabled",
-      integrationServers: [...integrationServers, ...builtinServers].map(([name]) => name),
+      integrationServers: [...integrationServers, ...googleServers].map(([name]) => name),
       context:
         (session.instructions ? `${session.instructions}\n\n` : "") +
         this.o.workerPersona() +
@@ -245,7 +244,7 @@ export class FrontSession {
             canUseTool: this.canUseTool,
             // Only the worker asks the user: the front never blocks on a question, and its own tool set (`frontAgent`) leaves ask_user out.
             mcpServers: {
-              ...Object.fromEntries(builtinServers),
+              ...Object.fromEntries(googleServers),
               host: createHostMcpServer({
                 delegate: {
                   askUser: (question, options, eventId, toolUseId) =>

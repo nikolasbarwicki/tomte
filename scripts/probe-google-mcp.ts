@@ -3,7 +3,7 @@
 //   bun run probe:google-mcp
 // Prints both medians; exits 1 when the bridge adds more than 20 ms.
 import { createGoogleClient } from "../packages/host/src/integrations/google/client.ts";
-import { startCalendarSession } from "../packages/host/src/testing/calendar-session.ts";
+import { startCalendarSession } from "../packages/host/src/testing/google-session.ts";
 
 const CALLS = 100;
 const MAX_ADDED_MS = 20;

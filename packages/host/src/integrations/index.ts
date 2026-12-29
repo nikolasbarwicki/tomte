@@ -40,12 +40,6 @@ import { z } from "zod";
 
 import { InvalidInput, NotFound } from "../platform/errors.ts";
 import { secretName, type SecretStore } from "../platform/secrets.ts";
-import {
-  BUILTIN_LOCKED_TOOLS,
-  builtinTools,
-  createBuiltinServer,
-  prepareBuiltinApproval,
-} from "./builtin.ts";
 import { CATALOG, type CatalogEntry } from "./catalog.ts";
 import {
   GOOGLE_ENDPOINTS,
@@ -61,6 +55,7 @@ import {
   createGoogleServer,
   createGoogleToolList,
   GOOGLE_INSTRUCTIONS,
+  googleFailure,
   googleRefusal,
   type GoogleConfirmations,
 } from "./google/server.ts";
@@ -81,10 +76,10 @@ export type ToolDecision = "deny" | "ask" | "allow";
 export type SessionIntegrations = {
   mcpServers: Record<ServerName, McpServerConfig>;
   /**
-   * In-process servers of the built-in and Google integrations, by server name, a fresh set for every session. An instance cannot be serialised,
-   * so these never go into the CLI's `--mcp-config` file: a session merges them into the SDK `query()` options' `mcpServers`.
+   * In-process servers of the Google integrations, by server name, a fresh set for every session. An instance cannot be serialised, so
+   * these never go into the CLI's `--mcp-config` file: a session merges them into the SDK `query()` options' `mcpServers`.
    */
-  builtinServers: Record<ServerName, McpSdkServerConfigWithInstance>;
+  googleServers: Record<ServerName, McpSdkServerConfigWithInstance>;
   disallowedTools: string[];
   plugins: SdkPluginConfig[];
   /** Policy of an integration tool by its `mcp__<server>__<tool>` name; undefined when no integration owns it. */
@@ -97,8 +92,6 @@ export type SessionIntegrations = {
 
 /** What a session's host gives the in-process integration servers. */
 interface SessionOptions {
-  /** The bot's files folder, which a built-in integration's tools may save files in. */
-  filesDir?: string | undefined;
   /** Shows Google's own approval requests to the owner. Without it a call Google wants approved is an error. */
   confirmations?: GoogleConfirmations | undefined;
 }
@@ -109,15 +102,15 @@ export interface IntegrationsSource {
   /** undefined: not an integration tool, so the caller's own rules apply. */
   decide(toolName: string): ToolDecision | undefined;
   /**
-   * The input to show the owner for approval and then run: a built-in tool may add what the owner must see and the run must still
-   * find true (a send of a draft gains the draft's content). `refused` is why the call cannot be offered, for a Google tool an
-   * argument it does not have. Any other tool: `input`.
+   * The input to show the owner for approval and then run: a Google tool's guard may add what the owner must see and the run must
+   * still find true (a send of a draft gains the draft's content). `refused` is why the call cannot be offered, such as an argument
+   * the tool does not have. Any other tool: `input`.
    */
   prepareApproval(
     toolName: string,
     input: Record<string, unknown>,
   ): Promise<{ input: Record<string, unknown> } | { refused: string }>;
-  /** True for a tool a built-in integration locks: it always asks, whatever its setting or the bot's always-allow rules say. */
+  /** True for a locked tool: it always asks, whatever its setting or the bot's always-allow rules say. */
   locked(toolName: string): boolean;
   /** Records what Claude Code reports about each server after a session opened. */
   reconcile(statuses: ServerStatus[]): void;
@@ -173,14 +166,6 @@ const registeredRedirects = (o: OAuthSecret): string[] =>
       ? o.client.redirect_uris
       : [];
 
-/** Google issues a refresh token only when asked for offline access, and re-issues one only on a fresh consent. */
-export function withOfflineAccess(u: URL): URL {
-  if (u.host !== "accounts.google.com") return u;
-  u.searchParams.set("access_type", "offline");
-  u.searchParams.set("prompt", "consent");
-  return u;
-}
-
 /** Holds one sign-in's state in memory; `persist` runs after every token save, and is absent while a sign-in is pending. */
 class OAuthState implements OAuthClientProvider {
   authorizeUrl?: URL;
@@ -215,7 +200,7 @@ class OAuthState implements OAuthClientProvider {
     await this.persist?.(this.secret);
   }
   redirectToAuthorization(u: URL) {
-    this.authorizeUrl = withOfflineAccess(u);
+    this.authorizeUrl = u;
   }
   saveCodeVerifier(v: string) {
     this.verifier = v;
@@ -270,8 +255,8 @@ function parseStdio(input: {
 
 const remoteUrl = (t: IntegrationTransport): string => {
   if (t.type === "stdio") throw new InvalidInput("a local server cannot sign in with OAuth");
-  if (t.type === "builtin" || t.type === "google")
-    throw new InvalidInput("a server the host runs itself does not sign in with MCP");
+  if (t.type === "google")
+    throw new InvalidInput("a server the host calls itself does not sign in with MCP");
   return t.url;
 };
 
@@ -287,11 +272,7 @@ const takesToken = (a: IntegrationAuth) =>
 const toolId = (server: string, tool: string) => `mcp__${server}__${tool}`;
 
 const entryTransport = (c: CatalogEntry): IntegrationTransport =>
-  c.builtin !== undefined
-    ? { type: "builtin", service: c.builtin }
-    : c.google !== undefined
-      ? { type: "google", service: c.google }
-      : { type: "http", url: c.url };
+  c.google !== undefined ? { type: "google", service: c.google } : { type: "http", url: c.url };
 
 /** A failure as the card shows it, with Google's own words when it has any. */
 const cardError = (e: unknown) =>
@@ -316,7 +297,6 @@ async function discover(
   token?: string,
   env?: Record<string, string>,
 ): Promise<DiscoveredTool[]> {
-  if (t.type === "builtin") return builtinTools(t.service);
   const client = new Client({ name: "tomte", version: "0.1.0" });
   const timer = new AbortController();
   const timeout = setTimeout(() => timer.abort(), DISCOVERY_TIMEOUT_MS);
@@ -371,11 +351,11 @@ export function createIntegrations(deps: {
   gitClone?: GitClone;
   catalog?: readonly CatalogEntry[];
   now?: () => number;
-  /** The `mcp__<server>__<tool>` names that are locked; the built-in definitions' lock set when omitted, so tests inject one. */
+  /** The `mcp__<server>__<tool>` names that are locked; the Google services' own when omitted, so tests inject one. */
   lockedTools?: ReadonlySet<string>;
   /** Where the host reaches Google; Google's own endpoints for any left out. Tests and smokes point them at a fake. */
   google?: Partial<GoogleEndpoints>;
-  /** Where the built-in servers log operations, statuses and ids; the host's error stream when omitted. */
+  /** Where calls to Google log their tool and status; the host's error stream when omitted. */
   log?: (line: string) => void;
   onChange: () => void;
   /** Where providers send the browser back after sign-in; the Tomte server's own /oauth/callback. */
@@ -385,8 +365,7 @@ export function createIntegrations(deps: {
   const now = deps.now ?? Date.now;
   const catalog = deps.catalog ?? CATALOG;
   const clone = deps.gitClone ?? gitClone;
-  const lockedTools =
-    deps.lockedTools ?? new Set([...BUILTIN_LOCKED_TOOLS, ...GOOGLE_LOCKED_TOOLS]);
+  const lockedTools = deps.lockedTools ?? new Set(GOOGLE_LOCKED_TOOLS);
   const google = { ...GOOGLE_ENDPOINTS, ...deps.google };
   const log = deps.log ?? ((line: string) => console.error(line));
   const isLocked = (toolName: string) => lockedTools.has(toolName);
@@ -506,13 +485,10 @@ export function createIntegrations(deps: {
       store.setAuth(db, row.id, c.auth);
   }
 
-  // A built-in row's tools follow its definition: a row converted from a hosted server, or made by a release with fewer tools, shows
-  // the whole list at start with the default policies; a tool it already has keeps the owner's policy. A Google row holds exactly the
-  // tools of its service's table: those an earlier release recorded from Google's own list go.
+  // A Google row holds exactly the tools of its service's table: new ones come with the default policies, a tool it already has keeps
+  // the owner's policy, and those an earlier release recorded go.
   for (const r of store.list(db))
-    if (r.transport.type === "builtin")
-      store.upsertTools(db, r.id, builtinTools(r.transport.service), now());
-    else if (r.transport.type === "google") {
+    if (r.transport.type === "google") {
       const tools = googleTools(r.transport.service);
       store.keepTools(
         db,
@@ -665,18 +641,22 @@ export function createIntegrations(deps: {
     return list;
   };
 
-  /** Proves with one read that a Google sign-in works, then returns the service's tools. Throws when it does not. */
-  async function verifyGoogle(
-    service: GoogleService,
-    token: (rejected?: string) => Promise<string>,
-  ): Promise<DiscoveredTool[]> {
-    const client = createGoogleClient({
+  /** A client for the host's own reads outside a session; the caller closes it. */
+  const googleClient = (service: GoogleService, token: (rejected?: string) => Promise<string>) =>
+    createGoogleClient({
       url: googleUrl(service),
       service,
       accessToken: token,
       readOnly: googleReadOnly(service),
       log,
     });
+
+  /** Proves with one read that a Google sign-in works, then returns the service's tools. Throws when it does not. */
+  async function verifyGoogle(
+    service: GoogleService,
+    token: (rejected?: string) => Promise<string>,
+  ): Promise<DiscoveredTool[]> {
+    const client = googleClient(service, token);
     try {
       await GOOGLE_SERVICES[service].verify(client.call);
     } finally {
@@ -691,10 +671,7 @@ export function createIntegrations(deps: {
     syncSkills(r);
     const pasted = token !== undefined;
     if (r.auth.kind !== "none" && !token) {
-      token =
-        r.transport.type === "builtin" || r.transport.type === "google"
-          ? await googleToken(id)
-          : (await readToken(id)).token;
+      token = r.transport.type === "google" ? await googleToken(id) : (await readToken(id)).token;
       if (!token) {
         if (r.auth.kind === "oauth") {
           store.setState(db, id, "needs-auth", null, now());
@@ -768,7 +745,7 @@ export function createIntegrations(deps: {
         throw new InvalidInput(`enter the client ID and secret of your ${ownClient.appLabel}`);
     }
     const id = added(rawId);
-    if (r.transport.type === "builtin" || r.transport.type === "google") {
+    if (r.transport.type === "google") {
       if (!client || ownClient?.scope === undefined)
         throw new InvalidInput("no Google client to sign in with");
       const { verifier, challenge } = newPkce();
@@ -828,15 +805,13 @@ export function createIntegrations(deps: {
           verifier: p.google.verifier,
           redirectUrl: deps.oauthRedirectUrl,
         });
-        if (r.transport.type === "google") {
-          // Google accepted the client, so it is kept even when a later step fails: the next Connect does not ask for it again.
-          if (!(await googleToken(r.id)))
-            await secrets.set(
-              secretName(r.id),
-              JSON.stringify({ oauth: { client: p.google.client } } satisfies Secret),
-            );
-          requireScopes(p.google.scope, tokens.scope);
-        }
+        // Google accepted the client, so it is kept even when a later step fails: the next Connect does not ask for it again.
+        if (!(await googleToken(r.id)))
+          await secrets.set(
+            secretName(r.id),
+            JSON.stringify({ oauth: { client: p.google.client } } satisfies Secret),
+          );
+        requireScopes(p.google.scope, tokens.scope);
         secret = {
           client: p.google.client,
           tokens,
@@ -1010,9 +985,9 @@ export function createIntegrations(deps: {
     },
 
     /** Everything a new live query needs: only enabled, connected integrations contribute. */
-    async session({ filesDir, confirmations }: SessionOptions = {}): Promise<SessionIntegrations> {
+    async session({ confirmations }: SessionOptions = {}): Promise<SessionIntegrations> {
       const mcpServers: Record<ServerName, McpServerConfig> = {};
-      const builtinServers: Record<ServerName, McpSdkServerConfigWithInstance> = {};
+      const googleServers: Record<ServerName, McpSdkServerConfigWithInstance> = {};
       const disallowedTools: string[] = [];
       const plugins: SdkPluginConfig[] = [];
       let expiresAt: number | undefined;
@@ -1033,34 +1008,24 @@ export function createIntegrations(deps: {
           if (path) plugins.push({ type: "local", path, skipMcpDiscovery: true });
         }
         if (!r.enabled || r.state !== "connected") continue;
-        if (r.transport.type === "builtin" || r.transport.type === "google") {
+        if (r.transport.type === "google") {
           if (!(await googleToken(r.id))) {
             store.setState(db, r.id, "needs-auth", null, now());
             setTimeout(onChange, 0);
             continue;
           }
-          const shared = {
-            accessToken: (rejected?: string) => accessToken(r.id, rejected),
+          instructions = GOOGLE_INSTRUCTIONS;
+          googleServers[r.name as ServerName] = createGoogleServer({
+            url: googleUrl(r.transport.service),
+            service: r.transport.service,
+            label: labelOf(r.id),
+            tools: googleToolList(r.transport.service),
+            accessToken: (rejected) => accessToken(r.id, rejected),
             signInLost: () => needsSignIn(r.id),
+            offered: (tool) => decide(toolId(r.name, tool)) !== "deny",
+            confirmations,
             log,
-          };
-          if (r.transport.type === "google") instructions = GOOGLE_INSTRUCTIONS;
-          builtinServers[r.name as ServerName] =
-            r.transport.type === "google"
-              ? createGoogleServer({
-                  ...shared,
-                  url: googleUrl(r.transport.service),
-                  service: r.transport.service,
-                  label: labelOf(r.id),
-                  tools: googleToolList(r.transport.service),
-                  offered: (tool) => decide(toolId(r.name, tool)) !== "deny",
-                  confirmations,
-                })
-              : createBuiltinServer(r.transport.service, {
-                  ...shared,
-                  apiBase: google.gmailApiBase,
-                  filesDir,
-                });
+          });
         } else if (r.transport.type === "stdio") {
           const env = (await readSecret(r.id)).env;
           mcpServers[r.name as ServerName] = {
@@ -1091,7 +1056,7 @@ export function createIntegrations(deps: {
       }
       return {
         mcpServers,
-        builtinServers,
+        googleServers,
         disallowedTools,
         plugins,
         policyOf,
@@ -1148,24 +1113,22 @@ export function createIntegrations(deps: {
 
     async prepareApproval(toolName: string, input: Record<string, unknown>) {
       const o = owner(toolName);
-      if (o?.r.transport.type === "google") {
-        const tools = await googleToolList(o.r.transport.service)();
-        const refused = googleRefusal(tools, o.tool, input);
-        return refused === undefined ? { input } : { refused };
-      }
-      if (o?.r.transport.type !== "builtin") return { input };
+      if (o?.r.transport.type !== "google") return { input };
       const { id } = o.r;
-      return prepareBuiltinApproval(
-        o.r.transport.service,
-        {
-          apiBase: google.gmailApiBase,
-          accessToken: (rejected) => accessToken(id, rejected),
-          signInLost: () => needsSignIn(id),
-          log,
-        },
-        o.tool,
-        input,
-      );
+      const { service } = o.r.transport;
+      const refused = googleRefusal(await googleToolList(service)(), o.tool, input);
+      if (refused !== undefined) return { refused };
+      const guard = GOOGLE_SERVICES[service].guards?.[o.tool];
+      if (!guard) return { input };
+      const client = googleClient(service, (rejected) => accessToken(id, rejected));
+      try {
+        return { input: await guard.prepare(client.call, input) };
+      } catch (e) {
+        const failed = { service, label: labelOf(id), signInLost: () => needsSignIn(id) };
+        return { refused: await googleFailure(failed, e) };
+      } finally {
+        await client.close();
+      }
     },
   };
 }

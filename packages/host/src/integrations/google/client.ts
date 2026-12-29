@@ -27,6 +27,8 @@ export type GoogleResult =
       type: "complete";
       text: string;
       isError: boolean;
+      /** Google's error code of an error that carries one, such as 400 for an invalid argument. */
+      code?: number;
       /** The structured content, or else the text parsed as JSON; undefined when it is neither. For checks the host makes. */
       readonly data?: unknown;
     }
@@ -70,6 +72,8 @@ export class GoogleError extends Error {
     readonly reason?: string,
     /** Google's own words, without URLs and token-like strings; untrusted text. */
     readonly detail?: string,
+    /** Google answered this call itself with INVALID_ARGUMENT. Other failures can have status 400 too. */
+    readonly invalidArgument = false,
   ) {
     super(message);
   }
@@ -107,16 +111,19 @@ type GoogleErrorBody = z.infer<typeof GoogleErrorBody>;
 const reasonOf = (e: GoogleErrorBody | undefined) =>
   [...(e?.details ?? []), ...(e?.errors ?? [])].find((d) => d.reason !== undefined)?.reason;
 
+/** The metadata of a tool result, as far as it holds Google's error. */
+const ResultMeta = z
+  .object({ "google.com/error": GoogleErrorBody.optional().catch(undefined) })
+  .optional()
+  .catch(undefined);
+
 /** A JSON-RPC answer, or Google's plain HTTP error body, as far as the client looks into it before the MCP library does. */
 const Answer = z.object({
   result: z
     .looseObject({
       isError: z.boolean().optional().catch(undefined),
       tools: z.array(z.unknown()).optional().catch(undefined),
-      _meta: z
-        .object({ "google.com/error": GoogleErrorBody.optional().catch(undefined) })
-        .optional()
-        .catch(undefined),
+      _meta: ResultMeta,
     })
     .optional()
     .catch(undefined),
@@ -133,12 +140,8 @@ const parseJson = (text: string): unknown => {
 };
 
 /** The JSON-RPC answer in a body: the body itself, or the first event of an event stream that is an answer and not a notification. */
-function answerIn(
-  contentType: string | null,
-  body: string,
-): { json: string; message: unknown } | undefined {
-  if (!contentType?.startsWith("text/event-stream"))
-    return { json: body, message: parseJson(body) };
+function answerIn(contentType: string | null, body: string): unknown {
+  if (!contentType?.startsWith("text/event-stream")) return parseJson(body);
   for (const event of body.split(/\r?\n\r?\n/)) {
     const data = event
       .split(/\r?\n/)
@@ -147,7 +150,7 @@ function answerIn(
       .join("\n");
     const message = data ? parseJson(data) : undefined;
     if (typeof message === "object" && message && ("result" in message || "error" in message))
-      return { json: data, message };
+      return message;
   }
   return undefined;
 }
@@ -176,18 +179,22 @@ const REFUSED_UNRUN: ReadonlySet<number | undefined> = new Set([
   HEADER_MISMATCH,
 ]);
 
-/** One HTTP exchange with Google: the JSON answer to hand to the MCP library, or the failure. */
-type Exchange = { json: string } | { error: GoogleError };
+/** One HTTP exchange with Google: the parsed answer to hand to the MCP library, or the failure. */
+type Exchange = { message: unknown } | { error: GoogleError };
+
+/** An answer the client has parsed, for the MCP library to read. A result can be megabytes, so it is not encoded and parsed again. */
+const parsedResponse = (message: unknown): Response =>
+  Object.assign(new Response(null, { headers: { "content-type": "application/json" } }), {
+    json: () => Promise.resolve(message),
+  });
 
 async function readExchange(service: GoogleService, res: Response): Promise<Exchange> {
-  const found = answerIn(res.headers.get("content-type"), await res.text());
-  const answer = Answer.safeParse(found?.message).data;
+  const message = answerIn(res.headers.get("content-type"), await res.text());
+  const answer = Answer.safeParse(message).data;
   const meta = authErrorIn(answer);
   if (res.ok && !meta && !answer?.error) {
     // An event stream that ended early or a body that is no JSON: Google had the request, its answer is lost.
-    return found && answer?.result
-      ? { json: found.json }
-      : { error: new GoogleError(0, "Google's answer was lost") };
+    return answer?.result ? { message } : { error: new GoogleError(0, "Google's answer was lost") };
   }
   const body = meta ?? answer?.error;
   const status =
@@ -217,6 +224,7 @@ async function readExchange(service: GoogleService, res: Response): Promise<Exch
       text,
       reason,
       body?.message ? safeGoogleText(body.message) : undefined,
+      body?.code === ProtocolErrorCode.InvalidParams || (body?.code ?? status) === 400,
     ),
   };
 }
@@ -235,8 +243,8 @@ class NotRun extends GoogleError {
   }
 }
 
-/** A failure before the call was sent: no connection, or no token to send it with. */
-class Unsent extends NotRun {
+/** A failure before the call was sent: no connection, no token to send it with, or a read before it that failed. */
+export class Unsent extends NotRun {
   override readonly unsent = true;
 }
 
@@ -344,8 +352,7 @@ export function createGoogleClient(o: {
     let r = await exchange(token);
     if (token !== undefined && "error" in r && r.error.status === 401)
       r = await exchange(await tokenFor(token));
-    if ("json" in r)
-      return new Response(r.json, { headers: { "content-type": "application/json" } });
+    if ("message" in r) return parsedResponse(r.message);
     throw r.error;
   };
 
@@ -441,12 +448,16 @@ export function createGoogleClient(o: {
                 .map((c) => (c.type === "text" ? c.text : `[${c.type} not shown]`))
                 .join("\n");
         const isError = result.isError === true;
+        const code = isError
+          ? ResultMeta.parse(result._meta)?.["google.com/error"]?.code
+          : undefined;
         return [
           isError ? "error" : "ok",
           {
             type: "complete",
             text,
             isError,
+            ...(code !== undefined && { code }),
             get data() {
               return structuredContent ?? parseJson(text);
             },

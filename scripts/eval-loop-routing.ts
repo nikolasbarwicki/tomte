@@ -379,7 +379,7 @@ async function runCase(c: Case, n: number, env: Env): Promise<Outcome> {
     integrations: {
       session: async () => ({
         mcpServers: {},
-        builtinServers: {},
+        googleServers: {},
         disallowedTools: [],
         plugins: [],
         policyOf: () => undefined,

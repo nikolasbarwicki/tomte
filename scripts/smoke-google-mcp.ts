@@ -6,7 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { startCalendarSession } from "../packages/host/src/testing/calendar-session.ts";
+import { startCalendarSession } from "../packages/host/src/testing/google-session.ts";
 import { compileHost } from "./compile-host.ts";
 
 /** What the compiled binary is started with. */

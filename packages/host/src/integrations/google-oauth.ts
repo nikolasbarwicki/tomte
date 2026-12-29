@@ -3,11 +3,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { OAuthTokensSchema, type OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { GoogleService } from "@tomte/contract/events";
 
-/** Where the host reaches Google: sign-in, tokens, the Gmail API and the hosted MCP servers. Tests and smokes point these at a loopback fake. */
+/** Where the host reaches Google: sign-in, tokens and the hosted MCP servers. Tests and smokes point these at a loopback fake. */
 export interface GoogleEndpoints {
   authorizationUrl: string;
   tokenUrl: string;
-  gmailApiBase: string;
   /** MCP servers used in place of those the service definitions name. */
   mcpUrls: Partial<Record<GoogleService, string>>;
 }
@@ -15,7 +14,6 @@ export interface GoogleEndpoints {
 export const GOOGLE_ENDPOINTS: GoogleEndpoints = {
   authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth",
   tokenUrl: "https://oauth2.googleapis.com/token",
-  gmailApiBase: "https://gmail.googleapis.com/gmail/v1",
   mcpUrls: {},
 };
 

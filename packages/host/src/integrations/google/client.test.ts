@@ -171,7 +171,10 @@ describe("a 401", () => {
 
     for (const reason of ["UserDeniedAction", "AdminPolicyBlock"]) {
       google.mcp.answer("get_event", { result: denied(403, reason) });
-      expect(complete(await client.call("get_event", { eventId: "e1" })).isError).toBe(true);
+      expect(complete(await client.call("get_event", { eventId: "e1" }))).toMatchObject({
+        isError: true,
+        code: 403,
+      });
     }
   });
 });

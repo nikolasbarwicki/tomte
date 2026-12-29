@@ -1,0 +1,305 @@
+{
+  "tools": [
+    {
+      "name": "get_values",
+      "description": "Returns a range of values from a spreadsheet.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "range": {
+            "type": "string"
+          },
+          "spreadsheetId": {
+            "type": "string"
+          }
+        },
+        "required": ["spreadsheetId", "range"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_spreadsheet",
+      "description": "Returns the spreadsheet content for the given spreadsheet.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commentsIncluded": {
+            "type": "boolean"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "includeGridData": {
+            "type": "boolean"
+          },
+          "ranges": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "spreadsheetId": {
+            "type": "string"
+          }
+        },
+        "required": ["spreadsheetId"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "update_spreadsheet",
+      "description": "Applies one or more updates to the spreadsheet.",
+      "inputSchema": {
+        "type": "object",
+        "$defs": {
+          "WriteControl": {
+            "properties": {
+              "requiredRevisionId": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "properties": {
+          "requests": {
+            "items": {
+              "additionalProperties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "spreadsheetId": {
+            "type": "string"
+          },
+          "writeControl": {
+            "$ref": "#/$defs/WriteControl"
+          }
+        },
+        "required": ["spreadsheetId", "requests"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "update_values",
+      "description": "Sets values in a range of a spreadsheet.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "range": {
+            "type": "string"
+          },
+          "spreadsheetId": {
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["spreadsheetId", "range", "values"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "update_formulas",
+      "description": "Sets formulas in a range of a spreadsheet.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "formulas": {
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "range": {
+            "type": "string"
+          },
+          "spreadsheetId": {
+            "type": "string"
+          }
+        },
+        "required": ["spreadsheetId", "range", "formulas"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "insert_dimension",
+      "description": "Inserts rows or columns in a sheet at a particular index.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "enum": ["DIMENSION_UNSPECIFIED", "COLUMNS", "ROWS"],
+            "type": "string"
+          },
+          "endIndex": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "inheritFromBefore": {
+            "type": "boolean"
+          },
+          "sheetId": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "spreadsheetId": {
+            "type": "string"
+          },
+          "startIndex": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": ["spreadsheetId", "sheetId", "dimension", "startIndex", "endIndex"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "copy_sheet_to_another_spreadsheet",
+      "description": "Copies a single sheet from a spreadsheet to another spreadsheet.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "destinationSpreadsheetId": {
+            "type": "string"
+          },
+          "sheetId": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "spreadsheetId": {
+            "type": "string"
+          }
+        },
+        "required": ["spreadsheetId", "sheetId", "destinationSpreadsheetId"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "batch_clear_values",
+      "description": "Clears one or more ranges of values from a spreadsheet.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ranges": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "spreadsheetId": {
+            "type": "string"
+          }
+        },
+        "required": ["spreadsheetId", "ranges"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "append_values",
+      "description": "Appends values to a spreadsheet.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "range": {
+            "type": "string"
+          },
+          "spreadsheetId": {
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["spreadsheetId", "range", "values"]
+      },
+      "outputSchema": {
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    }
+  ]
+}

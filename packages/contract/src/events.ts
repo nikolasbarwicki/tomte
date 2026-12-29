@@ -478,15 +478,18 @@ export type ToolPolicy = z.infer<typeof ToolPolicy>;
 export const ConnState = z.enum(["disconnected", "connected", "needs-auth", "failed"]);
 export type ConnState = z.infer<typeof ConnState>;
 /** A Google service the host reaches at Google's hosted MCP server; also its catalog id, its integration's name and its MCP server name. */
-export const GoogleService = z.enum(["google-calendar"]);
+export const GoogleService = z.enum([
+  "gmail",
+  "google-calendar",
+  "google-drive",
+  "google-docs",
+  "google-sheets",
+]);
 export type GoogleService = z.infer<typeof GoogleService>;
 /**
- * `skillsDir`: absolute path of a local folder of skills; custom integrations only. A `builtin` transport is a server the host
- * itself runs in process, named by the service it speaks for. A `google` transport is one of Google's hosted servers, which the host
- * calls itself: the Claude CLI gets an in-process server in its place and never the sign-in.
+ * `skillsDir`: absolute path of a local folder of skills; custom integrations only. A `google` transport is one of Google's hosted
+ * servers, which the host calls itself: the Claude CLI gets an in-process server in its place and never the sign-in.
  */
-export const BuiltinService = z.enum(["gmail"]);
-export type BuiltinService = z.infer<typeof BuiltinService>;
 export const IntegrationTransport = z.union([
   z.object({
     type: z.enum(["http", "sse"]),
@@ -498,11 +501,6 @@ export const IntegrationTransport = z.union([
     command: z.string(),
     args: z.array(z.string()),
     envKeys: z.array(z.string()),
-    skillsDir: z.string().exactOptional(),
-  }),
-  z.object({
-    type: z.literal("builtin"),
-    service: BuiltinService,
     skillsDir: z.string().exactOptional(),
   }),
   z.object({

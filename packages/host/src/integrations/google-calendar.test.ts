@@ -67,7 +67,7 @@ const signInWithClient = () =>
 /** Opens a session, as a chat does, and returns a way to call the Calendar tools in it. */
 async function openSession() {
   const server = defined(
-    (await integrations.session()).builtinServers["google-calendar" as ServerName],
+    (await integrations.session()).googleServers["google-calendar" as ServerName],
   );
   const [near, far] = InMemoryTransport.createLinkedPair();
   await server.instance.connect(far);
@@ -276,7 +276,7 @@ describe("a connected card", () => {
   test("whose tokens are gone needs a sign-in and gets no server", async () => {
     await signInWithClient();
     await secrets.delete(secretName(ID));
-    expect((await integrations.session()).builtinServers).toEqual({});
+    expect((await integrations.session()).googleServers).toEqual({});
     expect(card().state).toBe("needs-auth");
   });
 
@@ -284,7 +284,7 @@ describe("a connected card", () => {
     await signInWithClient();
     integrations.setPolicy(ID, "delete_event", "off");
     const s = await integrations.session();
-    expect(Object.keys(s.builtinServers)).toEqual(["google-calendar"]);
+    expect(Object.keys(s.googleServers)).toEqual(["google-calendar"]);
     expect(s.mcpServers).toEqual({});
     expect(s.disallowedTools).toEqual(["mcp__google-calendar__delete_event"]);
     expect(integrations.decide("mcp__google-calendar__list_events")).toBe("allow");
@@ -380,7 +380,7 @@ describe("a database of the release that connected Calendar through the CLI", ()
       expect(tools.search_events?.policy).toBe("auto");
       expect(db.query(rule).all()).toEqual([{ tool_name: "mcp__google-calendar__create_event" }]);
       if (start === 1)
-        expect(Object.keys((await integrations.session()).builtinServers)).toEqual([
+        expect(Object.keys((await integrations.session()).googleServers)).toEqual([
           "google-calendar",
         ]);
       db.close();

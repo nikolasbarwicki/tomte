@@ -17,7 +17,6 @@ export const CUSTOM_TRANSPORT_LABEL = {
 
 export const TRANSPORT_LABEL: Record<IntegrationTransport["type"], string> = {
   ...CUSTOM_TRANSPORT_LABEL,
-  builtin: "Built in",
   google: "Google MCP",
 };
 
@@ -83,15 +82,12 @@ export const endpoint = (i: Integration) =>
         ...i.transport.args,
         ...i.transport.envKeys.map((k) => `${k}=•••`),
       ].join(" ")
-    : i.transport.type === "builtin"
-      ? "Runs inside Tomte"
-      : i.transport.type === "google"
-        ? "Google's MCP server"
-        : i.transport.url;
+    : i.transport.type === "google"
+      ? "Google's MCP server"
+      : i.transport.url;
 
 export const host = (i: Integration) => {
   if (i.transport.type === "stdio") return i.transport.command;
-  if (i.transport.type === "builtin") return "Built in";
   if (i.transport.type === "google") return "Google";
   try {
     return new URL(i.transport.url).host;
