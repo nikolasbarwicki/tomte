@@ -144,6 +144,7 @@ describe.each(["remote", "local"] as const)("a long-lived token in %s mode", (mo
     await start(mode);
     watcher = await watchEvents(host);
     const status = () => defined(watcher?.hostStatus(), "host status");
+    await host.until(() => watcher?.hostStatus() !== undefined);
     expect((await setToken()).status).toBe(200);
     await host.until(() => status().claude.method === "long-lived-token");
     expect(status().claude.state).toBe("signed-in");

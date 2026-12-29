@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
-import { eventsOf } from "../testing/watch-events.ts";
+import { pageEvents } from "../testing/watch-events.ts";
 
 let host: HandoffHost;
 let claudeConfig: string;
@@ -21,29 +21,8 @@ afterEach(async () => {
   rmSync(claudeConfig, { recursive: true, force: true });
 });
 
-type PageEvent = { type: string; [k: string]: unknown };
-/** What a page that connects now is replayed. */
-async function pageEvents(): Promise<PageEvent[]> {
-  const ctl = new AbortController();
-  const res = await fetch(`${host.clientUrl}/api/events`, {
-    signal: ctl.signal,
-    headers: host.authHeaders,
-  });
-  const reader = res.body!.getReader();
-  let text = "";
-  const deadline = Date.now() + 400;
-  while (Date.now() < deadline) {
-    const r = await Promise.race([reader.read(), Bun.sleep(100).then(() => undefined)]);
-    if (r?.value) text += new TextDecoder().decode(r.value);
-  }
-  ctl.abort();
-  return text
-    .split("\n\n")
-    .filter((l) => l.startsWith("data: "))
-    .flatMap((l) => eventsOf(l.slice(6)));
-}
 const chatEvents = async () =>
-  (await pageEvents()).filter((e) => ["user", "queued", "dequeued"].includes(e.type));
+  (await pageEvents(host)).filter((e) => ["user", "queued", "dequeued"].includes(e.type));
 const open = (id: string) => host.ui("/api/open", { id, botId: id });
 /** Sends a message from the page; the reply names the queued entry when the bot was busy. */
 const send = async (text: string) =>

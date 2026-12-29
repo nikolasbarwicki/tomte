@@ -287,7 +287,7 @@ describe("a button", () => {
     expect(t.edits(c)[0]!.params.text).toBe("auth-sso · Which database?\n\nHandled");
     expect(t.keyboard(t.edits(c)[0]!)).toEqual([]);
     // The transcript and the counts follow as for any answer.
-    expect(t.page.events().some((e) => e.type === "user" && e.text === OPTION)).toBe(true);
+    await t.host.until(() => t.page.events().some((e) => e.type === "user" && e.text === OPTION));
     await t.host.until(() => t.page.needsYou(botId) === 0);
   });
 

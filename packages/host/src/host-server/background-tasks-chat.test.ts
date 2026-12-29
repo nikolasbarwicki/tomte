@@ -7,7 +7,7 @@ import { botMemoryPath, getBot, readMemory, setChatMode } from "../bots/index.ts
 import { defined } from "../testing/defined.ts";
 import { writeSession } from "../testing/session-file.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
-import { eventsOf } from "../testing/watch-events.ts";
+import { pageEvents } from "../testing/watch-events.ts";
 
 let host: HandoffHost;
 let scratch: string;
@@ -26,27 +26,6 @@ afterEach(async () => {
 });
 
 type Streamed = { type: string; [k: string]: unknown };
-
-/** What a page connecting now is sent: the open bot's transcript, its presence and the sidebar. */
-async function pageEvents(): Promise<Streamed[]> {
-  const ctl = new AbortController();
-  const res = await fetch(`${host.clientUrl}/api/events`, {
-    signal: ctl.signal,
-    headers: host.authHeaders,
-  });
-  const reader = res.body!.getReader();
-  let text = "";
-  const deadline = Date.now() + 400;
-  while (Date.now() < deadline) {
-    const r = await Promise.race([reader.read(), Bun.sleep(100).then(() => undefined)]);
-    if (r?.value) text += new TextDecoder().decode(r.value);
-  }
-  ctl.abort();
-  return text
-    .split("\n\n")
-    .filter((l) => l.startsWith("data: "))
-    .flatMap((l) => eventsOf(l.slice(6)));
-}
 
 const presenceOf = (events: Streamed[]) => events.find((e) => e.type === "presence")?.state;
 const statusOf = (events: Streamed[], botId: string) =>
@@ -68,10 +47,20 @@ const send = async (text: string) => {
   return (await res.json()) as { ok: boolean; outcome: string };
 };
 
+/** What a page is sent on connecting, asked again until `done` holds or four seconds have passed. */
+async function pageOnce(done: (events: Streamed[]) => boolean) {
+  const deadline = Date.now() + 4000;
+  let events = await pageEvents(host);
+  while (!done(events) && Date.now() < deadline) {
+    await Bun.sleep(25);
+    events = await pageEvents(host);
+  }
+  return events;
+}
+
 /** The bot's page-visible state once its front is idle again. */
 async function settled(botId: string) {
-  let events = await pageEvents();
-  for (let i = 0; i < 20 && presenceOf(events) !== "idle"; i++) events = await pageEvents();
+  const events = await pageOnce((seen) => presenceOf(seen) === "idle");
   expect(presenceOf(events)).toBe("idle");
   expect(statusOf(events, botId)).not.toBe("working");
   return events;
@@ -88,7 +77,7 @@ describe("a background-tasks bot's front session", () => {
     await Bun.sleep(1000);
 
     // The first turn is still running: a standard bot would queue this one.
-    const busy = await pageEvents();
+    const busy = await pageEvents(host);
     expect(presenceOf(busy)).toBe("typing");
     expect(statusOf(busy, bot)).toBe("working");
     expect(await send("second")).toEqual({ ok: true, outcome: "sent" });
@@ -172,7 +161,7 @@ describe("a background-tasks bot's front session", () => {
     await settled(bot);
 
     // A page connecting now gets the latest report of each window, after the presence, and none of it is in the transcript history.
-    const limits = (await pageEvents()).filter((e) => e.type === "rate_limit");
+    const limits = (await pageEvents(host)).filter((e) => e.type === "rate_limit");
     expect(limits).toEqual([
       { type: "rate_limit", status: "rejected", window: "five_hour", utilization: 1 },
       { type: "rate_limit", status: "allowed", window: "seven_day", utilization: 0.2 },
@@ -180,7 +169,7 @@ describe("a background-tasks bot's front session", () => {
 
     const other = host.createBot("Plain");
     expect((await host.ui("/api/open", { id: other, botId: other })).status).toBe(200);
-    expect((await pageEvents()).some((e) => e.type === "rate_limit")).toBe(false);
+    expect((await pageEvents(host)).some((e) => e.type === "rate_limit")).toBe(false);
   });
 
   test("an external event is delivered to the front as it comes, while a user message is still running", async () => {
@@ -251,12 +240,9 @@ describe("a background-tasks bot's front session", () => {
     await host.until(() => host.messagesOf(bot).length === 1);
     host.release();
 
-    const events = await (async () => {
-      let seen = await pageEvents();
-      for (let i = 0; i < 20 && !seen.some((e) => e.type === "error"); i++)
-        seen = await pageEvents();
-      return seen;
-    })();
+    const events = await pageOnce(
+      (seen) => seen.some((e) => e.type === "error") && presenceOf(seen) === "idle",
+    );
     expect(events.some((e) => e.type === "error")).toBe(true);
     expect(presenceOf(events)).toBe("idle");
 
@@ -324,7 +310,7 @@ describe("a background-tasks bot's reloaded transcript", () => {
     ]);
 
     expect((await host.ui("/api/open", { id, botId: id })).status).toBe(200);
-    const events = await pageEvents();
+    const events = await pageEvents(host);
     const shown = events
       .filter((e) => e.type === "user" || e.type === "delta")
       .map((e) => `${e.type}: ${String(e.text)}`);
@@ -355,7 +341,7 @@ describe("a background-tasks bot's reloaded transcript", () => {
       },
     ]);
     expect((await host.ui("/api/open", { id, botId: id })).status).toBe(200);
-    const events = await pageEvents();
+    const events = await pageEvents(host);
     expect(events.filter((e) => e.type === "user").map((e) => e.text)).toEqual([
       "plain <not a block>",
     ]);

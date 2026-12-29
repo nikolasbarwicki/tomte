@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { EventAccess } from "@tomte/contract/api";
 
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
-import { eventsOf } from "../testing/watch-events.ts";
+import { pageEvents } from "../testing/watch-events.ts";
 
 let host: HandoffHost;
 let scratch: string;
@@ -26,26 +26,6 @@ afterEach(async () => {
 
 type Streamed = { type: string; [k: string]: unknown };
 
-/** What a page connecting now is sent: the open bot's transcript, as the stream replays it. */
-async function pageEvents(): Promise<Streamed[]> {
-  const ctl = new AbortController();
-  const res = await fetch(`${host.clientUrl}/api/events`, {
-    signal: ctl.signal,
-    headers: host.authHeaders,
-  });
-  const reader = res.body!.getReader();
-  let text = "";
-  const deadline = Date.now() + 400;
-  while (Date.now() < deadline) {
-    const r = await Promise.race([reader.read(), Bun.sleep(100).then(() => undefined)]);
-    if (r?.value) text += new TextDecoder().decode(r.value);
-  }
-  ctl.abort();
-  return text
-    .split("\n\n")
-    .filter((l) => l.startsWith("data: "))
-    .flatMap((l) => eventsOf(l.slice(6)));
-}
 const rowsOf = (events: Streamed[]) => events.filter((e) => e.type === "external");
 const open = (id: string) => host.ui("/api/open", { id, botId: id });
 
@@ -56,8 +36,8 @@ async function settled() {
       (last, e) => (e.type === "done" || e.type === "external" ? e.type : last),
       undefined,
     ) === "done";
-  let events = await pageEvents();
-  while (!ended(events)) events = await pageEvents();
+  let events = await pageEvents(host);
+  while (!ended(events)) events = await pageEvents(host);
   return events;
 }
 
@@ -146,7 +126,7 @@ describe("external event rows", () => {
     await host.until(() => host.messagesOf(a).length === 1);
 
     await post(a, token, { kind: "failed", key: "f1", title: "t04 failed twice" });
-    expect(rowsOf(await pageEvents())).toEqual([]);
+    expect(rowsOf(await pageEvents(host))).toEqual([]);
 
     host.release();
     await host.until(() => host.messagesOf(a).length === 2);
@@ -179,7 +159,7 @@ describe("external event rows", () => {
     await host.restart();
     await open(a);
 
-    const events = await pageEvents();
+    const events = await pageEvents(host);
     expect(rowsOf(events)).toEqual([live[0]!, live[1]!, live[2]!]);
     expect(
       events
@@ -203,7 +183,7 @@ describe("external event rows", () => {
     await host.restart();
     await open(b);
 
-    const events = await pageEvents();
+    const events = await pageEvents(host);
     expect(rowsOf(events)).toEqual([]);
     expect(events.filter((e) => e.type === "user").map((e) => e.text)).toEqual(["hello"]);
     expect(JSON.stringify(events)).not.toContain("EXTERNAL_EVENT");

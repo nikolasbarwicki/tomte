@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { defined } from "../testing/defined.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
-import { eventsOf } from "../testing/watch-events.ts";
+import { pageEvents } from "../testing/watch-events.ts";
 
 let host: HandoffHost;
 let claudeConfig: string;
@@ -22,25 +22,6 @@ afterEach(async () => {
   rmSync(claudeConfig, { recursive: true, force: true });
 });
 
-async function pageEvents(): Promise<{ type: string; [k: string]: unknown }[]> {
-  const ctl = new AbortController();
-  const res = await fetch(`${host.clientUrl}/api/events`, {
-    signal: ctl.signal,
-    headers: host.authHeaders,
-  });
-  const reader = res.body!.getReader();
-  let text = "";
-  const deadline = Date.now() + 400;
-  while (Date.now() < deadline) {
-    const r = await Promise.race([reader.read(), Bun.sleep(100).then(() => undefined)]);
-    if (r?.value) text += new TextDecoder().decode(r.value);
-  }
-  ctl.abort();
-  return text
-    .split("\n\n")
-    .filter((l) => l.startsWith("data: "))
-    .flatMap((l) => eventsOf(l.slice(6)));
-}
 const open = (id: string) => host.ui("/api/open", { id, botId: id });
 
 describe("mentions", () => {
@@ -54,7 +35,7 @@ describe("mentions", () => {
     expect(host.messagesOf(a)[0]).toBe(
       `draft this\n<mention name="Writer" id="${w}"/>\n<mention name="Editor" id="${e}"/>`,
     );
-    const user = (await pageEvents()).filter((x) => x.type === "user");
+    const user = (await pageEvents(host)).filter((x) => x.type === "user");
     expect(user).toEqual([
       {
         type: "user",
@@ -76,7 +57,7 @@ describe("mentions", () => {
     expect((await host.ui("/api/send", { text: "hi", mentions: [w, a] })).status).toBe(400);
     await Bun.sleep(300);
     expect(host.messagesOf(a)).toEqual([]);
-    expect((await pageEvents()).some((x) => x.type === "user")).toBe(false);
+    expect((await pageEvents(host)).some((x) => x.type === "user")).toBe(false);
   });
 
   test("reopening replays the mention as a chip, not a raw tag; plain @Name stays text", async () => {
@@ -98,7 +79,7 @@ describe("mentions", () => {
     }));
     writeFileSync(join(dir, `${a}.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
     await open(a);
-    expect((await pageEvents()).filter((x) => x.type === "user")).toEqual([
+    expect((await pageEvents(host)).filter((x) => x.type === "user")).toEqual([
       { type: "user", text: "draft this", mentions: [{ id: w, name: "Writer" }], at: sent },
       { type: "user", text: "ping @Writer", at: sent },
     ]);
