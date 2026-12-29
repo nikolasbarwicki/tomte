@@ -96,7 +96,9 @@ function ModelSettings({
   const harness = harnesses?.find((h) => h.id === bot.harness);
   const model = harness?.models.find((m) => m.id === bot.model);
   const tasksHarnesses = harnesses?.filter((h) => h.backgroundTasks).map((h) => h.name) ?? [];
-  const noBackgroundTasks = harness !== undefined && !harness.backgroundTasks;
+  // Background tasks are offered only by a harness that has them, and only while it is ready.
+  const noBackgroundTasks =
+    harness !== undefined && !(harness.backgroundTasks && harness.available);
 
   const switchTo = async (mode: ChatMode) => {
     const next = mode === "background_tasks";
@@ -156,7 +158,7 @@ function ModelSettings({
             <Radio.Root
               key={m.id}
               value={m.id}
-              disabled={m.id === "background_tasks" && noBackgroundTasks}
+              disabled={m.id === "background_tasks" && !backgroundTasks && noBackgroundTasks}
               className={cn(
                 "grid content-start gap-1 rounded-xl p-3 text-left ring-1 ring-inset outline-none transition-colors",
                 "focus-visible:ring-ring/50 focus-visible:ring-3 data-disabled:opacity-60",
@@ -183,7 +185,8 @@ function ModelSettings({
           noBackgroundTasks &&
           tasksHarnesses.length > 0 && (
             <p className="text-muted-foreground text-xs">
-              Background tasks need {tasksHarnesses.join(" or ")}.
+              Background tasks need {tasksHarnesses.join(" or ")}
+              {harness?.backgroundTasks ? ", installed and signed in" : ""}.
             </p>
           )
         )}
@@ -287,7 +290,8 @@ function Choice({
             value={o.id}
             disabled={o.disabled}
             title={o.hint}
-            className="flex-auto px-2 text-xs"
+            // `muted`, the toggle's own pressed fill, is the popover's colour in dark: the pick is marked as the chat cards mark theirs.
+            className="aria-pressed:border-foreground/30 aria-pressed:bg-accent flex-auto px-2 text-xs"
           >
             {o.name}
           </ToggleGroupItem>

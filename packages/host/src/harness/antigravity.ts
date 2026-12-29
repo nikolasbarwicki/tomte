@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { openAcpSession, probeAcp } from "./acp-session.ts";
-import type { AcpProfile, AcpToolCall } from "./acp.ts";
+import { acpMcpServers, type AcpProfile, type AcpToolCall } from "./acp.ts";
 import { adapterEnv } from "./adapter-env.ts";
 import type { HarnessAdapter } from "./adapter.ts";
 import type { ToolCall } from "./session.ts";
@@ -32,7 +32,8 @@ export function antigravityTool(call: AcpToolCall): ToolCall {
       name: `mcp__${input.ServerName}__${input.ToolName}`,
       input: ToolInput.parse(input.Arguments),
     };
-  const path = call.locations?.[0]?.path;
+  // With several, the rules would see only the first.
+  const path = call.locations?.length === 1 ? call.locations[0]?.path : undefined;
   switch (call.kind) {
     case "execute":
       return {
@@ -44,22 +45,25 @@ export function antigravityTool(call: AcpToolCall): ToolCall {
     case "edit":
     case "delete":
     case "move":
-      if (path !== undefined && call.locations?.length === 1)
-        return { name: "Write", input: { file_path: path } };
+      if (path !== undefined) return { name: "Write", input: { ...input, file_path: path } };
       break;
     case "read":
     case "search":
       if (path !== undefined) return { name: "Read", input: { file_path: path } };
       break;
   }
-  return { name: call.name ?? call.title ?? call.kind ?? "tool", input };
+  return { name: call.name ?? call.kind ?? "tool", input };
 }
 
 const profile: AcpProfile = {
   name: "Antigravity",
   args: (home) => ["acp", "--gemini-dir", home, "--include-default-customizations=false"],
   env: () => adapterEnv(BILLING, { AGY_CLI_DISABLE_AUTO_UPDATE: "1" }),
-  sessionMeta: (append) => ({ antigravity: { systemPrompt: { append } } }),
+  askMode: "default",
+  setup: ({ servers, instructions }) => ({
+    mcpServers: acpMcpServers(servers),
+    meta: { antigravity: { systemPrompt: { append: instructions } } },
+  }),
   canonicalTool: antigravityTool,
 };
 

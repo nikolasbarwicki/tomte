@@ -28,7 +28,6 @@ import {
   spawnOptions,
   type ClaudeAccess,
   type HostServerLease,
-  type ResolvedCli,
 } from "../harness/index.ts";
 import type { IntegrationsSource } from "../integrations/index.ts";
 import {
@@ -63,7 +62,6 @@ const PRE_APPROVED = [
 const FRONT_MODEL = "claude-haiku-5-5";
 
 export interface FrontOptions {
-  cli: ResolvedCli;
   claude: ClaudeAccess;
   cwd: string;
   sessionId: string;
@@ -235,11 +233,12 @@ export class FrontSession {
       const q = await this.o.claude.startGate(async () => {
         // Taken inside the gate, so the credential handed over is the one set when this start begins.
         const spec = this.o.claude.spawnSpec();
+        const cli = this.o.claude.requireCli();
         const started = query({
           prompt: input,
           options: {
-            pathToClaudeCodeExecutable: this.o.cli.path,
-            ...spawnOptions(this.o.cli, spec, (d) => this.log(`[cli stderr] ${d.trimEnd()}`)),
+            pathToClaudeCodeExecutable: cli.path,
+            ...spawnOptions(cli, spec, (d) => this.log(`[cli stderr] ${d.trimEnd()}`)),
             cwd: this.o.cwd,
             ...(this.started ? { resume: this.o.sessionId } : { sessionId: this.o.sessionId }),
             persistSession: true,

@@ -30,7 +30,14 @@ const Effort = z.object({ effort: z.string().min(1) });
 const Harness = z.object({ harness: HarnessId });
 
 /** Routes that act on the chat the page shows. */
-export function chatRoutes({ dataRoot, db, chats, browser, routines }: ApiContext): OpenChatRoutes {
+export function chatRoutes({
+  dataRoot,
+  db,
+  chats,
+  browser,
+  routines,
+  statusChanged,
+}: ApiContext): OpenChatRoutes {
   return {
     "/api/send": async ({ res, parse }, chat) => {
       const { text, mentions: ids, attachments, eventId, answer } = parse(Send);
@@ -84,6 +91,7 @@ export function chatRoutes({ dataRoot, db, chats, browser, routines }: ApiContex
       if (harness === chat.bot.harness) return json(res, { ok: true });
       const refused = await chat.setHarness(harness);
       if (refused) return json(res, { error: refused }, 409);
+      statusChanged();
       routines.sessionEnded(chat.bot.id);
       browser.cancelTakeover(chat.bot.id, "a new session started");
       return json(res, { ok: true });

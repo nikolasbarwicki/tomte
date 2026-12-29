@@ -6,11 +6,12 @@ import {
   EffortLevel,
   HarnessId,
 } from "@tomte/contract/events";
+import type { HarnessState } from "@tomte/contract/host-status";
 
 import { harnessEnv } from "./adapter-env.ts";
 import type { HarnessProbe } from "./adapter.ts";
 import type { ClaudeAccess } from "./claude-access.ts";
-import { cliVersion, forgetCliVersions, resolveCli, type ResolvedCli } from "./cli.ts";
+import { cliVersion, forgetCliVersions, resolveCli } from "./cli.ts";
 import { harnessHome } from "./home.ts";
 import { cliRoot, installCli } from "./install.ts";
 import { HARNESSES, type AdapterId, type Harnesses } from "./registry.ts";
@@ -37,6 +38,16 @@ export interface HarnessDirectory {
   forget(which: "unready" | "all"): void;
   /** Starts installing the harness's pinned CLI, or joins the install that runs; false when the harness cannot be installed. */
   install(id: HarnessId): boolean;
+  /** Claude's `install` as its card shows it. */
+  claudeInstall(): ModelProvider["install"];
+  /** What is known of an adapter's harness now, without asking its CLI; `unknown` until a probe has answered. */
+  state(id: AdapterId): HarnessState;
+  /** Asks each of `ids` that has a CLI no probe has answered for. */
+  probe(ids: Iterable<AdapterId>): void;
+  /** Drops the answer kept for a harness and asks again, after its sign-in seemed to be gone. */
+  recheck(id: AdapterId): void;
+  /** Calls `listener` after every probe that answered; returns the way to stop. */
+  onChange(listener: () => void): () => void;
 }
 
 const CLAUDE_MODEL_NAMES: Record<ClaudeModel, string> = {
@@ -54,12 +65,15 @@ const EFFORT_NAMES: Record<EffortLevel, string> = {
 };
 
 /** Every Claude model takes every effort level. */
-const CLAUDE_MODELS: HarnessModel[] = ClaudeModel.options.map((id) => ({
+export const CLAUDE_MODELS: HarnessModel[] = ClaudeModel.options.map((id) => ({
   id,
   name: CLAUDE_MODEL_NAMES[id],
   efforts: EffortLevel.options.map((e) => ({ id: e, name: EFFORT_NAMES[e] })),
   defaultEffort: DEFAULT_EFFORT,
 }));
+
+const LOCAL_ONLY =
+  "Remote mode runs bots on Claude Code only: no other harness can confine a bot's shell";
 
 /** The version number inside a `--version` line such as `codex-cli 0.180.0`, else the line. */
 const versionNumber = (line: string) => /\d+\.\d+\.\d+(-[\w.]+)?/.exec(line)?.[0] ?? line;
@@ -82,7 +96,6 @@ interface Answer {
  */
 export function createHarnessDirectory(o: {
   claude: ClaudeAccess;
-  cli: ResolvedCli;
   dataRoot: string;
   /** The adapters' CLIs, in place of the installed ones; one left out counts as not installed. */
   paths: Partial<Record<AdapterId, string>> | undefined;
@@ -91,20 +104,31 @@ export function createHarnessDirectory(o: {
   harnesses?: Harnesses;
   /** How releases are downloaded; the global `fetch` when omitted. */
   fetch?: typeof fetch;
+  /** Remote mode: every adapter is unavailable, and none is probed or installed. */
+  remote?: boolean;
 }): HarnessDirectory {
   const harnesses = o.harnesses ?? HARNESSES;
   const path = (id: AdapterId) =>
     o.paths ? o.paths[id] : resolveCli(o.dataRoot, harnesses[id])?.path;
 
-  const claudeCatalog = async (): Promise<HarnessCatalog> => ({
-    id: "claude",
-    name: harnesses.claude.name,
-    available: o.claude.status().state !== "signed-out",
-    detail: `${o.cli.path} (${o.cli.source})`,
-    models: CLAUDE_MODELS,
-    defaultModel: DEFAULT_MODEL,
-    backgroundTasks: harnesses.claude.traits.backgroundTasks,
-  });
+  const claudeCatalog = async (): Promise<HarnessCatalog> => {
+    const cli = o.claude.cli();
+    const state = cli && (await o.claude.checked()).state;
+    const { name, traits, connect } = harnesses.claude;
+    return {
+      id: "claude",
+      name,
+      available: cli !== undefined && state !== "signed-out",
+      detail: !cli
+        ? `claude is not installed. ${connect}`
+        : state === "signed-out"
+          ? `Claude is not signed in. ${connect}`
+          : `${cli.path} (${cli.source})`,
+      models: CLAUDE_MODELS,
+      defaultModel: DEFAULT_MODEL,
+      backgroundTasks: traits.backgroundTasks,
+    };
+  };
 
   const unavailable = (id: AdapterId, detail: string): HarnessCatalog => ({
     id,
@@ -117,20 +141,25 @@ export function createHarnessDirectory(o: {
   });
 
   const answers = new Map<AdapterId, Answer>();
+  /** The last answer of each, kept while it is asked again, so its state does not flicker to `unknown`. */
+  const seen = new Map<AdapterId, Answer>();
   const asking = new Map<AdapterId, Promise<HarnessCatalog>>();
-  const installing = new Set<AdapterId>();
-  const failures = new Map<AdapterId, string>();
+  const installing = new Set<HarnessId>();
+  const failures = new Map<HarnessId, string>();
+  const listeners = new Set<() => void>();
 
   async function probe(id: AdapterId, file: string): Promise<Answer> {
     const adapter = harnesses[id];
     const { connect } = adapter;
-    const version = cliVersion(file, harnessEnv(o.dataRoot, adapter));
     // A home that cannot be created makes this harness unavailable, not the whole list.
-    const found = await (async () =>
-      adapter.probe({ path: file, home: harnessHome(o.dataRoot, id), log: o.log }))().catch(
-      (e: Error): HarnessProbe => ({ state: "failed", detail: e.message }),
-    );
-    const line = await version;
+    const [line, found] = await (async () =>
+      Promise.all([
+        cliVersion(file, harnessEnv(o.dataRoot, adapter)),
+        adapter.probe({ path: file, home: harnessHome(o.dataRoot, id), log: o.log }),
+      ]))().catch((e: Error): [null, HarnessProbe] => [
+      null,
+      { state: "failed", detail: e.message },
+    ]);
     const answer = (status: Answer["status"], detail: string, catalog: HarnessCatalog): Answer => ({
       path: file,
       version: line === null ? null : versionNumber(line),
@@ -165,6 +194,8 @@ export function createHarnessDirectory(o: {
       if (asking.get(id) === pending) {
         asking.delete(id);
         answers.set(id, answer);
+        seen.set(id, answer);
+        for (const l of listeners) l();
       }
       return answer.catalog;
     });
@@ -174,6 +205,7 @@ export function createHarnessDirectory(o: {
 
   const get = (id: HarnessId): Promise<HarnessCatalog> => {
     if (id === "claude") return claudeCatalog();
+    if (o.remote) return Promise.resolve(unavailable(id, LOCAL_ONLY));
     const file = path(id);
     const kept = answers.get(id);
     if (kept?.path === file && kept?.catalog.available) return Promise.resolve(kept.catalog);
@@ -185,18 +217,49 @@ export function createHarnessDirectory(o: {
   /** A path variable names the CLI, so a managed copy would never be used. */
   const installable = (id: AdapterId) => {
     const { source, pathVar } = harnesses[id].cli;
-    return source !== undefined && !process.env[pathVar];
+    return !o.remote && source !== undefined && !process.env[pathVar];
+  };
+
+  const state = (id: AdapterId): HarnessState => {
+    if (o.remote) return "failed";
+    const file = path(id);
+    if (file === undefined) return "missing";
+    const answer = answers.get(id) ?? seen.get(id);
+    if (answer?.path !== file) return "unknown";
+    if (answer.status === "connected") return "ready";
+    return answer.status === "disconnected" ? "signed-out" : "failed";
+  };
+
+  const installState = (id: HarnessId, found: boolean): ModelProvider["install"]["state"] => {
+    if (installing.has(id)) return "installing";
+    if (failures.has(id)) return "failed";
+    return found ? "installed" : "missing";
   };
 
   const card = (id: AdapterId): HarnessCard => {
     const { cli } = harnesses[id];
     const file = path(id);
+    if (o.remote)
+      return {
+        found: file !== undefined,
+        status: "failed",
+        detail: LOCAL_ONLY,
+        models: [],
+        cliVersion: null,
+        checking: false,
+        untested: false,
+        install: {
+          state: file === undefined ? "missing" : "installed",
+          canInstall: false,
+          version: cli.version,
+          error: null,
+        },
+      };
     const kept = answers.get(id);
     const answer = file !== undefined && kept?.path === file ? kept : undefined;
     if (file !== undefined && !answer) void ask(id, file);
     const checking = file !== undefined && !answer;
     const version = answer?.version ?? null;
-    const error = failures.get(id) ?? null;
     return {
       found: file !== undefined,
       status: answer?.status ?? (checking ? "unknown" : "disconnected"),
@@ -206,18 +269,25 @@ export function createHarnessDirectory(o: {
       checking,
       untested: version !== null && version !== cli.version,
       install: {
-        state: installing.has(id)
-          ? "installing"
-          : error !== null
-            ? "failed"
-            : file === undefined
-              ? "missing"
-              : "installed",
+        state: installState(id, file !== undefined),
         canInstall:
           installable(id) && (file === undefined || (!checking && version !== cli.version)),
         version: cli.version,
-        error,
+        error: failures.get(id) ?? null,
       },
+    };
+  };
+
+  /** Claude's managed copy follows the newest release, so it is installed only while there is no CLI at all, and has no version. */
+  const claudeInstall = (): ModelProvider["install"] => {
+    const found = o.claude.cli() !== undefined;
+    // The owner got it another way since.
+    if (found) failures.delete("claude");
+    return {
+      state: installState("claude", found),
+      canInstall: !found,
+      version: null,
+      error: failures.get("claude") ?? null,
     };
   };
 
@@ -225,11 +295,12 @@ export function createHarnessDirectory(o: {
   const replaced = (id: AdapterId) => {
     forgetCliVersions();
     answers.delete(id);
+    seen.delete(id);
     asking.delete(id);
   };
 
   const install = (id: HarnessId): boolean => {
-    if (id === "claude" || !installable(id)) return false;
+    if (id === "claude" ? o.claude.cli() !== undefined : !installable(id)) return false;
     if (installing.has(id)) return true;
     const { cli } = harnesses[id];
     installing.add(id);
@@ -237,6 +308,11 @@ export function createHarnessDirectory(o: {
     void installCli({ ...cli, source: cli.source! }, cliRoot(o.dataRoot, id), { fetch: o.fetch })
       .then(
         () => {
+          if (id === "claude") {
+            installing.delete(id);
+            void o.claude.recheck("installed");
+            return;
+          }
           replaced(id);
           const file = path(id);
           if (file) void ask(id, file);
@@ -256,6 +332,25 @@ export function createHarnessDirectory(o: {
     get,
     list: () => Promise.all(HarnessId.options.map(get)),
     card,
+    claudeInstall,
+    state,
+    probe(ids) {
+      if (o.remote) return;
+      for (const id of ids) {
+        const file = path(id);
+        if (file && answers.get(id)?.path !== file) void ask(id, file);
+      }
+    },
+    recheck(id) {
+      if (o.remote) return;
+      answers.delete(id);
+      const file = path(id);
+      if (file) void ask(id, file);
+    },
+    onChange(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
     forget(which) {
       failures.clear();
       if (which === "all") {

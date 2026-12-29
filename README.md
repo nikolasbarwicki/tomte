@@ -39,9 +39,9 @@ Tomte is not affiliated with xAI or Anthropic.
 
 ## What it is
 
-Tomte runs your bots on a computer you own: a Mac, a Windows PC or a Linux server. Each bot is a Claude Code session with its own folder, memory, routines and tools. It keeps working when you close the window, asks you before it does anything risky, and reaches you on your phone when it needs you.
+Tomte runs your bots on a computer you own: a Mac, a Windows PC or a Linux server. Each bot is an agent CLI session (Claude Code, or another supported harness) with its own folder, memory, routines and tools. It keeps working when you close the window, asks you before it does anything risky, and reaches you on your phone when it needs you.
 
-It uses the Claude sign-in you already have (Pro or Max). No API key, no extra subscription, no Tomte account.
+It uses the agent sign-in you already have, such as Claude Pro or Max. No API key, no extra subscription, no Tomte account.
 
 <p align="center"><img alt="A bot answering a question in Tomte" src=".github/assets/screens/hero.gif" width="800"></p>
 
@@ -88,8 +88,8 @@ Regenerate the images with `bun run shots:readme`.
 | Windows and Linux desktop installers (built by CI, never run yet)                  | Beta    |
 | Signed and notarized macOS and Windows builds                                      | Planned |
 | Webhook triggers for routines                                                      | Planned |
-| Antigravity harness (Google's `agy`): a per-bot harness, model and effort          | Beta    |
-| More harnesses (Codex, OpenCode) and a fallback on a rate limit                    | Planned |
+| Other harnesses per bot: Codex, Antigravity (`agy`), OpenCode, Pi                  | Beta    |
+| A fallback to another harness on a rate limit                                      | Planned |
 
 Stable: in daily use and covered by tests. Beta: works, rough edges, or not yet run on every platform. Planned: on the [roadmap](docs/roadmap.md). The table and its notes live in [docs/features.md](docs/features.md).
 
@@ -102,18 +102,18 @@ Needs [Bun](https://bun.sh) (version in `.bun-version`) on macOS, Windows or Lin
 ```sh
 git clone https://github.com/nikolasbarwicki/tomte.git && cd tomte
 bun install
-bun run host install-cli   # the managed Claude CLI
+bun run host install-cli   # the managed Claude CLI; optional, Settings → Models installs it too
 bun run build:web          # the web UI the host serves
 bun run ui                 # starts the host and prints its URL
 ```
 
-Open the URL, sign in to Claude under Settings → Models, create a bot and say hello. `bun run check` runs every gate (format, lint, types, layering, tests).
+Open the URL, install and sign in to an agent (Claude or another) under Settings → Models, create a bot and say hello. `bun run check` runs every gate (format, lint, types, layering, tests).
 
 ### Desktop app (from the first release)
 
 1. Download the installer for your system from the [releases page](https://github.com/nikolasbarwicki/tomte/releases) and open it. On macOS, pick `arm64` for Apple silicon (Apple menu → About This Mac shows "Chip: Apple M…") and `x64` for Intel.
 2. Until builds are signed: on macOS, right-click Tomte.app → Open the first time; on Windows, SmartScreen → More info → Run anyway.
-3. The app installs the Claude CLI on first launch. Sign in from Settings → Models with your Claude account.
+3. Without an agent CLI on your computer, the app opens on Settings → Models: install one there and sign in with your account. Nothing is installed unasked.
 
 ### Linux server (from the first release)
 
@@ -155,7 +155,7 @@ flowchart LR
 ```
 
 - **Host**: one Bun process that owns the bots, their sessions, routines, waits and channels, and serves the web UI. It is the only part that holds secrets.
-- **Claude CLI**: every bot turn is a Claude Code session the host starts with an isolated environment (no settings, hooks or connectors of your own).
+- **Agent CLI**: every bot turn is a session of the bot's harness. A Claude Code session starts with an isolated environment (no settings, hooks or connectors of your own).
 - **Web and desktop**: the desktop app runs the host as a sidecar and shows the same web UI; it can also connect to a remote host.
 - **Channels**: Telegram delivers needs-you cards and routine results and routes your answers back ([ADR-0010](docs/adr/0010-channels-deliver-needs-you-items.md)).
 - **Relay**: passes an answer back to the program that asked, through a fixed program you configure ([docs](docs/relay.md)).
@@ -168,15 +168,15 @@ Tomte is built with AI coding agents. [AGENTS.md](AGENTS.md) is their entry poin
 
 Local-first, not offline-only. Everything Tomte stores (bots, memory, chats, routines, secrets) stays in its data root on your machine; there is no Tomte server, and Tomte itself sends no telemetry (the Claude CLI and Chrome make their own calls, see [privacy.md](docs/privacy.md)). Data leaves your machine only to:
 
-| To                              | What                                                       | When                                           |
-| ------------------------------- | ---------------------------------------------------------- | ---------------------------------------------- |
-| Anthropic                       | Your messages, the bot's files and tool results it reads   | Every bot turn (the Claude CLI)                |
-| Telegram                        | Needs-you cards, routine results, the bots' replies to you | Only after you link a Telegram bot             |
-| Integration providers           | Whatever the bot's tool call sends (e.g. Gmail, GitHub)    | Only for integrations you connect              |
-| Websites                        | Page requests                                              | When a browser bot browses                     |
-| GitHub                          | An update check                                            | Desktop app and server installs, every 6 hours |
-| npm and GitHub                  | The Claude CLI and the browser engine                      | When Tomte installs them                       |
-| A custom provider you configure | The same as Anthropic                                      | Only if you set one instead                    |
+| To                                                                                                                                                  | What                                                       | When                                           |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------- |
+| The bot's model provider: Anthropic, OpenAI (Codex), Google (Antigravity), or the one you connect to OpenCode (its free models: OpenCode Zen) or Pi | Your messages, the bot's files and tool results it reads   | Every bot turn (the agent CLI)                 |
+| Telegram                                                                                                                                            | Needs-you cards, routine results, the bots' replies to you | Only after you link a Telegram bot             |
+| Integration providers                                                                                                                               | Whatever the bot's tool call sends (e.g. Gmail, GitHub)    | Only for integrations you connect              |
+| Websites                                                                                                                                            | Page requests                                              | When a browser bot browses                     |
+| GitHub                                                                                                                                              | An update check                                            | Desktop app and server installs, every 6 hours |
+| npm and GitHub                                                                                                                                      | The Claude CLI and the browser engine                      | When Tomte installs them                       |
+| A custom provider you configure                                                                                                                     | The same as Anthropic                                      | Only if you set one instead                    |
 
 Every connection, the code that makes it and where each kind of data is stored on each platform: [docs/privacy.md](docs/privacy.md).
 
@@ -195,9 +195,9 @@ Read from each project's public repository on 2026-11-13 to 2026-11-16, not re-c
 
 Every answer, with links to the docs behind it, and a troubleshooting list: [docs/faq.md](docs/faq.md).
 
-**Is Tomte free?** Yes. The code is AGPL-3.0 and there is no paid tier. Bots run on your own Claude subscription.
+**Is Tomte free?** Yes. The code is AGPL-3.0 and there is no paid tier. Bots run on your own agent sign-in, such as a Claude or ChatGPT subscription.
 
-**Do I need an Anthropic API key?** No. Tomte uses the Claude CLI's sign-in (Pro or Max). An API key or a gateway works too, under Settings → Models.
+**Do I need an Anthropic API key?** No. Tomte uses the agent CLI's own sign-in (for Claude, Pro or Max). An API key or a gateway works too, under Settings → Models.
 
 **Is it an open source Grok Bot alternative?** Yes: bots that run routines, ask before risky actions and reach you on your phone, but on your machine, under an open source license, with their context, tool calls, permissions and memory in view instead of hidden.
 
@@ -205,7 +205,7 @@ Every answer, with links to the docs behind it, and a troubleshooting list: [doc
 
 **Does it work on Windows and Linux?** The host runs on macOS, Windows and Linux. Server (remote) mode is Linux only. The Windows and Linux desktop installers are built by CI but have not been run yet.
 
-**Can I use other models?** Yes. Each bot runs on Claude Code or on Google's Antigravity CLI (`agy`), with a model and effort from that harness, picked in the model chip. Other providers work through a custom Anthropic-compatible gateway; more harnesses are planned.
+**Can I use other models?** Yes, and Claude is not required. Each bot runs on one of five harnesses: Claude Code, Codex, Antigravity, OpenCode or Pi, with a model and effort from it, picked in the model chip. A server runs Claude Code only.
 
 **How is this different from Claude Code?** Claude Code is the engine each bot runs on. Tomte adds what a bot needs to work without you watching: schedules, a needs-you inbox, approvals that wait for you, a browser, phone delivery and a desktop app.
 

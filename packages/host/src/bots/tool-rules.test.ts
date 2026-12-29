@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { createToolRules, type HostDelegate } from "./session-kit.ts";
 
@@ -45,6 +48,57 @@ test("a skill's folder may be read without asking, but not written", async () =>
   expect(await at("Read", "/skills/triage/../other/SKILL.md")).toMatchObject({ allow: false });
   expect(await at("Write", "/skills/triage/SKILL.md")).toMatchObject({ allow: false });
   asked.length = 0;
+});
+
+test("a path is judged by the file it reaches: through a link, `~` or the workspace's own real folder", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rules-"));
+  try {
+    const cwd = join(dir, "work");
+    mkdirSync(join(cwd, "sub"), { recursive: true });
+    symlinkSync(dir, join(cwd, "out"));
+    symlinkSync(join(dir, "not-yet"), join(cwd, "dangling"));
+    symlinkSync(join(cwd, "sub"), join(cwd, "in"));
+    symlinkSync("loop", join(cwd, "loop"));
+    mkdirSync(join(dir, "far", "deep"), { recursive: true });
+    symlinkSync(join(dir, "far", "deep"), join(cwd, "deep"));
+    symlinkSync("deep/../new", join(cwd, "climbs"));
+    const rules = createToolRules({ cwd, roots: [cwd], delegate });
+    const at = async (name: string, file_path: string) =>
+      (await rules({ name, input: { file_path } })).allow;
+    for (const path of [
+      "out/x",
+      "out/new/x",
+      "dangling",
+      "climbs",
+      "deep/../new",
+      "loop",
+      "~/x",
+      "~root/x",
+    ])
+      for (const name of ["Read", "Write"])
+        expect([path, await at(name, path)]).toEqual([path, false]);
+    for (const path of ["sub/x", "in/new", join(realpathSync(cwd), "sub")])
+      expect([path, await at("Write", path)]).toEqual([path, true]);
+    expect((await rules({ name: "Write", input: {} })).allow).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    asked.length = 0;
+  }
+});
+
+test("a link into a folder the agent CLI runs things from asks too", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "rules-"));
+  try {
+    mkdirSync(join(cwd, ".agents"));
+    symlinkSync(".agents", join(cwd, "notes"));
+    const rules = createToolRules({ cwd, roots: [cwd], guarded: [".agents"], delegate });
+    expect(await rules({ name: "Write", input: { file_path: "notes/hooks.json" } })).toMatchObject({
+      allow: false,
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+    asked.length = 0;
+  }
 });
 
 test("a write into a folder the agent CLI runs things from asks, though it is in the workspace and writes are always allowed", async () => {

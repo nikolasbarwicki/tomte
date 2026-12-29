@@ -1,18 +1,24 @@
 // Smoke test for a compiled host binary on this machine (the build script's output, run for real):
 //   bun scripts/smoke-host.ts [dist/host/tomte-host-darwin-arm64]   (default: this machine's build output)
 // Copies the binary to a temporary directory outside the repo and runs it from there on a temporary data root and a
-// free port. Installs the managed Claude CLI with `install-cli` (first use) unless CLAUDE_PATH names one, starts the
-// host, pairs a device with the `pair` subcommand, creates a bot the way the UI does, checks the event stream, loads
+// free port, with a secrets key file of its own and none of the developer's CLI path variables. First starts the host where no agent CLI can be found, checks that it installs
+// nothing and refuses a bot, and installs the managed Claude CLI the way the Models page does (needs network). Then
+// starts the host on the fake Claude CLI (a stub), pairs a device with the `pair` subcommand, creates a bot the way the UI does, checks the event stream, loads
 // the UI from the embedded assets (every script and stylesheet index.html references, with the CSP), checks what the
 // client listener must refuse, stops the host with SIGTERM (on Windows, which has none, terminates it) and removes the temporary directory.
 // Never prints the pairing code or the device token. Exits non-zero on the first failed check.
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { parseArgs } from "node:util";
 
+import { ModelProviders } from "../packages/contract/src/api.ts";
+import { HARNESSES } from "../packages/host/src/harness/registry.ts";
+
 const STARTUP_TIMEOUT_MS = 30_000;
+const INSTALL_TIMEOUT_MS = 240_000;
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 const fail = (message: string): never => {
@@ -95,6 +101,116 @@ async function run(
   return { stdout, stderr, code };
 }
 
+/** Pairs a device through the `pair` subcommand and returns the headers its requests carry. */
+async function pairDevice(
+  binary: string,
+  flags: string[],
+  env: Record<string, string | undefined>,
+  cwd: string,
+  base: string,
+) {
+  const paired = await run(binary, ["pair", ...flags], env, cwd);
+  const code = paired.stdout.trim();
+  check(paired.code === 0 && code.length > 0, "`pair` printed a code (not shown)");
+  const exchange = () =>
+    fetch(`${base}/api/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: base },
+      body: JSON.stringify({ code, name: "smoke" }),
+    });
+  const exchanged = await exchange();
+  check(exchanged.status === 200, "the code pairs a device at POST /api/pair");
+  const { token } = (await exchanged.json()) as { token: string };
+  check((await exchange()).status !== 200, "the code works once");
+  return {
+    authorization: `Bearer ${token}`,
+    origin: base,
+    "content-type": "application/json",
+  };
+}
+
+const newBot = (base: string, headers: Record<string, string>) =>
+  fetch(`${base}/api/bots/new`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ name: "Smoke", purpose: "", shape: "ball", color: "ink" }),
+  });
+
+/** A host that finds no agent CLI: it starts, installs nothing, and installs Claude only when the Models page asks. */
+async function firstLaunch(
+  binary: string,
+  root: string,
+  hostEnv: Record<string, string | undefined>,
+): Promise<void> {
+  const flags = ["--data-root", join(root, "first")];
+  // Neither the developer's PATH nor their login shell's is searched.
+  const env = Object.fromEntries(
+    Object.entries(hostEnv).filter(([k]) => k.toUpperCase() !== "PATH"),
+  );
+  if (process.platform === "win32") env.PATH = `${process.env.SystemRoot}\\System32`;
+  else Object.assign(env, { PATH: "/usr/bin:/bin", SHELL: "/usr/bin/false" });
+  const marker = join(root, "first", "claude-cli", "current");
+  const port = await freePort();
+  const server = startHost(binary, [...flags, "--port", String(port)], env, root);
+  try {
+    const base = await clientUrl(server);
+    const headers = await pairDevice(binary, flags, env, root, base);
+    const claudeCard = async () => {
+      const res = await fetch(`${base}/api/providers`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ check: "none" }),
+      });
+      return (
+        ModelProviders.parse(await res.json()).providers.find((p) => p.id === "claude") ??
+        fail("no Claude card")
+      );
+    };
+    const missing = await claudeCard();
+    check(
+      missing.install.state === "missing" && missing.install.canInstall,
+      "Claude's card says it is not installed and offers the install",
+    );
+    check(!existsSync(marker), "the host installed nothing by itself");
+    check((await newBot(base, headers)).status === 409, "a new bot is refused");
+    const asked = await fetch(`${base}/api/providers/install`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ id: "claude" }),
+    });
+    check(asked.ok, "the page's install request is accepted");
+    const deadline = Date.now() + INSTALL_TIMEOUT_MS;
+    for (;;) {
+      const { install } = await claudeCard();
+      if (install.state === "installed") break;
+      if (install.state === "failed") fail(`the install failed: ${install.error}`);
+      if (Date.now() > deadline) fail("the install did not finish");
+      await Bun.sleep(500);
+    }
+    check(existsSync(marker), "the managed Claude CLI is in the data root");
+  } finally {
+    server.kill("SIGKILL");
+    await server.exited;
+  }
+}
+
+/** A CLAUDE_PATH that runs the fake Claude CLI, signed in. */
+async function fakeClaude(root: string): Promise<string> {
+  const windows = process.platform === "win32";
+  const wrapper = join(root, windows ? "claude.cmd" : "claude");
+  const script = join(import.meta.dir, "../packages/host/src/testing/fake-claude.ts");
+  const state = join(root, "fake-claude");
+  await mkdir(state);
+  await writeFile(
+    wrapper,
+    windows
+      ? `@"${process.execPath}" "${script}" "${state}" %*\r\n`
+      : `#!/bin/sh\nexec '${process.execPath}' '${script}' '${state}' "$@"\n`,
+    { mode: 0o755 },
+  );
+  return wrapper;
+}
+
 /** `<script src>` and `<link rel=stylesheet|modulepreload href>` targets of an HTML page. */
 function referencedAssets(html: string): string[] {
   const refs = new Set<string>();
@@ -159,21 +275,24 @@ async function main(): Promise<number> {
   await mkdir(join(root, "bin"));
   await copyFile(source, binary);
   await chmod(binary, 0o755);
-  const env: Record<string, string | undefined> = { ...process.env };
+  // No CLI of the developer's: a path variable would name a real, signed-in one.
+  const pathVars = new Set<string>(Object.values(HARNESSES).map((h) => h.cli.pathVar));
+  const env: Record<string, string | undefined> = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !pathVars.has(k.toUpperCase())),
+  );
+  // A secrets key file of its own: the keychain would ask about every rebuilt binary.
+  const keyFile = join(root, "secrets.key");
+  await writeFile(keyFile, randomBytes(32), { mode: 0o600 });
+  Object.assign(env, { TOMTE_SECRETS: "file", TOMTE_SECRETS_KEY_FILE: keyFile });
   const dataRoot = join(root, "data");
   const flags = ["--data-root", dataRoot];
   console.log(`binary copied to ${binary}; running from ${root}, not from the repo`);
   console.log(`temporary data root ${dataRoot}`);
 
   try {
-    console.log("a Claude CLI for the host");
-    if (env.CLAUDE_PATH) {
-      console.log(`  using CLAUDE_PATH=${env.CLAUDE_PATH} (no managed install)`);
-    } else {
-      const installed = await run(binary, ["install-cli", ...flags], env, root);
-      console.log(`  ${installed.stdout.trim()}`);
-      check(installed.code === 0, "`install-cli` installed the managed Claude CLI (first use)");
-    }
+    console.log("first launch with no agent CLI");
+    await firstLaunch(binary, root, env);
+    env.CLAUDE_PATH = await fakeClaude(root);
 
     const port = await freePort();
     const server = startHost(binary, [...flags, "--port", String(port)], env, root);
@@ -227,24 +346,7 @@ async function main(): Promise<number> {
       check((await fetch(`${base}/assets/nope.js`)).status === 404, "a missing asset answers 404");
 
       console.log("pairing, a bot and the event stream");
-      const paired = await run(binary, ["pair", ...flags], env, root);
-      const code = paired.stdout.trim();
-      check(paired.code === 0 && code.length > 0, "`pair` printed a code (not shown)");
-      const exchange = (body: object) =>
-        fetch(`${base}/api/pair`, {
-          method: "POST",
-          headers: { "content-type": "application/json", origin: base },
-          body: JSON.stringify(body),
-        });
-      const exchanged = await exchange({ code, name: "smoke" });
-      check(exchanged.status === 200, "the code pairs a device at POST /api/pair");
-      const { token } = (await exchanged.json()) as { token: string };
-      check((await exchange({ code, name: "again" })).status !== 200, "the code works once");
-      const auth = {
-        authorization: `Bearer ${token}`,
-        origin: base,
-        "content-type": "application/json",
-      };
+      const auth = await pairDevice(binary, flags, env, root, base);
       const info = (await (await fetch(`${base}/api/info`, { headers: auth })).json()) as {
         cli: string;
         browser: { status: string; source?: string };
@@ -252,11 +354,7 @@ async function main(): Promise<number> {
       console.log(
         `  info: cli=${info.cli.replace(root, "<tmp>")} browser=${info.browser.status}/${info.browser.source ?? "-"}`,
       );
-      const created = await fetch(`${base}/api/bots/new`, {
-        method: "POST",
-        headers: auth,
-        body: JSON.stringify({ name: "Smoke", purpose: "", shape: "ball", color: "ink" }),
-      });
+      const created = await newBot(base, auth);
       const bot = (await created.json()) as { id?: string; name?: string };
       check(created.status === 200 && bot.name === "Smoke", `a bot is created (${bot.id})`);
       check(

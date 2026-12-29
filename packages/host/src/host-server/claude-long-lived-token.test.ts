@@ -70,7 +70,7 @@ describe.each(["remote", "local"] as const)("a long-lived token in %s mode", (mo
     host.setSignedIn(false);
     expect((await claude()).status).toBe("disconnected");
     watcher = await watchEvents(host);
-    await host.until(() => watcher!.hostStatus()?.claude.state === "signed-out");
+    await host.until(() => watcher!.hostStatus()?.harnesses.claude.state === "signed-out");
 
     const res = await setToken();
     expect(res.status).toBe(200);
@@ -83,7 +83,7 @@ describe.each(["remote", "local"] as const)("a long-lived token in %s mode", (mo
     expect(provider.status).toBe("connected");
     expect(provider.longLivedToken).toBe(true);
     expect(provider.gateway).toBeNull();
-    await host.until(() => watcher!.hostStatus()?.claude.method === "long-lived-token");
+    await host.until(() => watcher!.hostStatus()?.harnesses.claude.method === "long-lived-token");
     expect(JSON.stringify(watcher.hostStatus())).not.toContain(TOKEN);
 
     const first = await launch("Ada");
@@ -145,20 +145,25 @@ describe.each(["remote", "local"] as const)("a long-lived token in %s mode", (mo
     const status = () => defined(watcher?.hostStatus(), "host status");
     await host.until(() => watcher?.hostStatus() !== undefined);
     expect((await setToken()).status).toBe(200);
-    await host.until(() => status().claude.method === "long-lived-token");
-    expect(status().claude.state).toBe("signed-in");
+    await host.until(() => status().harnesses.claude.method === "long-lived-token");
+    expect(status().harnesses.claude.state).toBe("ready");
 
     host.setInvalidToken(TOKEN);
     await launch("Ada");
-    await host.until(() => status().claude.reason === "token-rejected");
-    expect(status().claude).toMatchObject({ state: "signed-out", method: "long-lived-token" });
-    expect(status().problems).toEqual([{ kind: "claude-signed-out", reason: "token-rejected" }]);
+    await host.until(() => status().harnesses.claude.reason === "token-rejected");
+    expect(status().harnesses.claude).toMatchObject({
+      state: "signed-out",
+      method: "long-lived-token",
+    });
+    expect(status().problems).toEqual([
+      { kind: "harness-signed-out", harness: "claude", name: "Claude", reason: "token-rejected" },
+    ]);
     expect(JSON.stringify(status())).not.toContain(TOKEN);
 
     // The CLI's own `auth status` still reports signed in; asking it again does not undo the rejection.
     const provider = await claude();
     expect(provider).toMatchObject({ status: "disconnected", longLivedToken: true, account: null });
-    expect(status().claude.state).toBe("signed-out");
+    expect(status().harnesses.claude.state).toBe("signed-out");
     expect(host.secretNames()).toContain("claude-long-lived-token-rejected");
 
     // A restart with the same token starts out rejected, before any turn has failed.
@@ -166,13 +171,16 @@ describe.each(["remote", "local"] as const)("a long-lived token in %s mode", (mo
     watcher.stop();
     watcher = await watchEvents(host);
     await host.until(() => watcher?.hostStatus() !== undefined);
-    expect(status().claude).toMatchObject({ state: "signed-out", reason: "token-rejected" });
+    expect(status().harnesses.claude).toMatchObject({
+      state: "signed-out",
+      reason: "token-rejected",
+    });
     expect((await claude()).status).toBe("disconnected");
 
     // A new token ends it.
     expect(await (await setToken(OTHER)).json()).toEqual({ ok: true, status: "connected" });
-    await host.until(() => status().claude.state === "signed-in");
-    expect(status().claude.reason).toBeUndefined();
+    await host.until(() => status().harnesses.claude.state === "ready");
+    expect(status().harnesses.claude.reason).toBeUndefined();
     expect(status().problems).toEqual([]);
     expect(host.secretNames()).not.toContain("claude-long-lived-token-rejected");
     expect((await launch("Bea")).credential?.token).toBe(OTHER);
@@ -180,10 +188,10 @@ describe.each(["remote", "local"] as const)("a long-lived token in %s mode", (mo
     // Rejected again, then removed: the CLI's own sign-in is what is left.
     host.setInvalidToken(OTHER);
     await launch("Cy");
-    await host.until(() => status().claude.reason === "token-rejected");
+    await host.until(() => status().harnesses.claude.reason === "token-rejected");
     expect((await host.ui("/api/providers/claude/token/remove", {})).status).toBe(200);
-    await host.until(() => status().claude.state === "signed-in");
-    expect(status().claude.reason).toBeUndefined();
+    await host.until(() => status().harnesses.claude.state === "ready");
+    expect(status().harnesses.claude.reason).toBeUndefined();
     expect(host.secretNames()).not.toContain("claude-long-lived-token-rejected");
   });
 

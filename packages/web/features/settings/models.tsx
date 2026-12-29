@@ -1,7 +1,9 @@
 import { ArrowsClockwiseIcon } from "@phosphor-icons/react";
 import type { ModelProvider } from "@tomte/contract/api";
+import { harnessReady } from "@tomte/contract/host-status";
 import { startTransition, useCallback, useEffect, useRef, useState, useTransition } from "react";
 
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useHostStatus } from "@/host/hooks.ts";
@@ -47,7 +49,8 @@ export function Models() {
   }, []);
   const reload = useCallback(() => startTransition(() => load("unready")), [load]);
   // The host announces a sign-in or sign-out as it happens; the page asks again for the account that goes with it.
-  const claudeState = useHostStatus()?.claude.state;
+  const status = useHostStatus();
+  const claudeState = status?.harnesses.claude.state;
   useEffect(reload, [reload, claudeState]);
   const busy = providers?.some((p) => p.checking || p.install.state === "installing") ?? false;
   const loginPending = providers?.some((p) => p.login) ?? false;
@@ -60,6 +63,11 @@ export function Models() {
 
   return (
     <div className="flex flex-col gap-4">
+      {status && harnessReady(status) === false && (
+        <Alert role="status" data-no-harness>
+          Set up one of these to create a bot: install it, sign in, then press Refresh.
+        </Alert>
+      )}
       <div className="flex items-center gap-2">
         <p className="text-muted-foreground min-w-0 flex-1 text-xs">
           Claude's sign-in is checked every few minutes and whenever its credentials change; the

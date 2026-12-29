@@ -89,10 +89,8 @@ describe("two logins refreshing at once (fake CLI simulation)", () => {
 
   /** Two bots on one host: each has its own thread, as each has its own live CLI. */
   function bots(access: ClaudeAccess, env?: () => Promise<Record<string, string>>) {
-    const cli = fakeCli();
     return [1, 2].map((n) => {
       const thread = openClaudeThread({
-        cli,
         claude: access,
         cwd: dir,
         approveAll: true,

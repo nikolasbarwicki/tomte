@@ -36,7 +36,7 @@ interface Waiting {
 
 /** `done` runs after every sign-in that succeeded, whether by code or on its own. */
 export function createClaudeLogin(
-  cli: ResolvedCli,
+  cliNow: () => ResolvedCli,
   env: () => Env,
   done: () => unknown,
 ): ClaudeLogin {
@@ -48,6 +48,7 @@ export function createClaudeLogin(
 
   return {
     start() {
+      const cli = cliNow();
       kill(current);
       const child = spawn(cli.path, ["auth", "login"], {
         env: env() as NodeJS.ProcessEnv,

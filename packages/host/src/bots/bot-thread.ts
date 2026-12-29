@@ -2,7 +2,6 @@ import type {
   ClaudeAccess,
   HarnessDirectory,
   HostServersSource,
-  ResolvedCli,
   TurnEvent,
   TurnUsage,
 } from "../harness/index.ts";
@@ -15,11 +14,10 @@ export interface ThreadEnv {
   cwd: string;
   /** Where bots, their memory and the user memory live. */
   dataRoot: string;
-  cli: ResolvedCli;
   /** The environment and sign-in every Claude CLI child runs with. */
   claude: ClaudeAccess;
   /** Where the CLIs of the other harnesses are; asked whenever a session opens. */
-  harnesses: Pick<HarnessDirectory, "path">;
+  harnesses: Pick<HarnessDirectory, "path" | "recheck" | "state">;
   /** How long an MCP call may wait for the owner before what it asks is parked, on a harness that limits calls; the harness's own time when omitted. */
   parkAfterMs?: number | undefined;
   integrations: IntegrationsSource;

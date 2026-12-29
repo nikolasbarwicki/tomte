@@ -362,7 +362,6 @@ async function runCase(c: Case, n: number, env: Env): Promise<Outcome> {
   };
 
   front = new FrontSession({
-    cli: env.cli,
     claude: env.claude,
     cwd,
     sessionId,

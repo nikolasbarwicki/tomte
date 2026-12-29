@@ -16,6 +16,9 @@ export function hostNameOf(publicUrl: string): string {
   return hostname();
 }
 
+const episodeOf = (p: HostProblem) =>
+  p.kind === "harness-signed-out" ? `${p.kind}:${p.harness}` : p.kind;
+
 /**
  * Tells the owner's channels about a host problem once when it appears, not again while it lasts, and again if it clears and returns.
  * The episode lives in memory: it is derived from the status like the problem itself, so a restart that finds the problem still there
@@ -24,12 +27,12 @@ export function hostNameOf(publicUrl: string): string {
 export function createHostAlerts(o: { hostName: string; notify(notice: Notice): void }): {
   sync(status: HostStatus): void;
 } {
-  let active = new Set<HostProblem["kind"]>();
+  let active = new Set<string>();
   return {
     sync(status) {
-      const now = new Set(status.problems.map((p) => p.kind));
+      const now = new Set(status.problems.map(episodeOf));
       for (const problem of status.problems)
-        if (!active.has(problem.kind))
+        if (!active.has(episodeOf(problem)))
           o.notify({ kind: "host_problem", hostName: o.hostName, problem });
       active = now;
     },

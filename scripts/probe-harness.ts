@@ -185,7 +185,8 @@ await step("how long an MCP call may stay open", () =>
     }).send(
       "Call the ask_user tool of the MCP server named host once, with the question: Ready? Then reply with the answer you got, or with the error.",
       () => {
-        if (asked) gaveUp ||= Date.now();
+        // Text the model wrote before the call can still arrive just after it.
+        if (asked && Date.now() - asked > 5000) gaveUp ||= Date.now();
       },
     );
     const timer = setInterval(() => {

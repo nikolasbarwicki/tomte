@@ -3,23 +3,32 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { openAcpSession } from "./acp-session.ts";
 import { AcpClient, acpMcpServers } from "./acp.ts";
 import { RpcError } from "./json-rpc-child.ts";
 
 /**
  * An agent that answers `crash` by exiting with a reason on stderr, `refuse` with an error, and `ask` by sending the client the
- * request in its params and answering with what the client replied.
+ * request in its params and answering with what the client replied. It is version 2.0.0 and never leaves its mode `auto`.
  */
 const AGENT = `
 const lines = require("node:readline").createInterface({ input: process.stdin });
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
 let asked;
+// Whatever it is told, it stays in the mode that asks nothing.
+const MODE = [{ id: "mode", category: "mode", currentValue: "auto", options: [{ value: "auto", name: "Auto" }] }];
 lines.on("line", (line) => {
   const m = JSON.parse(line);
   if (m.method === "crash") {
     process.stderr.write("out of quota\\n", () => process.exit(3));
   } else if (m.method === "refuse") {
     send({ id: m.id, error: { code: -32000, message: "no such session" } });
+  } else if (m.method === "initialize") {
+    send({ id: m.id, result: { protocolVersion: 1, agentInfo: { name: "agent", version: "2.0.0" } } });
+  } else if (m.method === "session/new") {
+    send({ id: m.id, result: { sessionId: "s1", configOptions: MODE } });
+  } else if (m.method === "session/set_config_option") {
+    send({ id: m.id, result: { configOptions: MODE } });
   } else if (m.method === "ask") {
     asked = m.id;
     process.stdout.write("starting up, not JSON\\n");
@@ -41,7 +50,7 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function connect(path = process.execPath) {
+function connect(path = process.execPath, onlyVersion?: string) {
   const client = new AcpClient({
     name: "Agent",
     path,
@@ -49,6 +58,7 @@ function connect(path = process.execPath) {
     env: process.env,
     cwd: dir,
     log: () => {},
+    onlyVersion,
   });
   clients.push(client);
   return client;
@@ -68,6 +78,39 @@ const PERMISSION = {
 const chose = (optionId: string) => ({ outcome: { outcome: "selected", optionId } });
 
 describe("an ACP agent", () => {
+  test("of another version than the one it must be is refused", async () => {
+    await expect(connect(undefined, "1.0.0").initialize()).rejects.toThrow(
+      "Tomte only knows that 1.0.0 asks before every command",
+    );
+    expect(await connect(undefined, "2.0.0").initialize()).toEqual({});
+  });
+
+  test("that does not take the mode in which it asks gets no session", async () => {
+    const opened = openAcpSession(
+      {
+        name: "Agent",
+        args: () => [join(dir, "agent.cjs")],
+        env: () => process.env,
+        askMode: "default",
+        setup: () => ({ mcpServers: [] }),
+        canonicalTool: () => ({ name: "tool", input: {} }),
+      },
+      {
+        path: process.execPath,
+        home: dir,
+        cwd: dir,
+        resume: undefined,
+        model: "m",
+        effort: "low",
+        instructions: "",
+        servers: [],
+        env: {},
+      },
+      { emit() {}, log() {}, decide: async ({ input }) => ({ allow: true, input }) },
+    );
+    await expect(opened).rejects.toThrow("did not take the mode");
+  });
+
   test("that exits fails the pending request with its last words, and every later one", async () => {
     const client = connect();
     await expect(client.request("crash", {})).rejects.toThrow("Agent exited (3): out of quota");

@@ -18,7 +18,13 @@ const bot = (needsYou: number) => ({ needsYou }) as BotSummary;
 const status = (problems: HostStatus["problems"]): HostStatus => ({
   version: "0.1.0",
   mode: "remote",
-  claude: { state: problems.length > 0 ? "signed-out" : "signed-in", ignoredEnv: [], checkedAt: 1 },
+  harnesses: {
+    claude: { name: "Claude", state: problems.length > 0 ? "signed-out" : "ready" },
+    codex: { name: "Codex", state: "missing" },
+    antigravity: { name: "Antigravity", state: "missing" },
+    opencode: { name: "OpenCode", state: "missing" },
+    pi: { name: "Pi", state: "missing" },
+  },
   update: { status: "unmanaged", reason: "no helper" },
   autoUpdate: false,
   problems,
@@ -36,7 +42,7 @@ describe("host lines", () => {
           name: "my-vps",
           connection: "open",
           bots: [bot(0), bot(2)],
-          status: status([{ kind: "claude-signed-out" }]),
+          status: status([{ kind: "harness-signed-out", harness: "claude", name: "Claude" }]),
         },
       }),
     );
@@ -50,7 +56,7 @@ describe("host lines", () => {
     const stale: Omit<HostView, "connection"> = {
       name: "my-vps",
       bots: [bot(4)],
-      status: status([{ kind: "claude-signed-out" }]),
+      status: status([{ kind: "harness-signed-out", harness: "claude", name: "Claude" }]),
     };
     const text = (v: HostView | undefined, local: HostState = running) =>
       hostLines(profiles, local, views(v ? { p1: v } : {})).map(hostLineText);

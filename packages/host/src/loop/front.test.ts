@@ -66,8 +66,10 @@ function openFront({
     logLine: () => {},
   });
   session = new FrontSession({
-    cli: { path: host.cliPath, source: "CLAUDE_PATH", needsShell: false },
     claude: {
+      cli: () => ({ path: host.cliPath, source: "CLAUDE_PATH", needsShell: false }),
+      requireCli: () => ({ path: host.cliPath, source: "CLAUDE_PATH", needsShell: false }),
+      checked: async () => ({ state: "unknown", ignoredEnv: [], checkedAt: 0 }),
       spawnSpec: () => ({ env: {} }),
       startGate: (start) => start(),
       status: () => ({ state: "unknown", ignoredEnv: [], checkedAt: 0 }),

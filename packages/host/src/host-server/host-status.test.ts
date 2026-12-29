@@ -7,9 +7,14 @@ import { parseHostConfig } from "../platform/config.ts";
 import type { Upkeep } from "../upkeep/index.ts";
 import { createHostStatus } from "./host-status.ts";
 
-const claude = {
-  status: () => ({ state: "signed-out", ignoredEnv: [], checkedAt: 5 }),
-} as Pick<ClaudeAccess, "status"> as ClaudeAccess;
+const claudeAs = (state: "signed-in" | "signed-out", installed = true) =>
+  ({
+    status: () => ({ state, ignoredEnv: [], checkedAt: 5 }),
+    cli: () => (installed ? { path: "/claude", source: "PATH", needsShell: false } : undefined),
+  }) as Pick<ClaudeAccess, "status" | "cli"> as ClaudeAccess;
+const claude = claudeAs("signed-out");
+const harnesses = { state: () => "missing" as const };
+const used = () => new Set(["claude"] as const);
 
 const configOf = (...flags: string[]) =>
   parseHostConfig(["--data-root", "/data", ...flags], {}, { platform: "linux", home: "/home" })
@@ -31,42 +36,46 @@ test("the status is the sign-in and the update status as their owners report the
   const status = createHostStatus({
     config: configOf("--mode", "remote", "--secrets-key-file", "/k"),
     claude,
+    harnesses,
+    used,
     upkeep,
   }).current();
   expect(status.mode).toBe("remote");
-  expect(status.claude.state).toBe("signed-out");
+  expect(status.harnesses.claude.state).toBe("signed-out");
   expect(status.update).toEqual({ status: "unmanaged", reason: "no helper" });
 });
 
 test("the event is the status as the stream carries it, and parses as one", () => {
-  const status = createHostStatus({ config: configOf(), claude, upkeep });
+  const status = createHostStatus({ config: configOf(), claude, harnesses, used, upkeep });
   const event = HostStatusEvent.parse(status.event());
   expect(event.status).toEqual(status.current());
-  expect(event.status.claude.state).toBe("signed-out");
+  expect(event.status.harnesses.claude.state).toBe("signed-out");
 });
 
-test("a signed-out host reports the problem, a signed-in one none", () => {
-  const withState = (state: "signed-in" | "signed-out") =>
-    createHostStatus({
-      config: configOf(),
-      claude: { status: () => ({ state, ignoredEnv: [], checkedAt: 5 }) } as Pick<
-        ClaudeAccess,
-        "status"
-      > as ClaudeAccess,
-      upkeep,
-    }).current().problems;
-  expect(withState("signed-out")).toEqual([{ kind: "claude-signed-out" }]);
-  expect(withState("signed-in")).toEqual([]);
+test("a signed-out host reports the problem, a signed-in one or one without the CLI none", () => {
+  const problems = (claude: ClaudeAccess) =>
+    createHostStatus({ config: configOf(), claude, harnesses, used, upkeep }).current().problems;
+  expect(problems(claudeAs("signed-out"))).toEqual([
+    { kind: "harness-signed-out", harness: "claude", name: "Claude" },
+  ]);
+  expect(problems(claudeAs("signed-in"))).toEqual([]);
+  expect(problems(claudeAs("signed-out", false))).toEqual([]);
 });
 
 test("a failed update is a problem beside the sign-in, and the automatic setting is carried", () => {
   failed = true;
   auto = true;
   try {
-    const status = createHostStatus({ config: configOf(), claude, upkeep }).current();
+    const status = createHostStatus({
+      config: configOf(),
+      claude,
+      harnesses,
+      used,
+      upkeep,
+    }).current();
     expect(status.autoUpdate).toBe(true);
     expect(status.problems).toEqual([
-      { kind: "claude-signed-out" },
+      { kind: "harness-signed-out", harness: "claude", name: "Claude" },
       { kind: "update-failed", version: "0.2.0", rolledBackTo: "0.1.0" },
     ]);
   } finally {
@@ -76,7 +85,8 @@ test("a failed update is a problem beside the sign-in, and the automatic setting
 });
 
 test("a rollback offer is rollbackTo, a restore offer is restoreTo, and neither is reported otherwise", () => {
-  const current = () => createHostStatus({ config: configOf(), claude, upkeep }).current();
+  const current = () =>
+    createHostStatus({ config: configOf(), claude, harnesses, used, upkeep }).current();
   try {
     expect(current().rollbackTo).toBeUndefined();
     expect(current().restoreTo).toBeUndefined();

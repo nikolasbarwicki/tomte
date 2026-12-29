@@ -1,4 +1,4 @@
-// Shared harness of the browser smokes (smoke-answer-ui, smoke-needs-you-ui, smoke-blocked-ui, smoke-answers, smoke-loop-ui, smoke-scroll-ui, smoke-channels-ui).
+// Shared harness of the browser smokes (smoke-answer-ui, smoke-needs-you-ui, smoke-blocked-ui, smoke-answers, smoke-loop-ui, smoke-scroll-ui, smoke-channels-ui, smoke-harness-ui).
 // A smoke gets a fresh run directory under the OS temp folder, a web build in it (or the one named by SMOKE_WEB_DIST, which the
 // wrapper smoke-ui.ts builds once), the whole-host test harness (temporary data root, in-memory database and secrets, fake
 // Claude CLI), and headless Chrome in a fresh profile with the paired device's cookie. Nothing touches real app data, the
@@ -69,6 +69,8 @@ export interface SmokeOptions {
   env?: Record<string, string>;
   /** The host's timing overrides, the channel adapters it runs and where Telegram's API is (`startHandoffHost`'s fourth argument). */
   timing?: Parameters<typeof startHandoffHost>[3];
+  /** Which CLIs the host starts with (`startHandoffHost`'s sixth argument); Claude and the fake `agy` when omitted. */
+  clis?: Parameters<typeof startHandoffHost>[5];
 }
 
 interface Session {
@@ -123,6 +125,7 @@ export async function startSmoke(name: string, options: SmokeOptions = {}): Prom
       undefined,
       options.timing,
       options.env,
+      options.clis,
     );
     host = startedHost;
     const startedBrowser = await chromium.launch({ executablePath: CHROME, headless: true });

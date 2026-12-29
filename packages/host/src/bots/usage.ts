@@ -28,6 +28,10 @@ export class TurnError extends Error {
   }
 }
 
+/** A turn's failure in other words, still carrying what the turn used. */
+export const reworded = (e: Error, message: string): Error =>
+  e instanceof TurnError ? new TurnError(message, e.usage) : new Error(message);
+
 type MarkRow = {
   cost_usd: number;
   input_tokens: number;

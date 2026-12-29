@@ -89,7 +89,8 @@ export class JsonLinesChild {
     this.child.stdin.end();
     this.kill("SIGTERM");
     const timer = setTimeout(() => this.kill("SIGKILL"), STOP_MS).unref();
-    this.child.on("exit", () => clearTimeout(timer));
+    // Others of its group can outlive it.
+    if (!this.leadsGroup) this.child.on("exit", () => clearTimeout(timer));
   }
 
   private kill(signal: NodeJS.Signals) {
@@ -152,6 +153,7 @@ export class JsonRpcChild {
     private readonly on: {
       notified: (method: string, params: unknown) => void;
       asked: (method: string, params: unknown) => Promise<unknown> | undefined;
+      ended?: (e: Error) => void;
     },
   ) {
     this.child = new JsonLinesChild(launch, {
@@ -159,11 +161,12 @@ export class JsonRpcChild {
       ended: (e) => {
         for (const p of this.pending.values()) p.reject(e);
         this.pending.clear();
+        on.ended?.(e);
       },
     });
   }
 
-  request(method: string, params: unknown): Promise<unknown> {
+  request(method: string, params?: unknown): Promise<unknown> {
     if (this.child.ended) return Promise.reject(this.child.ended);
     const id = this.nextId++;
     const { promise, resolve, reject } = Promise.withResolvers<unknown>();
@@ -194,8 +197,15 @@ export class JsonRpcChild {
       this.pending.delete(id);
       if (error) p.reject(new RpcError(p.method, error.code, error.message, error.data));
       else p.resolve(result);
-    } else if (id === undefined) this.on.notified(method, params);
-    else void this.answer(id, method, params);
+    } else if (id === undefined) {
+      try {
+        this.on.notified(method, params);
+      } catch (e) {
+        // What it says can no longer be followed, and thrown here it would stop the host.
+        this.launch.log(`[${this.launch.name}] ${method} failed: ${(e as Error).message}`);
+        this.close();
+      }
+    } else void this.answer(id, method, params);
   }
 
   private async answer(id: number | string, method: string, params: unknown) {

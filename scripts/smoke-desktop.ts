@@ -7,7 +7,8 @@ import { join } from "node:path";
 // Launches the packaged `.app` binary (`bun run package:desktop` builds it) on a fresh temporary root that holds the
 // data root, the Electron user-data directory and the file-secrets key, with Chromium's mock keychain, so nothing
 // reaches the macOS keychain or a default folder. Three launches on that root:
-//   1. first launch with no CLAUDE_PATH and no `claude` on PATH, so the host installs the managed Claude CLI (needs network);
+//   1. first launch with no CLAUDE_PATH and no `claude` on PATH: the host starts, installs nothing and the window opens on
+//      the harness cards, whose Install button then installs the managed Claude CLI (needs network);
 //   2. a fake CLAUDE_PATH: signed-in UI, renderer isolation, navigation policy, the UI's OAuth connect against a loopback
 //      fixture, a running bot turn, then `kill -9` of the Electron main process;
 //   3. background (DESK-03): closing the window leaves the host running and a routine fires; the tray's state and menu
@@ -92,8 +93,10 @@ async function main(): Promise<void> {
   console.log(`app       ${appBundle}`);
 
   try {
-    // ---- 1. first launch, managed CLI install ------------------------------------------------------------------
-    console.log("\n[1] first launch on a fresh data root, managed Claude CLI install (network)");
+    // ---- 1. first launch without a CLI, then the card's install ----------------------------------------------------
+    console.log(
+      "\n[1] first launch on a fresh data root with no agent CLI (the install needs network)",
+    );
     const run1Started = Date.now();
     const first = await launch({ PATH: "/usr/bin:/bin" }, FIRST_LAUNCH_TIMEOUT_MS);
     info(
@@ -107,10 +110,18 @@ async function main(): Promise<void> {
       "the host has no controlling terminal and is a child of the app process",
     );
     const marker = join(dataRoot, "claude-cli/current");
+    await first.page.waitForURL(/\/settings\/models$/, { timeout: LAUNCH_TIMEOUT_MS });
+    await first.page.locator("[data-no-harness]").waitFor({ timeout: LAUNCH_TIMEOUT_MS });
+    check(true, "the window opened on the harness cards, which say what to do");
+    check(!existsSync(marker), "the host installed nothing by itself");
+    await first.page.getByRole("button", { name: "Install Claude" }).click();
+    await until("the managed Claude CLI the card installs", FIRST_LAUNCH_TIMEOUT_MS, () =>
+      existsSync(marker),
+    );
     const managed = existsSync(marker) ? readFileSync(marker, "utf8").trim() : "";
     check(
       managed !== "" && existsSync(managed),
-      `the host installed the managed Claude CLI into the data root (${managed.replace(root, "<root>")})`,
+      `the card's Install button installed the managed Claude CLI into the data root (${managed.replace(root, "<root>")})`,
     );
     const list1 = await devices(first.page);
     check(list1.status === 200, "fetch /api/devices/list in the page answers 200");

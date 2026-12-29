@@ -19,7 +19,6 @@ export function openFront(
   {
     cwd,
     dataRoot,
-    cli,
     claude,
     hostServers,
     botEnv,
@@ -71,7 +70,6 @@ export function openFront(
     logLine: opts.log,
   });
   front = new FrontSession({
-    cli,
     claude,
     cwd,
     sessionId,

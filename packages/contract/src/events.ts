@@ -276,10 +276,10 @@ export const ChatMode = z.enum(["standard", "background_tasks"]);
 export type ChatMode = z.infer<typeof ChatMode>;
 
 /**
- * The harnesses a bot can run on: the agent CLI the host drives through an adapter. `claude` is Claude Code; `antigravity` is
- * Google's Antigravity CLI (`agy`), driven over the Agent Client Protocol.
+ * The harnesses a bot can run on: the agent CLI the host drives. `claude` is Claude Code; `codex` is OpenAI's Codex, `antigravity`
+ * Google's Antigravity CLI (`agy`), and `opencode` and `pi` are the open-source agents of those names.
  */
-export const HarnessId = z.enum(["claude", "antigravity"]);
+export const HarnessId = z.enum(["claude", "codex", "antigravity", "opencode", "pi"]);
 export type HarnessId = z.infer<typeof HarnessId>;
 
 /** The models a Claude bot can run on, as the Claude CLI's aliases name them. */
@@ -290,7 +290,7 @@ export type ClaudeModel = z.infer<typeof ClaudeModel>;
 export const EffortLevel = z.enum(["low", "medium", "high", "xhigh", "max"]);
 export type EffortLevel = z.infer<typeof EffortLevel>;
 
-/** What a new bot runs on until the user picks otherwise. */
+/** What a `bot.json` without the field runs on. A new bot takes the harness the owner used last, with that catalog's defaults. */
 export const DEFAULT_HARNESS: HarnessId = "claude";
 export const DEFAULT_MODEL: ClaudeModel = "sonnet";
 export const DEFAULT_EFFORT: EffortLevel = "medium";

@@ -55,7 +55,7 @@ afterEach(async () => {
   rmSync(temp, { recursive: true, force: true });
 });
 
-const claudeOf = (w: EventsWatch) => w.hostStatus()?.claude;
+const claudeOf = (w: EventsWatch) => w.hostStatus()?.harnesses.claude;
 
 /** What the CLI does when it signs in or out: it rewrites its credentials file. */
 const credentialsChanged = () =>
@@ -71,9 +71,9 @@ describe.each(["remote", "local"] as const)("%s mode", (mode) => {
     const status = watcher.hostStatus()!;
     expect(status.mode).toBe(mode);
     expect(status.update.status).toBe("unmanaged");
-    expect(status.claude).toMatchObject({ state: "signed-in", method: "subscription" });
-    expect(status.claude.ignoredEnv).toEqual([]);
-    expect(status.claude.checkedAt).toBeGreaterThan(0);
+    expect(status.harnesses.claude).toMatchObject({ state: "ready", method: "subscription" });
+    expect(status.harnesses.claude.ignoredEnv).toEqual([]);
+    expect(status.harnesses.claude.checkedAt).toBeGreaterThan(0);
   });
 
   test("billing variables in the host's environment are named as ignored and never sign the CLI in", async () => {
@@ -92,13 +92,13 @@ describe.each(["remote", "local"] as const)("%s mode", (mode) => {
   test("a sign-out and a sign-in made outside the host reach the stream within one watch tick, and other files in the directory change nothing", async () => {
     const h = await start(mode);
     watcher = await watchEvents(h);
-    await h.until(() => claudeOf(watcher!)?.state === "signed-in");
+    await h.until(() => claudeOf(watcher!)?.state === "ready");
 
     h.setSignedIn(false);
     writeFileSync(join(configDir, "history.jsonl"), "a bot turn wrote this\n");
     // Nothing is awaited here by design: this is the longest a wrongly triggered check would need to show (debounce 200 ms plus a CLI run).
     await Bun.sleep(500);
-    expect(claudeOf(watcher)?.state).toBe("signed-in");
+    expect(claudeOf(watcher)?.state).toBe("ready");
 
     credentialsChanged();
     await h.until(() => claudeOf(watcher!)?.state === "signed-out", 3000);
@@ -106,25 +106,25 @@ describe.each(["remote", "local"] as const)("%s mode", (mode) => {
 
     h.setSignedIn(true);
     credentialsChanged();
-    await h.until(() => claudeOf(watcher!)?.state === "signed-in", 3000);
+    await h.until(() => claudeOf(watcher!)?.state === "ready", 3000);
     expect(claudeOf(watcher)?.method).toBe("subscription");
   });
 
   test("a sign-out the host cannot see on disk shows on the timer", async () => {
     const h = await start(mode, { claudeRecheckMs: 100 });
     watcher = await watchEvents(h);
-    await h.until(() => claudeOf(watcher!)?.state === "signed-in");
+    await h.until(() => claudeOf(watcher!)?.state === "ready");
 
     h.setSignedIn(false);
     await h.until(() => claudeOf(watcher!)?.state === "signed-out", 3000);
     h.setSignedIn(true);
-    await h.until(() => claudeOf(watcher!)?.state === "signed-in", 3000);
+    await h.until(() => claudeOf(watcher!)?.state === "ready", 3000);
   });
 
   test("a turn that fails because the sign-in is gone makes the host ask again, and still fails", async () => {
     const h = await start(mode);
     watcher = await watchEvents(h);
-    await h.until(() => claudeOf(watcher!)?.state === "signed-in");
+    await h.until(() => claudeOf(watcher!)?.state === "ready");
     const bot = h.createBot("Ada");
     expect((await h.ui("/api/open", { botId: bot })).status).toBe(200);
 
@@ -140,7 +140,7 @@ describe.each(["remote", "local"] as const)("%s mode", (mode) => {
   test("a turn that fails for another reason leaves the sign-in alone", async () => {
     const h = await start(mode);
     watcher = await watchEvents(h);
-    await h.until(() => claudeOf(watcher!)?.state === "signed-in");
+    await h.until(() => claudeOf(watcher!)?.state === "ready");
     const bot = h.createBot("Ada");
     expect((await h.ui("/api/open", { botId: bot })).status).toBe(200);
 
@@ -151,6 +151,6 @@ describe.each(["remote", "local"] as const)("%s mode", (mode) => {
     await h.until(() => watcher!.events().some((e) => e.type === "error"), 3000);
     // As above: a check a failed turn wrongly triggered would have answered within this.
     await Bun.sleep(300);
-    expect(claudeOf(watcher)?.state).toBe("signed-in");
+    expect(claudeOf(watcher)?.state).toBe("ready");
   });
 });

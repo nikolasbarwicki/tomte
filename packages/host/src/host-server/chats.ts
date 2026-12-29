@@ -33,7 +33,14 @@ import {
 } from "../bots/index.ts";
 import type { Events, ExternalRow } from "../events/index.ts";
 import type { Handoffs, Mention } from "../handoffs/index.ts";
-import type { HarnessDirectory, HostServersSource, TurnEvent } from "../harness/index.ts";
+import {
+  fixStep,
+  HARNESSES,
+  isAuthFailure,
+  type HarnessDirectory,
+  type HostServersSource,
+  type TurnEvent,
+} from "../harness/index.ts";
 import { openFront, type FrontSession, type LoopStore } from "../loop/index.ts";
 import { canonicalInput } from "../platform/canonical.ts";
 import { parkingDelegate, type Executor, type ParkingWaits } from "../routines/index.ts";
@@ -438,8 +445,12 @@ export function createChats(deps: ChatsDeps): Chats {
     front.send(text, synthetic).catch((e: Error) => frontFailed(chat, e));
   }
 
+  /** A background-tasks front's failure as its chat says it, with the step that fixes a lost sign-in. */
+  const frontError = (message: string) =>
+    isAuthFailure(message) ? `${message}. ${fixStep(HARNESSES.claude.name, "sign in")}` : message;
+
   function frontFailed(chat: Chat, e: Error) {
-    emit(chat, { type: "error", message: e.message });
+    emit(chat, { type: "error", message: frontError(e.message) });
     chat.frontText = "";
     setPresence(chat, restingPresence(chat));
     release(chat);
@@ -465,7 +476,10 @@ export function createChats(deps: ChatsDeps): Chats {
       }
     } else {
       const detail = "errors" in m ? m.errors.join("; ") : m.result;
-      emit(chat, { type: "error", message: `turn failed (${m.subtype}): ${detail}` });
+      emit(chat, {
+        type: "error",
+        message: frontError(`turn failed (${m.subtype}): ${detail}`),
+      });
     }
     setPresence(chat, restingPresence(chat));
     void afterFrontTurn(chat);

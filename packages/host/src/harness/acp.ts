@@ -1,6 +1,7 @@
 import type { HarnessModel } from "@tomte/contract/api";
 import { z } from "zod";
 
+import type { SessionSpec } from "./adapter.ts";
 import { INVALID_PARAMS, JsonRpcChild, RpcError, type ChildLaunch } from "./json-rpc-child.ts";
 import type { HostMcpServer } from "./mcp-gateway.ts";
 import type { ToolCall } from "./session.ts";
@@ -20,8 +21,9 @@ export type AcpToolCall = z.infer<typeof AcpToolCall>;
 /** The `session/update` notifications the host acts on; an agent sends more kinds, which it ignores. */
 export type AcpUpdate =
   | { sessionUpdate: "agent_message_chunk"; text: string; messageId: string | undefined }
-  | { sessionUpdate: "tool_call"; call: AcpToolCall }
-  | { sessionUpdate: "usage_update"; used: number; size: number };
+  | { sessionUpdate: "tool_call" | "tool_call_update"; call: AcpToolCall }
+  /** `cost` is the whole session's so far, in US dollars. */
+  | { sessionUpdate: "usage_update"; used: number; size: number; cost: number | undefined };
 
 /** The host's answer to an agent's permission request: allow once or reject once; it never grants a tool for the rest of the session. */
 export type AcpPermission = "allow" | "deny";
@@ -32,12 +34,37 @@ export interface AcpProfile {
   name: string;
   /** The launch arguments, given the harness's private configuration folder. */
   args(home: string): string[];
+  /** Removes what someone but Tomte left in the private folder that would change a session; called before each prompt too. */
+  tidy?(home: string): void;
+  /** The only version whose way of asking the adapter was written for; any other is refused. */
+  onlyVersion?: string;
   /** The environment the agent runs with, read whenever it starts. */
-  env(): Record<string, string | undefined>;
-  /** The `_meta` of `session/new` that appends the host's instructions to the agent's system prompt. */
-  sessionMeta(systemPromptAppend: string): Record<string, unknown>;
+  env(home: string): Record<string, string | undefined>;
+  /** The mode in which the agent asks before every command and tool call. */
+  askMode: string;
+  /** Set when a `tool_call` comes before its input, which the first update of it then holds. */
+  lateInput?: true;
+  /** Set when two processes that start at once on the same private home can break each other. */
+  startsAlone?: true;
+  /** Set when closing must also end the processes the agent started. */
+  ownsGroup?: true;
+  /** What one session needs: the host's instructions and MCP servers, in the way the agent takes them. */
+  setup(spec: SessionSpec): AcpSetup;
   /** A tool call under the name and input Tomte's rules decide on. */
-  canonicalTool(call: AcpToolCall): ToolCall;
+  canonicalTool(call: AcpToolCall, cwd: string): ToolCall;
+  /** The text as sent, for an agent that would take some messages for commands of its own. */
+  promptText?(text: string): string;
+}
+
+interface AcpSetup {
+  /** Added to the profile's environment. */
+  env?: Record<string, string>;
+  /** `session/new`'s `mcpServers`. */
+  mcpServers: unknown[];
+  /** `session/new`'s `_meta`. */
+  meta?: Record<string, unknown>;
+  /** Removes what the setup wrote, once the session is closed. */
+  dispose?: () => void;
 }
 
 const Choice = z.object({ value: z.string(), name: z.string() });
@@ -65,6 +92,7 @@ const Capabilities = z.object({
         .optional(),
     })
     .default({}),
+  agentInfo: z.object({ version: z.string() }).nullish().catch(undefined),
 });
 export type AcpCapabilities = z.infer<typeof Capabilities>["agentCapabilities"];
 
@@ -85,6 +113,7 @@ export const AcpPromptResult = z.object({
     .object({
       inputTokens: z.number(),
       outputTokens: z.number(),
+      totalTokens: z.number().nullish(),
       cachedReadTokens: z.number().nullish(),
       cachedWriteTokens: z.number().nullish(),
     })
@@ -99,7 +128,14 @@ const MessageChunk = z.object({
   content: z.object({ type: z.string(), text: z.string().optional() }),
   messageId: z.string().nullish(),
 });
-const UsageUpdate = z.object({ used: z.number(), size: z.number() });
+const UsageUpdate = z.object({
+  used: z.number(),
+  size: z.number(),
+  cost: z
+    .object({ amount: z.number(), currency: z.literal("USD") })
+    .optional()
+    .catch(undefined),
+});
 const PermissionRequest = z.object({
   sessionId: z.string(),
   toolCall: AcpToolCall,
@@ -108,6 +144,11 @@ const PermissionRequest = z.object({
 
 /** The `initialize` request every client sends first: protocol version 1, and no file system or terminal of the client's to offer. */
 const INITIALIZE = { protocolVersion: 1, clientCapabilities: {} };
+
+const ANSWER_TIMEOUT_MS = 60_000;
+
+/** `onlyVersion` as in the profile. */
+export type AcpLaunch = ChildLaunch & { onlyVersion?: string | undefined };
 
 /**
  * One ACP agent CLI. The agent's `session/update` notifications go to `onUpdate`, and its permission requests to `onPermission`. Any
@@ -119,7 +160,7 @@ export class AcpClient {
   private permission: (sessionId: string, call: AcpToolCall) => Promise<AcpPermission> = async () =>
     "deny";
 
-  constructor(private readonly launch: ChildLaunch) {
+  constructor(private readonly launch: AcpLaunch) {
     this.rpc = new JsonRpcChild(launch, {
       notified: (method, params) => {
         if (method === "session/update") this.notified(params);
@@ -130,11 +171,38 @@ export class AcpClient {
   }
 
   async initialize(): Promise<AcpCapabilities> {
-    return Capabilities.parse(await this.request("initialize", INITIALIZE)).agentCapabilities;
+    const { agentCapabilities, agentInfo } = Capabilities.parse(
+      await this.request("initialize", INITIALIZE),
+    );
+    const { name, path, onlyVersion } = this.launch;
+    if (onlyVersion !== undefined && agentInfo?.version !== onlyVersion)
+      throw new Error(
+        `${path} is ${name} ${agentInfo?.version ?? "of an unknown version"}, and Tomte only knows that ${onlyVersion} asks before every command. Install ${name} ${onlyVersion} from Settings.`,
+      );
+    return agentCapabilities;
   }
 
-  request(method: string, params: unknown): Promise<unknown> {
-    return this.rpc.request(method, params);
+  /** Asks for what the agent answers at once; it is stopped when it does not. */
+  async request(method: string, params: unknown): Promise<unknown> {
+    const { promise: late, reject } = Promise.withResolvers<never>();
+    const timer = setTimeout(() => {
+      reject(
+        new Error(
+          `${this.launch.name} did not answer ${method} within ${ANSWER_TIMEOUT_MS / 1000} s`,
+        ),
+      );
+      this.close();
+    }, ANSWER_TIMEOUT_MS);
+    try {
+      return await Promise.race([this.rpc.request(method, params), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Runs a turn, which may take as long as it likes. */
+  prompt(params: { sessionId: string; prompt: { type: "text"; text: string }[] }) {
+    return this.rpc.request("session/prompt", params);
   }
 
   onUpdate(listener: (sessionId: string, u: AcpUpdate) => void) {
@@ -166,14 +234,21 @@ export class AcpClient {
           });
         return;
       }
-      case "tool_call": {
+      case "tool_call":
+      case "tool_call_update": {
         const call = AcpToolCall.safeParse(update);
-        if (call.success) this.update(sessionId, { sessionUpdate: "tool_call", call: call.data });
+        if (call.success)
+          this.update(sessionId, { sessionUpdate: update.sessionUpdate, call: call.data });
         return;
       }
       case "usage_update": {
         const u = UsageUpdate.safeParse(update);
-        if (u.success) this.update(sessionId, { sessionUpdate: "usage_update", ...u.data });
+        if (u.success)
+          this.update(sessionId, {
+            sessionUpdate: "usage_update",
+            ...u.data,
+            cost: u.data.cost?.amount,
+          });
         return;
       }
     }
@@ -216,7 +291,7 @@ export const acpMcpServers = (servers: HostMcpServer[]) =>
  * reading its `thought_level` option each time. A model without one has no efforts.
  */
 export async function discoverCatalog(
-  launch: ChildLaunch,
+  launch: AcpLaunch,
   timeoutMs = DISCOVERY_TIMEOUT_MS,
 ): Promise<{ models: HarnessModel[]; defaultModel: string | null }> {
   const client = new AcpClient(launch);

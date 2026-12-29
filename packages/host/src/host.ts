@@ -100,7 +100,6 @@ async function phaseCreate(cwd: string, sessionId: string) {
   const { cli, claude } = preflight();
   banner(cli, sessionId);
   const t = openClaudeThread({
-    cli,
     claude,
     cwd,
     ...testBot(cwd, sessionId),
@@ -120,7 +119,6 @@ async function phaseResume(cwd: string, sessionId: string) {
   const { cli, claude } = preflight();
   banner(cli, sessionId);
   const t = openClaudeThread({
-    cli,
     claude,
     cwd,
     ...testBot(cwd, sessionId),
@@ -198,7 +196,6 @@ async function chat(botArg?: string) {
     (await hasSession(cwd, sessionsPath(config.dataRoot, bot.id), current));
   const open = (resume: boolean) =>
     openClaudeThread({
-      cli,
       claude,
       cwd,
       ...botContext(config.dataRoot, bot),

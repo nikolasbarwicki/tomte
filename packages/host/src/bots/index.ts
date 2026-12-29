@@ -61,7 +61,7 @@ export {
   type MemoryPaths,
 } from "./memory.ts";
 export { deleteActivity, getActivity, markSeen, recordMessage } from "./activity-store.ts";
-export { deleteOrigin, getOrigin, setOrigin } from "./origin-store.ts";
+export { deleteOrigin, getOrigin, ownerMessageTimes, setOrigin } from "./origin-store.ts";
 export { readBotOrder, writeBotOrder } from "./order-store.ts";
 export {
   allowTool,
@@ -173,7 +173,10 @@ export function listBots(dataRoot: string): Bot[] {
     .sort((a, b) => b.lastActive - a.lastActive);
 }
 
-/** The bot's id doubles as its first Claude Code session id. `memory` is the seed written to the bot's own memory file; blank writes nothing. */
+/**
+ * The bot's id doubles as its first Claude Code session id. `memory` is the seed written to the bot's own memory file; blank writes
+ * nothing. `on` is what the bot runs on; the CLI commands, which chat with Claude only, leave it out.
+ */
 export function createBot(
   dataRoot: string,
   name: string,
@@ -181,6 +184,11 @@ export function createBot(
   id: string = randomUUID(),
   avatar: BotAvatar = defaultAvatar(id),
   memory = "",
+  on: Pick<Bot, "harness" | "model" | "effort"> = {
+    harness: DEFAULT_HARNESS,
+    model: DEFAULT_MODEL,
+    effort: DEFAULT_EFFORT,
+  },
 ): Bot {
   const now = Date.now();
   const bot: Bot = {
@@ -193,9 +201,7 @@ export function createBot(
     sessions: [id],
     chatMode: "standard",
     chiefOfStaff: false,
-    harness: DEFAULT_HARNESS,
-    model: DEFAULT_MODEL,
-    effort: DEFAULT_EFFORT,
+    ...on,
     browser: { enabled: false, headed: false },
   };
   save(dataRoot, bot);

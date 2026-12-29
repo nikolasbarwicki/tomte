@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -470,11 +470,35 @@ describe("an Antigravity bot", () => {
 
   test("a bot that needs shell isolation fails its turn without launching the agent", async () => {
     const h = await start(REMOTE);
-    await antigravityBot(h);
+    // Remote mode offers no switch to it, so the bot is one a local host left in this data root.
+    const id = h.createBot("Ada");
+    const file = join(h.dataRoot, "bots", id, "bot.json");
+    writeFileSync(
+      file,
+      JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), harness: "antigravity" }),
+    );
+    expect((await h.ui("/api/open", { botId: id })).status).toBe(200);
+    page = await watchEvents(h, { chatOf: id });
     const launches = () => h.acpCalls().filter((c) => c.type === "launch").length;
     const before = launches();
     await send(h, "hello");
     expect(String(of("error").at(-1)?.message)).toContain("shell isolation");
     expect(launches()).toBe(before);
+  });
+
+  test("a tool it calls once its turn has ended is refused, a host tool too", async () => {
+    const h = await start();
+    await antigravityBot(h);
+    h.acpScript({
+      reply: "done",
+      afterMcp: { server: "host", tool: "remember", args: { scope: "bot", line: "late" } },
+    });
+
+    expect((await h.ui("/api/send", { text: "go" })).status).toBe(200);
+
+    await h.until(() => h.acpCalls().some((c) => c.type === "mcp"));
+    expect(JSON.stringify(h.acpCalls().find((c) => c.type === "mcp"))).toContain(
+      "no turn is running",
+    );
   });
 });

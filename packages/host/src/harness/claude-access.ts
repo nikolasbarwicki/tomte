@@ -13,6 +13,7 @@ import { hostCommand } from "../platform/launch.ts";
 import { createClaudeLogin, type ClaudeLogin } from "./claude-login.ts";
 import { readClaudeUsage } from "./claude-usage.ts";
 import { loginShellPath, type ResolvedCli } from "./cli.ts";
+import { fixStep } from "./fix-step.ts";
 import { CREDENTIAL_FD, handCredential, stdioFor, type SpawnSpec } from "./spawn.ts";
 
 /** The name and version the host reports to Claude Code and to the MCP servers it hosts. */
@@ -76,7 +77,9 @@ type RecheckReason =
   | "usage"
   | "require-sign-in"
   | "turn-auth-failure"
-  | "host-command";
+  | "host-command"
+  | "found"
+  | "installed";
 
 /** The checks asked because the sign-in or what it is read with just changed: one already running began too early to answer them. */
 const CHANGES_THE_ANSWER: ReadonlySet<RecheckReason> = new Set([
@@ -85,9 +88,10 @@ const CHANGES_THE_ANSWER: ReadonlySet<RecheckReason> = new Set([
   "long-lived-token",
   "watch",
   "turn-auth-failure",
+  "installed",
 ]);
 
-/** A bot or routine run started while the Claude CLI is signed out. */
+/** A bot or routine run started while the Claude CLI is missing or signed out. */
 class SignedOut extends Error {}
 
 /** What the host keeps to know a token was rejected, never the token. */
@@ -133,6 +137,12 @@ export function remoteLoginCommand(config: HostConfig): string {
 
 /** Every Claude CLI child the host starts. */
 export interface ClaudeAccess {
+  /** The Claude CLI there is now; looked for on every call, so one installed while the host runs is found. */
+  cli(): ResolvedCli | undefined;
+  /** `cli()`, else throws saying how to get one. */
+  requireCli(): ResolvedCli;
+  /** `status()` once the CLI that is there now has been asked, so it waits for the first answer. */
+  checked(): Promise<ClaudeStatus>;
   /** What a CLI child is started with: the host's environment in local mode, an allowlist in remote mode; never a `BILLING_ENV` variable of the host's, with claude.ai connectors off. The long-lived token or the custom provider's token is the `credential`, on a descriptor the environment names, never in the environment. */
   spawnSpec(): SpawnSpec;
   /** What the host knows of the sign-in now: `unknown` until a check has answered, and a later `unknown` answer never replaces a known state. A long-lived token that a CLI turn failed to authenticate with makes it `signed-out` with reason `token-rejected` until the token is replaced or removed; `auth status` cannot undo that. */
@@ -149,7 +159,7 @@ export interface ClaudeAccess {
   start(): void;
   /** The subscription's plan usage (session and weekly limits) as the CLI reports it now; unavailable without a sign-in or with a custom provider. One check at a time; rejects when the CLI cannot answer. */
   usage(): Promise<ClaudeUsage>;
-  /** Remote mode only: resolves when a run may start, and rejects with `SignedOut` naming the sign-in command. A signed-out state is re-checked once first, so a sign-in made while the host runs is picked up. */
+  /** Resolves when a run may start. Rejects without a CLI, and in remote mode while signed out, naming the step that fixes it. A signed-out state is re-checked once first, so a sign-in made while the host runs is picked up. */
   requireSignIn(): Promise<void>;
   /** The custom provider the CLI uses instead of the sign-in, without its token. */
   gateway(): Omit<ClaudeGateway, "token"> | undefined;
@@ -186,7 +196,7 @@ function run(cli: ResolvedCli, args: string[], spec: SpawnSpec): Promise<string 
 /** The Claude CLI's environment and sign-in for this host. */
 export function createClaudeAccess(
   config: HostConfig,
-  cli: ResolvedCli,
+  source: ResolvedCli | (() => ResolvedCli | undefined),
   o: {
     recheckMs?: number;
     startHoldMs?: number;
@@ -194,6 +204,14 @@ export function createClaudeAccess(
     onTokenRejected?: (digest: string) => void;
   } = {},
 ): ClaudeAccess {
+  const find = typeof source === "function" ? source : () => source;
+  const requireCli = (): ResolvedCli => {
+    const cli = find();
+    if (cli) return cli;
+    throw new SignedOut(
+      `Claude Code is not installed on this host. ${fixStep("Claude", "install it")}`,
+    );
+  };
   let gateway: ClaudeGateway | undefined;
   let longLivedToken: string | undefined;
   /** Whether a CLI turn refused `longLivedToken`; kept in memory and, through `onTokenRejected`, as a digest of the token. */
@@ -212,7 +230,7 @@ export function createClaudeAccess(
     child.PATH = loginShellPath();
     child.CLAUDE_AGENT_SDK_CLIENT_APP = `${APP}/${VERSION}`;
     child.ENABLE_CLAUDEAI_MCP_SERVERS = "false";
-    if (cli.source === "managed") child.DISABLE_AUTOUPDATER = "1";
+    if (find()?.source === "managed") child.DISABLE_AUTOUPDATER = "1";
     else delete child.DISABLE_AUTOUPDATER;
     return child;
   };
@@ -257,6 +275,9 @@ export function createClaudeAccess(
 
   let current: ClaudeReport = { state: "unknown", account: null, cliVersion: null };
   let lastChecked = 0;
+  /** The CLI `current` was read from. */
+  let probed: string | undefined;
+  let closed = false;
   let running: Promise<ClaudeStatus> | undefined;
   const listeners = new Set<(status: ClaudeStatus) => void>();
 
@@ -269,22 +290,26 @@ export function createClaudeAccess(
         : current.state === "signed-in" && current.account?.method === "claude.ai"
           ? "subscription"
           : undefined;
+    // What was read from another CLI, or from none, says nothing of the one that appeared since.
+    const path = find()?.path;
+    const stale = lastChecked > 0 && path !== undefined && path !== probed;
+    if (stale && !closed) void recheck("found");
     return {
-      state: rejected ? "signed-out" : current.state,
+      state: rejected ? "signed-out" : stale ? "unknown" : current.state,
       ...(method && { method }),
       ignoredEnv: [...ignoredEnv],
-      checkedAt: lastChecked,
+      checkedAt: stale ? 0 : lastChecked,
       ...(rejected && { reason: "token-rejected" as const }),
     };
   };
 
-  let announced = "unknown/";
+  let announced: string | undefined;
   const announce = (reason: RecheckReason) => {
     const s = status();
-    const key = `${s.state}/${s.method ?? ""}`;
+    const key = `${find() ? s.state : "missing"}/${s.method ?? ""}/${s.checkedAt > 0}`;
     if (key === announced) return;
     // The first answer is not news; a sign-in that came or went is.
-    if (!announced.startsWith("unknown/"))
+    if (announced !== undefined && !announced.startsWith("unknown/"))
       console.error(`[claude] sign-in is ${s.state} (${reason})`);
     announced = key;
     for (const l of listeners) {
@@ -296,11 +321,13 @@ export function createClaudeAccess(
     }
   };
 
-  const probe = async (): Promise<ClaudeReport> => {
+  const probe = async (cli: ResolvedCli | undefined): Promise<ClaudeReport> => {
+    if (!cli) return { state: "unknown", account: null, cliVersion: null };
     const spec = spawnSpec();
     const [out, version] = await Promise.all([
       run(cli, ["auth", "status"], spec),
-      current.cliVersion ?? run(cli, ["--version"], { env: baseEnv() }),
+      (cli.path === probed ? current.cliVersion : null) ??
+        run(cli, ["--version"], { env: baseEnv() }),
     ]);
     const cliVersion = version?.trim().split(/\s+/)[0] || null;
     try {
@@ -324,10 +351,13 @@ export function createClaudeAccess(
 
   /** Bumped when something the answer depends on changed, so a check already running (which began before it) is not taken for an answer. */
   let world = 0;
-  const probeFresh = async (): Promise<ClaudeReport> => {
+  const probeFresh = async (): Promise<{ report: ClaudeReport; path: string | undefined }> => {
     for (;;) {
       const seen = world;
-      const r = await startGate(probe);
+      const r = await startGate(async () => {
+        const cli = find();
+        return { report: await probe(cli), path: cli?.path };
+      });
       if (seen === world) return r;
     }
   };
@@ -344,10 +374,11 @@ export function createClaudeAccess(
     if (reason === "turn-auth-failure") rejectToken();
     if (CHANGES_THE_ANSWER.has(reason)) world++;
     return (running ??= probeFresh()
-      .then((r) => {
-        // A check that could not run says nothing about a sign-in the host already knows.
-        if (r.state !== "unknown" || current.state === "unknown") {
-          current = r;
+      .then(({ report, path }) => {
+        // A check that could not run says nothing about a sign-in the host already knows, of the same CLI.
+        if (report.state !== "unknown" || current.state === "unknown" || path !== probed) {
+          current = report;
+          probed = path;
           lastChecked = Date.now();
         }
         announce(reason);
@@ -356,7 +387,7 @@ export function createClaudeAccess(
       .finally(() => (running = undefined)));
   };
 
-  const login = createClaudeLogin(cli, baseEnv, () => recheck("login"));
+  const login = createClaudeLogin(requireCli, baseEnv, () => recheck("login"));
 
   let watcher: FSWatcher | undefined;
   let settle: ReturnType<typeof setTimeout> | undefined;
@@ -390,12 +421,16 @@ export function createClaudeAccess(
     if (gateway || longLivedToken !== undefined || (await recheck("usage")).state !== "signed-in")
       return { available: false, windows: [], checkedAt };
     return {
-      ...(await readClaudeUsage(cli, baseEnv(), config.dataRoot, startGate)),
+      ...(await readClaudeUsage(requireCli(), baseEnv(), config.dataRoot, startGate)),
       checkedAt,
     };
   };
 
   return {
+    cli: find,
+    requireCli,
+    checked: () =>
+      lastChecked > 0 && find()?.path === probed ? Promise.resolve(status()) : recheck("found"),
     spawnSpec,
     startGate,
     status,
@@ -403,8 +438,12 @@ export function createClaudeAccess(
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-    report: () =>
-      tokenRejected && !gateway ? { ...current, state: "signed-out", account: null } : current,
+    report: () => {
+      if (!find()) return { state: "unknown", account: null, cliVersion: null };
+      return tokenRejected && !gateway
+        ? { ...current, state: "signed-out", account: null }
+        : current;
+    },
     recheck,
     start() {
       void recheck("startup");
@@ -417,6 +456,7 @@ export function createClaudeAccess(
     },
     usage: () => (usageRunning ??= readUsage().finally(() => (usageRunning = undefined))),
     async requireSignIn() {
+      requireCli();
       if (config.mode !== "remote") return;
       if (tokenRejected && !gateway) {
         throw new SignedOut(
@@ -446,6 +486,7 @@ export function createClaudeAccess(
     },
     login,
     close() {
+      closed = true;
       clearInterval(timer);
       timer = undefined;
       clearTimeout(settle);

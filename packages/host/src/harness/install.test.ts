@@ -15,10 +15,10 @@ import { join } from "node:path";
 import type { HarnessAdapter, HarnessProbe } from "./adapter.ts";
 import { antigravity } from "./antigravity.ts";
 import type { ClaudeAccess } from "./claude-access.ts";
-import { claude } from "./claude.ts";
 import { resolveCli } from "./cli.ts";
 import { createHarnessDirectory, type HarnessDirectory } from "./directory.ts";
 import { cliRoot, installCli, managedBinary, type CliSource } from "./install.ts";
+import { HARNESSES } from "./registry.ts";
 
 const BINARY = "tomte-fake-cli";
 
@@ -176,11 +176,10 @@ describe.skipIf(process.platform === "win32")("an adapter's CLI in the directory
   const directory = (source: CliSource | undefined, fetch?: typeof globalThis.fetch) =>
     createHarnessDirectory({
       claude: {} as ClaudeAccess,
-      cli: { path: "claude", source: "PATH", needsShell: false },
       dataRoot: data,
       paths: undefined,
       log: () => {},
-      harnesses: { claude, antigravity: fake(source) },
+      harnesses: { ...HARNESSES, antigravity: fake(source) },
       ...(fetch && { fetch }),
     });
   /** The card once nothing is being checked or installed. */

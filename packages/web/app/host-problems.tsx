@@ -9,15 +9,15 @@ import { cn } from "@/lib/utils";
 /** What each problem says and the one click that fixes it. */
 function describe(problem: HostProblem) {
   switch (problem.kind) {
-    case "claude-signed-out":
+    case "harness-signed-out":
       return problem.reason === "token-rejected"
         ? ({
-            text: "Claude rejected the long-lived token on this host, so no bot can run.",
+            text: `${problem.name} rejected the long-lived token on this host, so its bots cannot run.`,
             action: "Replace token",
             to: "models",
           } as const)
         : ({
-            text: "Claude is signed out on this host, so no bot can run.",
+            text: `${problem.name} is signed out on this host, so its bots cannot run.`,
             action: "Sign in",
             to: "models",
           } as const);
@@ -41,7 +41,7 @@ export function HostProblems({ problems }: { problems: readonly HostProblem[] })
         const { text, action, to } = describe(problem);
         return (
           <Alert
-            key={problem.kind}
+            key={problem.kind === "harness-signed-out" ? problem.harness : problem.kind}
             variant="destructive"
             data-host-problem={problem.kind}
             className="bg-destructive/5 flex items-center gap-2"

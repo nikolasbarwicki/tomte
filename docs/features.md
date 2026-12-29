@@ -24,8 +24,8 @@ The single source of truth for the README's feature table; change both together.
 | Windows and Linux desktop installers                                               | Beta    | Built by CI, never run yet                                                                                                                           |
 | Signed and notarized macOS and Windows builds                                      | Planned | Code exists, never run against real certificates                                                                                                     |
 | Webhook triggers for routines                                                      | Planned |                                                                                                                                                      |
-| Antigravity harness (Google's `agy`): a per-bot harness, model and effort          | Beta    | Local mode only; background tasks, Gmail replies and forwards, and sending a saved draft need Claude ([ADR-0016](adr/0016-harness-adapter-layer.md)) |
-| More harnesses (Codex, OpenCode) and a fallback on a rate limit                    | Planned |                                                                                                                                                      |
+| Other harnesses per bot: Codex, Antigravity (`agy`), OpenCode, Pi                  | Beta    | Local mode only; background tasks, Gmail replies and forwards, and sending a saved draft need Claude ([ADR-0016](adr/0016-harness-adapter-layer.md)) |
+| A fallback to another harness on a rate limit                                      | Planned |                                                                                                                                                      |
 
 ## Unverified
 

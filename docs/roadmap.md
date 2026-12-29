@@ -21,7 +21,7 @@ Dates are intentionally absent: Tomte has one maintainer.
 
 ## Later
 
-- **More harnesses** (Codex, OpenCode) on the harness adapter layer ([ADR-0016](adr/0016-harness-adapter-layer.md)), and a fallback to another harness on a rate limit.
+- **A fallback to another harness** on a rate limit. Codex, Antigravity, OpenCode and Pi are supported beside Claude Code through the harness adapter layer ([ADR-0016](adr/0016-harness-adapter-layer.md)).
 - **Bots exposed to other agents** over A2A or MCP; handoffs are already shaped like it.
 - **Bot-authored skills.**
 - **More channels** (Web Push, Slack, WhatsApp). The channel interface is transport-neutral ([ADR-0010](adr/0010-channels-deliver-needs-you-items.md)).

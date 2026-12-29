@@ -12,6 +12,7 @@ import {
   harnessHome,
   hostEndpoint,
   inProcess,
+  fixStep,
   looksSignedOut,
   openMcpGateway,
   type HarnessAdapter,
@@ -29,7 +30,7 @@ import {
   type ThreadHost,
 } from "./harness-thread.ts";
 import { readSessionLog, sessionLogFile, type SessionRecord } from "./session-log.ts";
-import type { UsageMeter } from "./usage.ts";
+import { reworded, type UsageMeter } from "./usage.ts";
 
 export interface BotThreadOptions extends SessionOptions {
   /** The bot's sessions folder, where a harness that keeps no history of its own logs each session. */
@@ -102,13 +103,19 @@ function sessionGateway(
 }
 
 /** A session together with its gateway: a decision no call used ends with its turn. */
-const behindGateway = (session: HarnessSession, gateway: McpGateway): HarnessSession => ({
+const behindGateway = (
+  session: HarnessSession,
+  gateway: McpGateway,
+  turn: { runs: boolean },
+): HarnessSession => ({
   nativeId: session.nativeId,
   resumed: session.resumed,
   prompt: async (text) => {
+    turn.runs = true;
     try {
       return await session.prompt(text);
     } finally {
+      turn.runs = false;
       gateway.forget();
     }
   },
@@ -123,11 +130,20 @@ const behindGateway = (session: HarnessSession, gateway: McpGateway): HarnessSes
 /** A harness behind an adapter; `path` is where its CLI is, undefined while it is not installed. */
 export const adapterBinding = (
   adapter: HarnessAdapter,
-  o: { cwd: string; home: string; path: () => string | undefined },
+  o: {
+    cwd: string;
+    home: string;
+    path: () => string | undefined;
+    /** Asks the harness again, after a turn that reads as a lost sign-in. */
+    recheck?: () => void;
+    /** Told of every turn that went through, which a harness known as signed out contradicts. */
+    succeeded?: () => void;
+  },
 ): HarnessBinding => {
   const installed = () => {
     const path = o.path();
-    if (!path) throw new Error(`${adapter.name} is not installed. ${adapter.connect}`);
+    if (!path)
+      throw new Error(`${adapter.name} is not installed. ${fixStep(adapter.name, "install it")}`);
     return path;
   };
   return {
@@ -137,7 +153,13 @@ export const adapterBinding = (
     takesIntegrations: false,
     ready: async () => void installed(),
     async open(opening, host) {
-      const gateway = await sessionGateway(opening, host);
+      const turn = { runs: false };
+      const gateway = await sessionGateway(opening, {
+        ...host,
+        // A CLI that goes on by itself between turns, as OpenCode does, would act where nobody sees it.
+        decide: async (call) =>
+          turn.runs ? host.decide(call) : { allow: false, message: "no turn is running" },
+      });
       try {
         const { resume, model, effort, instructions, env } = opening;
         const session = await adapter.open(
@@ -162,16 +184,18 @@ export const adapterBinding = (
             },
           },
         );
-        return behindGateway(session, gateway);
+        return behindGateway(session, gateway, turn);
       } catch (e) {
         gateway.close();
         throw e;
       }
     },
-    failed: (e) =>
-      looksSignedOut(e.message) && !e.message.includes(adapter.connect)
-        ? new Error(`${e.message}. ${adapter.connect}`)
-        : e,
+    failed(e) {
+      if (!looksSignedOut(e.message)) return e;
+      o.recheck?.();
+      return reworded(e, `${e.message}. ${fixStep(adapter.name, "sign in")}`);
+    },
+    ...(o.succeeded && { succeeded: o.succeeded }),
   };
 };
 
@@ -182,13 +206,17 @@ export const openHarnessThread = (
   o: BotThreadOptions,
 ): BotThread =>
   harness === "claude"
-    ? openClaudeThread({ ...o, cli: env.cli, claude: env.claude })
+    ? openClaudeThread({ ...o, claude: env.claude })
     : new HarnessThread({
         ...o,
         harness: adapterBinding(HARNESSES[harness], {
           cwd: o.cwd,
           home: harnessHome(env.dataRoot, harness),
           path: () => env.harnesses.path(harness),
+          recheck: () => env.harnesses.recheck(harness),
+          succeeded: () => {
+            if (env.harnesses.state(harness) === "signed-out") env.harnesses.recheck(harness);
+          },
         }),
         logFile: sessionLogFile(o.sessionsDir, o.sessionId),
         parkAfterMs: env.parkAfterMs,

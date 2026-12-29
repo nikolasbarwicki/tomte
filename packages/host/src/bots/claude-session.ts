@@ -9,12 +9,12 @@ import { EffortLevel } from "@tomte/contract/events";
 import {
   HARNESSES,
   claudeHarness,
+  fixStep,
   isAuthFailure,
   spawnOptions,
   type CallDecision,
   type ClaudeAccess,
   type HarnessSession,
-  type ResolvedCli,
   type SessionHost,
   type TurnEnd,
   type TurnEvent,
@@ -22,10 +22,9 @@ import {
 import type { IntegrationsSource } from "../integrations/index.ts";
 import type { HarnessBinding, SessionOpening } from "./harness-thread.ts";
 import { Inbox } from "./session-kit.ts";
-import type { UsageMeter } from "./usage.ts";
+import { type UsageMeter, reworded } from "./usage.ts";
 
 export interface ClaudeSessionOptions {
-  cli: ResolvedCli;
   claude: ClaudeAccess;
   cwd: string;
   additionalDirectories?: string[] | undefined;
@@ -50,8 +49,9 @@ export const claudeBinding = (o: ClaudeSessionOptions): HarnessBinding => ({
   ready: () => o.claude.requireSignIn(),
   open: (opening, host) => openClaudeSession(o, opening, host),
   failed(e) {
-    if (isAuthFailure(e)) void o.claude.recheck("turn-auth-failure");
-    return e;
+    if (!isAuthFailure(e)) return e;
+    void o.claude.recheck("turn-auth-failure");
+    return reworded(e, `${e.message}. ${fixStep(HARNESSES.claude.name, "sign in")}`);
   },
 });
 
@@ -73,11 +73,12 @@ async function openClaudeSession(
     const q = await o.claude.startGate(async () => {
       // Taken inside the gate, so the credential handed over is the one set when this start begins.
       const spec = o.claude.spawnSpec();
+      const cli = o.claude.requireCli();
       const started = query({
         prompt: inbox,
         options: {
-          pathToClaudeCodeExecutable: o.cli.path,
-          ...spawnOptions(o.cli, spec, (d) => host.log(`[cli stderr] ${d.trimEnd()}`)),
+          pathToClaudeCodeExecutable: cli.path,
+          ...spawnOptions(cli, spec, (d) => host.log(`[cli stderr] ${d.trimEnd()}`)),
           cwd: o.cwd,
           ...(o.additionalDirectories !== undefined && {
             additionalDirectories: o.additionalDirectories,

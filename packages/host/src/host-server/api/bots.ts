@@ -17,6 +17,7 @@ import {
   writeBotOrder,
 } from "../../bots/index.ts";
 import { json } from "../http.ts";
+import { NoHarness } from "../new-bot.ts";
 import type { ApiContext, ApiRoutes } from "./context.ts";
 
 const BotId = z.object({ botId: z.string() });
@@ -36,7 +37,8 @@ const AllowanceRemoval = BotId.extend({ tool: z.string().min(1) });
 export function botRoutes({
   cwd,
   dataRoot,
-  cli,
+  claude,
+  newBotSettings,
   db,
   chats,
   browser,
@@ -57,14 +59,16 @@ export function botRoutes({
     return json(res, { ok: true });
   };
   return {
-    "/api/info": async ({ res }) =>
+    "/api/info": async ({ res }) => {
+      const cli = claude.cli();
       json(res, {
         cwd,
-        cli: `${cli.path} (${cli.source})`,
+        cli: cli ? `${cli.path} (${cli.source})` : "not installed",
         browser: browser.status(),
         pauseAfterAbsenceDays,
         maxUploadBytes: config.maxUploadBytes,
-      }),
+      });
+    },
     "/api/seen": async ({ res, parse }) => {
       const bot = getBot(dataRoot, parse(BotId).botId);
       if (!bot) return json(res, { error: "no such bot" }, 404);
@@ -74,7 +78,12 @@ export function botRoutes({
     },
     "/api/bots/new": async ({ res, parse }) => {
       const { name, purpose, chiefOfStaff, shape, color } = parse(NewBot);
-      const created = createBot(dataRoot, name, purpose, undefined, { shape, color });
+      const on = await newBotSettings().catch((e: unknown) => {
+        if (e instanceof NoHarness) return e;
+        throw e;
+      });
+      if (on instanceof NoHarness) return json(res, { error: on.message }, 409);
+      const created = createBot(dataRoot, name, purpose, undefined, { shape, color }, "", on);
       const moved = chiefOfStaff ? setChiefOfStaff(dataRoot, created.id, true) : [];
       const bot = getBot(dataRoot, created.id) ?? created;
       botsChanged();
@@ -137,6 +146,7 @@ export function botRoutes({
         const catalog = await harnesses.get(bot.harness);
         if (!catalog.backgroundTasks)
           return json(res, { error: `${catalog.name} cannot run background tasks` }, 409);
+        if (!catalog.available) return json(res, { error: catalog.detail }, 409);
       }
       if (hasActiveTasks(bot.id)) return json(res, { error: "stop the running tasks first" }, 409);
       if (chats.isWorking(bot.id))

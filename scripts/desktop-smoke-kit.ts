@@ -12,6 +12,7 @@ import { _electron, type ElectronApplication, type Page } from "playwright-core"
 
 import { LOCAL_HOST_QUESTION_ENV } from "../packages/desktop/src/local-policy.ts";
 import { UPDATES_ENV } from "../packages/desktop/src/updates.ts";
+import { HARNESSES } from "../packages/host/src/harness/registry.ts";
 import {
   outsideLineage,
   type ProcessRow,
@@ -27,6 +28,9 @@ const DEFAULT_APP = join(
   ROOT,
   `dist/desktop/Tomte-${process.platform}-${process.arch}/${process.arch === "arm64" ? "mac-arm64" : "mac"}/Tomte.app`,
 );
+
+/** The variables that name a harness's CLI: a developer's would hand a smoke a real, signed-in one. */
+const PATH_VARS = new Set<string>(Object.values(HARNESSES).map((h) => h.cli.pathVar));
 
 export const CLIENT_URL = /^http:\/\/127\.0\.0\.1:\d+\//;
 export const FIRST_LAUNCH_TIMEOUT_MS = 240_000;
@@ -247,7 +251,7 @@ export async function createSmokeRun(
           e[1] !== undefined &&
           !e[0].startsWith("TOMTE_") &&
           !e[0].startsWith("ELECTRON_") &&
-          e[0] !== "CLAUDE_PATH" &&
+          !PATH_VARS.has(e[0]) &&
           e[0] !== "CLAUDE_CONFIG_DIR",
       ),
     );

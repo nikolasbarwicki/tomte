@@ -145,7 +145,7 @@ describe("recheck", () => {
     const known = access.status();
     answer("");
     expect(await access.recheck("timer")).toEqual(known);
-    expect(seen.map((s) => s.state)).toEqual(["signed-out"]);
+    expect(seen.map((s) => s.state)).toEqual(["unknown", "signed-out"]);
   });
 
   test("callers asking at once share one run of the CLI", async () => {

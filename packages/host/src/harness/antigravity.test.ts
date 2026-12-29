@@ -43,6 +43,15 @@ describe("Antigravity's tool calls", () => {
         locations: at("/w/b.txt"),
       }),
     ).toEqual({ name: "Read", input: { file_path: "/w/b.txt" } });
+    // Judging only the first place would hide the second.
+    expect(
+      antigravityTool({
+        toolCallId: "4",
+        name: "view_file",
+        kind: "read",
+        locations: [...at("/w/b.txt"), ...at("/etc/passwd")],
+      }).name,
+    ).toBe("view_file");
     expect(
       antigravityTool({ toolCallId: "5", name: "write_to_file", kind: "edit", rawInput: "oops" }),
     ).toEqual({ name: "write_to_file", input: {} });

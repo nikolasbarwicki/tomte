@@ -1,7 +1,9 @@
-import { RobotIcon, PlusIcon } from "@phosphor-icons/react";
+import { GearIcon, RobotIcon, PlusIcon } from "@phosphor-icons/react";
+import { Link } from "@tanstack/react-router";
+import { harnessReady } from "@tomte/contract/host-status";
 
 import { AppBar } from "@/components/page.tsx";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Empty,
   EmptyContent,
@@ -11,6 +13,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
+import { useHostStatus } from "@/host/hooks.ts";
 
 /** Shown when no bot is open: a first-run prompt, or a nudge to pick one. */
 export function Welcome({
@@ -22,6 +25,8 @@ export function Welcome({
   hasBots: boolean;
   onNewBot: () => void;
 }) {
+  const status = useHostStatus();
+  const setUp = !hasBots && !!status && harnessReady(status) === false;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <AppBar>
@@ -37,16 +42,29 @@ export function Welcome({
             <EmptyMedia variant="icon">
               <RobotIcon />
             </EmptyMedia>
-            <EmptyTitle>{hasBots ? "Pick a bot" : "Create your first bot"}</EmptyTitle>
+            <EmptyTitle>
+              {setUp ? "Set up an agent first" : hasBots ? "Pick a bot" : "Create your first bot"}
+            </EmptyTitle>
             <EmptyDescription>
-              Each bot is one long-running conversation dedicated to one job. It keeps its own
-              memory, files and routines, and can hand work to other bots.
+              {setUp
+                ? "Bots run on an agent such as Claude or Codex. Install one and sign in to it in Settings, Models."
+                : "Each bot is one long-running conversation dedicated to one job. It keeps its own memory, files and routines, and can hand work to other bots."}
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button onClick={onNewBot}>
-              <PlusIcon /> New bot
-            </Button>
+            {setUp ? (
+              <Link
+                to="/settings/$section"
+                params={{ section: "models" }}
+                className={buttonVariants()}
+              >
+                <GearIcon /> Open Models
+              </Link>
+            ) : (
+              <Button onClick={onNewBot}>
+                <PlusIcon /> New bot
+              </Button>
+            )}
           </EmptyContent>
         </Empty>
       )}

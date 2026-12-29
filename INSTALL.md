@@ -1,6 +1,6 @@
 # Installing Tomte (instructions for an AI assistant)
 
-You are an AI coding assistant helping a person install Tomte, a host that runs Claude bots on their own machine. Follow these steps in order. Run each check and read its output before moving on. Stop and ask the person only where a step says **ASK**; never invent a token, a code or a sign-in.
+You are an AI coding assistant helping a person install Tomte, a host that runs agent bots (on Claude Code or another agent CLI) on their own machine. Follow these steps in order. Run each check and read its output before moving on. Stop and ask the person only where a step says **ASK**; never invent a token, a code or a sign-in.
 
 Rules:
 
@@ -27,8 +27,8 @@ Detect the platform: `uname -sm` (macOS/Linux) or `$env:OS` (Windows).
 1. Open the [latest release](https://github.com/nikolasbarwicki/tomte/releases/latest) and download the installer for the platform (macOS: `.dmg`, choose `arm64` on Apple silicon, check with `uname -m`; Windows: `Tomte-Setup-<version>.exe`; Linux: `.AppImage` or `.deb`).
 2. Optional integrity check: download `SHA256SUMS` from the same release and compare (`shasum -a 256 <file>` on macOS, `sha256sum <file>` on Linux).
 3. Install it. Builds are not signed yet, so **ASK** the person to approve the OS warning: macOS, right-click Tomte.app → Open; Windows, SmartScreen → More info → Run anyway.
-4. Launch Tomte. On first launch it installs the browser engine, and the Claude CLI unless your login shell already finds a `claude`, in the background; wait until Settings → Models shows the CLI version.
-5. **ASK** the person to sign in: the sign-in on the Models page in Settings. They open the URL shown, approve, and paste the code back. You cannot do this for them.
+4. Launch Tomte. On first launch it installs the browser engine in the background. It installs no agent CLI: with none ready it opens on Settings → Models, where each agent's card says how to get it. **ASK** which agent the person wants; for Claude, press Install on its card (unless your login shell already finds a `claude`) and wait until the card shows the CLI version.
+5. **ASK** the person to sign in: the sign-in on that card. For Claude they open the URL shown, approve, and paste the code back. You cannot do this for them.
 6. Verify (below). Then create a bot and say hello.
 
 ## B. Linux server
@@ -52,13 +52,13 @@ Undo: deploy/README.md, "Uninstall". The installer has no uninstall mode; the da
 
 1. Check `bun --version` against `.bun-version`; install Bun from <https://bun.sh> if missing.
 2. `git clone https://github.com/nikolasbarwicki/tomte.git && cd tomte && bun install`
-3. `bun run host install-cli` (the managed Claude CLI).
-4. `bun run build:web`, then `bun run ui` starts the host (it stops with "no web UI build" without the first). **ASK** the person to sign in under Settings → Models.
+3. `bun run host install-cli` (the managed Claude CLI; skip it if the person uses another agent, or a `claude` already on `PATH`).
+4. `bun run build:web`, then `bun run ui` starts the host (it stops with "no web UI build" without the first). **ASK** the person to sign in to an agent under Settings → Models.
 5. Optional: `bun run check` runs every gate (needs several minutes).
 
 ## Other agent CLIs (harnesses)
 
-Settings → Models has a card per harness: whether its CLI is missing, signed out or ready, who pays and what the vendor's terms say. Only if the person wants one besides Claude:
+Settings → Models has a card per harness: whether its CLI is missing, signed out or ready, who pays and what the vendor's terms say. For any harness the person wants (none is required; Claude is only needed for background tasks, and by a server to start):
 
 1. **From the page.** Press Install on the card, where it has one: Tomte downloads the version it is tested with, checks it against the published checksum and keeps it in the data root. Without the button, the card says how to install the CLI yourself (Antigravity: install it from Google, so that `agy` is on `PATH`, or set `AGY_PATH`).
 2. **Sign in.** **ASK** the person to run the command the card shows, in a terminal on the host, and follow the vendor's prompts. Then press Refresh on the page.
@@ -74,7 +74,7 @@ The host answers without a token at `/api/host-info`. Use it for a server (its p
 curl -fsS <url>/api/host-info
 ```
 
-Expect JSON with `version`, `apiVersion` and `mode` (`local` for the desktop and source paths, `remote` for a server). Anything else is a failure: report it. Then confirm in the UI that Settings → Models shows the Claude account as signed in.
+Expect JSON with `version`, `apiVersion` and `mode` (`local` for the desktop and source paths, `remote` for a server). Anything else is a failure: report it. Then confirm in the UI that Settings → Models shows the chosen agent's card as ready.
 
 ## Optional: Telegram
 

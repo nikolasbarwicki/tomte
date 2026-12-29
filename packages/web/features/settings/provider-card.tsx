@@ -1,5 +1,5 @@
 import type { ModelProvider } from "@tomte/contract/api";
-import type { ClaudeState } from "@tomte/contract/host-status";
+import type { HarnessState } from "@tomte/contract/host-status";
 
 import { Badge } from "@/components/ui/badge";
 import {
@@ -26,9 +26,11 @@ import { HarnessSetup } from "./harness-setup.tsx";
 import { MethodNotes } from "./method-notes.tsx";
 import { PlanUsage } from "./usage.tsx";
 
-const PROVIDER_OF_STATE: Record<ClaudeState, ModelProvider["status"]> = {
-  "signed-in": "connected",
+const PROVIDER_OF_STATE: Record<HarnessState, ModelProvider["status"]> = {
+  ready: "connected",
   "signed-out": "disconnected",
+  missing: "disconnected",
+  failed: "failed",
   unknown: "unknown",
 };
 
@@ -56,7 +58,7 @@ function badgeOf(p: ModelProvider) {
 
 const accessLine = (p: ModelProvider) =>
   p.access === "subscription"
-    ? `${p.name} subscription, through the ${p.name} CLI`
+    ? `Through the ${p.name} CLI`
     : `Custom provider, through the ${p.name} CLI`;
 
 const accountLine = (p: ModelProvider) =>
@@ -80,7 +82,7 @@ export function ProviderCard({
   checks: number;
   onChange: () => void;
 }) {
-  const live = useHostStatus()?.claude;
+  const live = useHostStatus()?.harnesses.claude;
   const p =
     listed.id === "claude" && live
       ? // Its state is always known here, so a check running behind it does not hide it.
@@ -89,6 +91,8 @@ export function ProviderCard({
   const badge = badgeOf(p);
   const account = accountLine(p);
   const claude = p.id === "claude";
+  // Without its CLI, Claude's card offers the install, like any other harness's, and nothing to sign in with.
+  const signsIn = claude && p.install.state === "installed";
   return (
     <Card>
       <CardHeader>
@@ -110,9 +114,9 @@ export function ProviderCard({
           <p className="text-muted-foreground font-mono text-xs break-words">{p.detail}</p>
         )}
         {claude && <IgnoredEnv names={live?.ignoredEnv ?? []} />}
-        {!claude && <HarnessSetup provider={p} onChange={onChange} />}
-        {!claude && <MethodNotes notes={p.notes} />}
-        {claude && !p.gateway && !p.longLivedToken && (
+        {!signsIn && <HarnessSetup provider={p} onChange={onChange} />}
+        {!signsIn && <MethodNotes notes={p.notes} />}
+        {signsIn && !p.gateway && !p.longLivedToken && (
           <>
             <MethodNotes notes={p.notes} />
             <SignIn provider={p} onChange={onChange} />
@@ -120,7 +124,7 @@ export function ProviderCard({
             {p.loginCommand && <SshCommand command={p.loginCommand} />}
           </>
         )}
-        {claude && !p.gateway && p.longLivedToken && (
+        {signsIn && !p.gateway && p.longLivedToken && (
           <LongLivedToken rejected={live?.reason === "token-rejected"} onChange={onChange} />
         )}
         {p.models.length > 0 && (
@@ -139,7 +143,7 @@ export function ProviderCard({
         {claude && p.status === "connected" && !p.gateway && !p.longLivedToken && !p.login && (
           <PlanUsage revision={checks} />
         )}
-        {claude && <CustomProvider provider={p} onChange={onChange} />}
+        {signsIn && <CustomProvider provider={p} onChange={onChange} />}
       </CardContent>
     </Card>
   );

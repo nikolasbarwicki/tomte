@@ -81,6 +81,8 @@ export interface HarnessBinding {
   open(o: SessionOpening, host: ThreadHost): Promise<HarnessSession>;
   /** Sees the failure of a turn or an open and returns what the user is told. */
   failed(e: Error): Error;
+  /** Told of every turn that went through. */
+  succeeded?(): void;
 }
 
 /** What a bot session needs, whatever its harness. */
@@ -329,6 +331,7 @@ export class HarnessThread implements BotThread {
       if (this.o.harness.traits.denial === "ends-turn" && this.o.delegate.attended?.() !== false)
         for (let i = 0; i < DENIAL_FOLLOW_UPS && turn.denied.length > 0; i++)
           end = await this.prompt(live.session, turn, deniedText(turn.denied.splice(0)), end.usage);
+      this.o.harness.succeeded?.();
       return { text: end.text ?? turn.lastBlock, toolsUsed: turn.toolsUsed, usage: end.usage };
     } catch (e) {
       this.close();

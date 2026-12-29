@@ -12,7 +12,7 @@ export const BOTS_ENDPOINT_PATH = "/mcp/bots";
 
 export interface BotsEndpointDeps extends Pick<
   BotsToolContext,
-  "cards" | "botName" | "deliver" | "filesDir" | "show" | "createBot"
+  "cards" | "botName" | "deliver" | "filesDir" | "show" | "createBot" | "newBotSettings"
 > {
   /** Where the host is reachable; the Host header must name it. */
   host: HostOrigin;
@@ -52,6 +52,7 @@ export function createBotsEndpoint(deps: BotsEndpointDeps): BotsEndpoint {
             filesDir: deps.filesDir,
             show: deps.show,
             createBot: deps.createBot,
+            newBotSettings: deps.newBotSettings,
             unattended: () => !attended.has(token) && deps.unattended(botId),
           }),
       }),

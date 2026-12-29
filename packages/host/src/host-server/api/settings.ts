@@ -25,7 +25,7 @@ import {
   userMemoryPath,
   writeMemory,
 } from "../../bots/index.ts";
-import { HARNESSES, remoteLoginCommand } from "../../harness/index.ts";
+import { CLAUDE_MODELS, HARNESSES, remoteLoginCommand } from "../../harness/index.ts";
 import { hostCommand } from "../../platform/launch.ts";
 import {
   claudeGatewaySecretName,
@@ -44,7 +44,6 @@ const PROVIDER_STATUS: Record<ClaudeState, ProviderStatus> = {
 /** Routes behind the Settings screen and the bot's memory page: the user's instructions, memory files and model providers. Each addresses no open bot. */
 export function settingsRoutes({
   dataRoot,
-  cli,
   claude,
   harnesses,
   config,
@@ -64,26 +63,29 @@ export function settingsRoutes({
     void claude.recheck("providers").finally(() => (checkingClaude = false));
   };
 
-  const claudeProvider = async (): Promise<ModelProvider> => {
+  const claudeProvider = (): ModelProvider => {
     const { state, account, cliVersion: version } = claude.report();
     const gateway = claude.gateway();
     const remoteLogin = config.mode === "remote" ? remoteLoginCommand(config) : null;
+    const cli = claude.cli();
     return {
       ...card("claude"),
       ...(remoteLogin && {
         connect: `Sign in on this page, or run \`${remoteLogin}\` in a terminal on the host.`,
       }),
+      ...(!cli && {
+        connect: "Install it here, or put `claude` on the host's PATH and press Refresh.",
+      }),
       access: gateway ? "api_key" : "subscription",
-      status: PROVIDER_STATUS[state],
-      detail: `${cli.path} (${cli.source})`,
-      models: (await harnesses.get("claude")).models,
+      status: cli ? PROVIDER_STATUS[state] : "disconnected",
+      detail: cli ? `${cli.path} (${cli.source})` : "claude is not installed",
+      models: cli ? CLAUDE_MODELS : [],
       account,
       cliVersion: version,
       gateway: gateway ?? null,
       longLivedToken: claude.hasLongLivedToken(),
       login: claude.login.pending() ?? null,
-      // The host does not start without a Claude CLI, and its sign-in is checked above.
-      install: { state: "installed", canInstall: false, version: null, error: null },
+      install: harnesses.claudeInstall(),
       untested: false,
       loginCommand: remoteLogin,
       checking: checkingClaude,

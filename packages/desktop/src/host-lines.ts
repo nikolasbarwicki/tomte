@@ -29,8 +29,8 @@ export interface HostLine {
 /** A problem as short text, in the tray and in a banner's title. */
 export function problemText(problem: HostProblem): string {
   switch (problem.kind) {
-    case "claude-signed-out":
-      return problem.reason === "token-rejected" ? "Claude token rejected" : "Claude signed out";
+    case "harness-signed-out":
+      return `${problem.name} ${problem.reason === "token-rejected" ? "token rejected" : "signed out"}`;
     case "update-failed":
       return updateFailedText(problem);
   }

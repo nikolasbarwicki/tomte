@@ -20,6 +20,35 @@ import {
   type HarnessRig,
 } from "./harness-conformance.ts";
 
+/** Tells `fake-acp.ts` what to do. */
+const fakeAcp = (dir: string): NonNullable<HarnessRig["fake"]> => ({
+  next: (turn: FakeTurn) =>
+    writeFileSync(
+      join(dir, "script.json"),
+      JSON.stringify({
+        once: true,
+        ...("say" in turn && { reply: turn.say, pauseMs: FAKE_PAUSE_MS }),
+        ...("run" in turn && { before: "Sure.", shell: turn.run }),
+        ...("call" in turn && {
+          mcp: {
+            server: "notes",
+            tool: turn.call,
+            args: turn.args,
+            ...(turn.asks === false && { asks: false }),
+          },
+          reply: "Done.",
+        }),
+        ...("crash" in turn && { crash: turn.crash }),
+      }),
+    ),
+  ranWith() {
+    const [last = ""] = readdirSync(join(dir, "sessions"))
+      .map((f) => join(dir, "sessions", f))
+      .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+    return JSON.parse(readFileSync(last, "utf8")) as { model: string; effort: string };
+  },
+});
+
 /** The fake CLI of each adapter: its script, the picks its models allow, and how it is told what to do. */
 const FAKES: Record<
   AdapterId,
@@ -30,6 +59,41 @@ const FAKES: Record<
     fake: (dir: string) => NonNullable<HarnessRig["fake"]>;
   }
 > = {
+  codex: {
+    script: "fake-codex.ts",
+    billing: [
+      "OPENAI_API_KEY",
+      "CODEX_API_KEY",
+      "CODEX_ACCESS_TOKEN",
+      "OPENAI_BASE_URL",
+      "OPENAI_ORGANIZATION",
+      "OPENAI_PROJECT",
+      "OPENAI_IDENTITY_TOKEN_FILE",
+      "AZURE_OPENAI_API_KEY",
+      "CODEX_AUTHAPI_BASE_URL",
+      "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
+      "CODEX_REVOKE_TOKEN_URL_OVERRIDE",
+      "CODEX_OSS_BASE_URL",
+    ],
+    picks: [
+      { model: "fake-codex", effort: "low" },
+      { model: "fake-codex-max", effort: "xhigh" },
+    ],
+    fake: (dir) => ({
+      next: (turn: FakeTurn) =>
+        writeFileSync(
+          join(dir, "script.json"),
+          JSON.stringify({
+            once: true,
+            ...("say" in turn && { say: turn.say, pauseMs: FAKE_PAUSE_MS }),
+            ...("run" in turn && { run: turn.run }),
+            ...("call" in turn && { call: { tool: turn.call, args: turn.args } }),
+            ...("crash" in turn && { crash: turn.crash }),
+          }),
+        ),
+      ranWith: () => fakeAcp(dir).ranWith(),
+    }),
+  },
   antigravity: {
     script: "fake-acp.ts",
     billing: [
@@ -43,33 +107,39 @@ const FAKES: Record<
       { model: "fake-flash", effort: "low" },
       { model: "fake-pro", effort: "xhigh" },
     ],
-    fake: (dir) => ({
-      next: (turn: FakeTurn) =>
-        writeFileSync(
-          join(dir, "script.json"),
-          JSON.stringify({
-            once: true,
-            ...("say" in turn && { reply: turn.say, pauseMs: FAKE_PAUSE_MS }),
-            ...("run" in turn && { before: "Sure.", shell: turn.run }),
-            ...("call" in turn && {
-              mcp: {
-                server: "notes",
-                tool: turn.call,
-                args: turn.args,
-                ...(turn.asks === false && { asks: false }),
-              },
-              reply: "Done.",
-            }),
-            ...("crash" in turn && { crash: turn.crash }),
-          }),
-        ),
-      ranWith() {
-        const [last = ""] = readdirSync(join(dir, "sessions"))
-          .map((f) => join(dir, "sessions", f))
-          .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
-        return JSON.parse(readFileSync(last, "utf8")) as { model: string; effort: string };
-      },
-    }),
+    fake: fakeAcp,
+  },
+  pi: {
+    script: "fake-pi.ts",
+    billing: [
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "OPENROUTER_API_KEY",
+      "AWS_BEARER_TOKEN_BEDROCK",
+      "QWEN_TOKEN_PLAN_API_KEY",
+    ],
+    picks: [
+      { model: "fake/fake-flash", effort: "low" },
+      { model: "fake/org/fake-pro", effort: "xhigh" },
+    ],
+    fake: fakeAcp,
+  },
+  opencode: {
+    script: "fake-acp.ts",
+    billing: [
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "OPENROUTER_API_KEY",
+      "AWS_BEARER_TOKEN_BEDROCK",
+      "QWEN_TOKEN_PLAN_API_KEY",
+      "GITLAB_TOKEN",
+      "PERPLEXITY_API_KEY",
+    ],
+    picks: [
+      { model: "fake-flash", effort: "low" },
+      { model: "fake-pro", effort: "xhigh" },
+    ],
+    fake: fakeAcp,
   },
 };
 
@@ -100,8 +170,8 @@ describe.skipIf(process.platform === "win32").each(Object.keys(FAKES) as Adapter
         await check.run(rig);
       });
 
-    test("the variables that would bill an API key are the ones known for it", () => {
-      expect(HARNESSES[id].billingEnv.slice().sort()).toEqual(FAKES[id].billing.slice().sort());
+    test("the variables known to bill an API key are among those it is kept from", () => {
+      expect(HARNESSES[id].billingEnv).toEqual(expect.arrayContaining(FAKES[id].billing));
     });
   },
 );

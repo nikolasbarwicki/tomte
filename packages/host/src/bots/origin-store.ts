@@ -15,6 +15,16 @@ export function getOrigin(db: Database, botId: string): string | undefined {
     .get(botId)?.origin;
 }
 
+/** When the owner last wrote to each bot they ever wrote to, by bot id. */
+export function ownerMessageTimes(db: Database): Map<string, number> {
+  return new Map(
+    db
+      .query<{ bot_id: string; set_at: number }, []>("SELECT bot_id, set_at FROM chat_origins")
+      .all()
+      .map((r) => [r.bot_id, r.set_at]),
+  );
+}
+
 export function deleteOrigin(db: Database, botId: string) {
   db.query("DELETE FROM chat_origins WHERE bot_id = ?").run(botId);
 }

@@ -159,8 +159,11 @@ export function AppSidebar({
   const shown = isMobile ? "full" : stop;
   const rail = shown === "rail";
   const matchRoute = useMatchRoute();
-  // A host whose Claude CLI is signed out cannot run any bot; Settings points at Models, where it says how to sign in.
-  const claudeSignedOut = useHostStatus()?.claude.state === "signed-out";
+  // A bot whose harness is signed out cannot run; Settings points at Models, where it says how to sign in.
+  const signedOut = useHostStatus()
+    ?.problems.flatMap((p) => (p.kind === "harness-signed-out" ? [p.name] : []))
+    .join(" and ");
+  const signInNotice = signedOut ? `${signedOut}: not signed in` : undefined;
   const { shown: orderedBots, rowProps } = useBotOrder(bots);
   // On phones the sidebar is a sheet; picking a destination should reveal it.
   const reveal = () => {
@@ -353,24 +356,24 @@ export function AppSidebar({
               render={
                 <Link
                   to="/settings/$section"
-                  params={{ section: claudeSignedOut ? "models" : "general" }}
+                  params={{ section: signInNotice ? "models" : "general" }}
                 />
               }
               onClick={reveal}
-              tooltip={claudeSignedOut ? "Settings · Claude is not signed in" : "Settings"}
+              tooltip={signInNotice ? `Settings · ${signInNotice}` : "Settings"}
               className={cn(rail && railButton)}
             >
               <GearIcon />
               <span className={cn(rail && "sr-only")}>Settings</span>
             </SidebarMenuButton>
-            {claudeSignedOut &&
+            {signInNotice &&
               (rail ? (
-                <RailDot title="Claude is not signed in" />
+                <RailDot title={signInNotice} />
               ) : (
                 <SidebarMenuBadge
                   className="bg-destructive/10 text-destructive"
-                  title="Claude is not signed in"
-                  aria-label="Claude is not signed in"
+                  title={signInNotice}
+                  aria-label={signInNotice}
                 >
                   !
                 </SidebarMenuBadge>

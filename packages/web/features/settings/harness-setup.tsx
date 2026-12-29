@@ -7,7 +7,7 @@ import { copyText } from "@/lib/clipboard.ts";
 
 import { installHarness } from "./api.ts";
 
-/** What an adapter's card says about its CLI between the account and the models: the version, installing it and signing it in. */
+/** What a card says about its harness's CLI between the account and the models: the version, installing it and signing it in. */
 export function HarnessSetup({
   provider: p,
   onChange,
@@ -35,7 +35,7 @@ export function HarnessSetup({
           <Button
             variant="outline"
             size="sm"
-            aria-label={`Install ${p.name} ${version}`}
+            aria-label={version ? `Install ${p.name} ${version}` : `Install ${p.name}`}
             disabled={installing}
             onClick={() =>
               startStarting(async () => {
@@ -44,7 +44,7 @@ export function HarnessSetup({
             }
           >
             {installing && <Spinner data-icon="inline-start" />}
-            Install {version}
+            {version ? `Install ${version}` : "Install"}
           </Button>
         </div>
       )}

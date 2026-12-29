@@ -63,7 +63,7 @@ describe("the tray menu", () => {
         name: "my-vps",
         state: "connected",
         needsYou: 1,
-        problem: { kind: "claude-signed-out" },
+        problem: { kind: "harness-signed-out", harness: "claude", name: "Claude" },
       },
     ];
     const menu = setup(hosts);

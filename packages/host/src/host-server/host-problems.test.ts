@@ -22,7 +22,7 @@ afterEach(async () => {
   tg = undefined;
 });
 
-/** A host with no bots at all, whose owner is linked on a fake Telegram and watches the page's stream. */
+/** A host with one Claude bot, whose owner is linked on a fake Telegram and watches the page's stream. */
 async function start(hostFlags: string[] = []) {
   tg = fakeTelegram();
   const t = tg;
@@ -31,9 +31,10 @@ async function start(hostFlags: string[] = []) {
     notices: { retryMs: 20 },
   });
   host = h;
+  h.createBot("Cy");
   watcher = await watchEvents(h);
   const w = watcher;
-  await h.until(() => w.hostStatus()?.claude.state === "signed-in");
+  await h.until(() => w.hostStatus()?.harnesses.claude.state === "ready");
 
   expect((await h.ui("/api/channels/telegram/token", { token: t.token })).status).toBe(200);
   await h.until(() => t.of("getUpdates").length > 0);
@@ -50,7 +51,9 @@ async function start(hostFlags: string[] = []) {
   const recheck = async (signedIn: boolean) => {
     h.setSignedIn(signedIn);
     expect((await h.ui("/api/providers", {})).status).toBe(200);
-    await h.until(() => w.hostStatus()?.claude.state === (signedIn ? "signed-in" : "signed-out"));
+    await h.until(
+      () => w.hostStatus()?.harnesses.claude.state === (signedIn ? "ready" : "signed-out"),
+    );
   };
   /** What the host sent after the link confirmation, after giving a message that was not sent the time to arrive. */
   const sent = async () => {
@@ -60,13 +63,15 @@ async function start(hostFlags: string[] = []) {
   return { h, w, recheck, sent };
 }
 
-test("a host with no bots shows the problem on the stream and tells the owner once", async () => {
+test("a host shows the problem on the stream and tells the owner once", async () => {
   const { w, recheck, sent } = await start();
   expect(w.hostStatus()?.problems).toEqual([]);
 
   await recheck(false);
 
-  expect(w.hostStatus()?.problems).toEqual([{ kind: "claude-signed-out" }]);
+  expect(w.hostStatus()?.problems).toEqual([
+    { kind: "harness-signed-out", harness: "claude", name: "Claude" },
+  ]);
   const messages = await sent();
   expect(messages).toHaveLength(1);
   expect(messages[0]).toContain(hostname());
@@ -90,7 +95,9 @@ test("a signed-out host sends one message per episode: none for a repeated check
   expect(await sent()).toHaveLength(1);
 
   await recheck(false);
-  expect(w.hostStatus()?.problems).toEqual([{ kind: "claude-signed-out" }]);
+  expect(w.hostStatus()?.problems).toEqual([
+    { kind: "harness-signed-out", harness: "claude", name: "Claude" },
+  ]);
   expect(await sent()).toHaveLength(2);
 });
 
@@ -105,7 +112,7 @@ test("a long-lived token the API refuses is told once to the owner, with what to
 
   await h.until(() => w.hostStatus()?.problems.length === 1);
   expect(w.hostStatus()?.problems).toEqual([
-    { kind: "claude-signed-out", reason: "token-rejected" },
+    { kind: "harness-signed-out", harness: "claude", name: "Claude", reason: "token-rejected" },
   ]);
   const messages = await sent();
   expect(messages).toHaveLength(1);

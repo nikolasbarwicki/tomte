@@ -63,7 +63,7 @@ describe("the path guard", () => {
     expect(guard("Write", { file_path: join(workspace, "dir-link", "deeper", "x") })).toContain(
       "is outside",
     );
-    expect(guard("Write", { file_path: "dangling" })).toBeUndefined();
+    expect(guard("Write", { file_path: "dangling" })).toContain("is outside");
   });
 
   test("lets a symlink that stays inside the places through", () => {

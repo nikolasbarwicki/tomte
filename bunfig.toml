@@ -2,4 +2,6 @@
 coverage = true
 coverageSkipTestFiles = true
 coverageReporter = ["text", "lcov"]
+# Pi's gate is a string in `pi-gate.ts` that its tests write to a temp folder and load.
+coveragePathIgnorePatterns = ["**/tomte-gate.ts"]
 coverageThreshold = { lines = 0.03, functions = 0 }

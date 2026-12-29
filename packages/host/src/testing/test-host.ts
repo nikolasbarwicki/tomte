@@ -2,7 +2,8 @@
 // Each test file starts its own host with `startHandoffHost()` and stops it with `stop()`; `hostFlags` are command-line flags for the host's config and `ui` is the built web UI the client listener serves.
 // The data root is a temp directory and the database is in memory, unless `hostFlags` carries `--data-root`: then the database is a file in that data root. `cwd` is the host's workspace directory inside the data root.
 // The host runs the fake CLI through a wrapper script that names the fake's state directory on its command line, so the fake needs nothing from its environment.
-// Antigravity bots run the fake ACP agent (`fake-acp.ts`) the same way.
+// Antigravity bots run the fake ACP agent (`fake-acp.ts`) the same way, as do the Codex (`fake-codex.ts`), OpenCode
+// (`fake-acp.ts`) and Pi (`fake-pi.ts`) a test asks for with `clis.installed`; each fake has a state directory of its own.
 import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import {
@@ -22,6 +23,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import { createBot } from "../bots/index.ts";
+import { HARNESSES, type AdapterId } from "../harness/index.ts";
 import { createHostServer, type HostServer, type HostServerOptions } from "../host-server/index.ts";
 import { parseHostConfig, type HostSystem } from "../platform/config.ts";
 import { acquireDataRootLock, type DataRootLock } from "../platform/data-root-lock.ts";
@@ -35,6 +37,13 @@ import { asDevice, pairDevice } from "./paired-device.ts";
 const FAKE_ENGINE = join(import.meta.dir, "fake-agent-browser.ts");
 const FAKE_CLAUDE = join(import.meta.dir, "fake-claude.ts");
 const FAKE_ACP = join(import.meta.dir, "fake-acp.ts");
+/** The fake that stands in for each adapter's CLI. */
+const FAKE_CLIS: Record<AdapterId, string> = {
+  codex: join(import.meta.dir, "fake-codex.ts"),
+  antigravity: FAKE_ACP,
+  opencode: FAKE_ACP,
+  pi: join(import.meta.dir, "fake-pi.ts"),
+};
 const ENV_KEYS = ["AGENT_BROWSER_PATH", "AGENT_BROWSER_EXECUTABLE_PATH"] as const;
 
 /** Remote mode parses on Linux only; the data root is explicit, so tests on any OS can name it. */
@@ -145,6 +154,8 @@ export interface HandoffHost {
     agent_id?: string;
     response: { behavior?: string; message?: string; error?: string } | null;
   }[];
+  /** Makes the Claude CLI findable on a host started with `clis.claude: "missing"`, as installing it or putting it on PATH would. */
+  installClaude(): void;
   /** The executable the host runs as its Claude CLI, and what its `auth status` reports from now on. */
   readonly cliPath: string;
   setSignedIn(signedIn: boolean): void;
@@ -193,6 +204,7 @@ export interface HandoffHost {
   acpScript(script?: {
     execute?: string;
     mcp?: AcpMcpCall | AcpMcpCall[];
+    afterMcp?: AcpMcpCall;
     reply?: string;
     stopReason?: string;
     error?: string;
@@ -201,6 +213,14 @@ export interface HandoffHost {
   }): void;
   /** Deletes the sessions the fake Antigravity CLI saved, as clearing `agy`'s history would. */
   acpForget(): void;
+  /** Scripts the fake of an adapter's harness (see the header of its file); `undefined` goes back to echoing. */
+  harnessScript(id: AdapterId, script?: object): void;
+  /** Whether the host finds that adapter's CLI from now on. */
+  setHarnessInstalled(id: AdapterId, installed: boolean): void;
+  /** Whether that adapter's fake is signed in (Pi: has a provider) from now on; the host sees it when it next asks. */
+  setHarnessSignedIn(id: AdapterId, signedIn: boolean): void;
+  /** What that adapter's `--version` prints from now on; the pinned version when left out. */
+  setHarnessVersion(id: AdapterId, version?: string): void;
   /** Closes the host and starts a new one on the same database and data root; `server` is replaced. `hostFlags` replaces the flags the host started with. */
   restart(hostFlags?: string[]): Promise<void>;
   stop(): Promise<void>;
@@ -228,6 +248,13 @@ export async function startHandoffHost(
   >,
   /** The environment the host's configuration is read from, such as `TOMTE_ASK_APPROVAL`. */
   env: Record<string, string> = {},
+  /** Which CLIs the host finds: Claude and the fake `agy` when omitted, plus the adapters in `installed`. */
+  clis: {
+    claude?: "missing";
+    agy?: "missing";
+    signedOut?: boolean;
+    installed?: Exclude<AdapterId, "antigravity">[];
+  } = {},
 ): Promise<HandoffHost> {
   const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
   const root = realpathSync(mkdtempSync(join(tmpdir(), "handoffs-test-")));
@@ -246,12 +273,31 @@ export async function startHandoffHost(
     `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_CLAUDE)} ${JSON.stringify(claudeDir)} "$@"\n`,
   );
   chmodSync(cliPath, 0o755);
-  const agyPath = join(root, "agy-wrapper");
-  writeFileSync(
-    agyPath,
-    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_ACP)} ${JSON.stringify(acpDir)} "$@"\n`,
-  );
-  chmodSync(agyPath, 0o755);
+  const fakes = {} as Record<AdapterId, { path: string; dir: string }>;
+  for (const id of Object.keys(FAKE_CLIS) as AdapterId[]) {
+    const dir = id === "antigravity" ? acpDir : join(root, id);
+    const path = join(root, `${id}-wrapper`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "version"), `${HARNESSES[id].cli.version}\n`);
+    // An ACP agent says it is signed out by failing to start; Codex and Pi answer it themselves.
+    writeFileSync(
+      path,
+      `#!/bin/sh\n[ "$1" = --version ] && exec cat ${JSON.stringify(join(dir, "version"))}\n` +
+        `[ -e ${JSON.stringify(join(dir, "signed-out"))} ] && { echo "Error: not signed in; log in first" >&2; exit 1; }\n` +
+        `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_CLIS[id])} ${JSON.stringify(dir)} "$@"\n`,
+    );
+    chmodSync(path, 0o755);
+    fakes[id] = { path, dir };
+  }
+  // The host reads this object at every lookup, so a harness can be installed and removed while it runs.
+  const harnessPaths: Partial<Record<AdapterId, string>> = {};
+  const setHarnessInstalled = (id: AdapterId, installed: boolean) => {
+    if (installed) harnessPaths[id] = fakes[id].path;
+    else delete harnessPaths[id];
+  };
+  if (clis.agy !== "missing") setHarnessInstalled("antigravity", true);
+  for (const id of clis.installed ?? []) setHarnessInstalled(id, true);
+  const state = (id: AdapterId, file: string) => join(fakes[id].dir, file);
 
   let config = parseHostConfig(["--data-root", dataRoot, ...hostFlags], env, LINUX).config;
   const restoreEnv = () => {
@@ -274,11 +320,14 @@ export async function startHandoffHost(
     : migrate(new Database(":memory:"));
   let clock = Date.now();
   let sandboxAvailable = true;
+  let claudeInstalled = clis.claude !== "missing";
+  if (clis.signedOut) writeFileSync(join(claudeDir, "signed-out"), "");
   const startServer = () =>
     createHostServer({
       config,
-      cli: { path: cliPath, source: "CLAUDE_PATH", needsShell: false },
-      harnessPaths: { antigravity: agyPath },
+      cli: () =>
+        claudeInstalled ? { path: cliPath, source: "CLAUDE_PATH", needsShell: false } : undefined,
+      harnessPaths,
       db,
       secrets,
       browser: { env: { FAKE_AGENT_BROWSER_DIR: fakeDir } },
@@ -291,7 +340,12 @@ export async function startHandoffHost(
       now: () => clock,
       ...(ui !== undefined && { ui }),
     });
-  let server = await startServer();
+  let server = await startServer().catch((e: unknown) => {
+    lock.release();
+    restoreEnv();
+    rmSync(root, { recursive: true, force: true });
+    throw e;
+  });
   const deviceToken = pairDevice(server);
   const clients: Client[] = [];
   const lines = (file: string) =>
@@ -364,6 +418,21 @@ export async function startHandoffHost(
         ? rmSync(join(acpDir, "script.json"), { force: true })
         : writeFileSync(join(acpDir, "script.json"), JSON.stringify(script)),
     acpForget: () => rmSync(join(acpDir, "sessions"), { recursive: true, force: true }),
+    harnessScript: (id, script) =>
+      script === undefined
+        ? rmSync(state(id, "script.json"), { force: true })
+        : writeFileSync(state(id, "script.json"), JSON.stringify(script)),
+    setHarnessInstalled,
+    setHarnessSignedIn(id, signedIn) {
+      if (id === "codex")
+        writeFileSync(state(id, "world.json"), JSON.stringify({ signedOut: !signedIn }));
+      else if (id === "pi")
+        writeFileSync(state(id, "accounts.json"), JSON.stringify(signedIn ? {} : { none: true }));
+      else if (signedIn) rmSync(state(id, "signed-out"), { force: true });
+      else writeFileSync(state(id, "signed-out"), "");
+    },
+    setHarnessVersion: (id, version) =>
+      writeFileSync(state(id, "version"), `${version ?? HARNESSES[id].cli.version}\n`),
     rememberOnMessage: (scope, line) =>
       writeFileSync(join(claudeDir, "remember.json"), JSON.stringify({ scope, line })),
     askOnMessage: (question, options, claim) =>
@@ -395,6 +464,9 @@ export async function startHandoffHost(
     hookResults: () => lines(join(claudeDir, "hook-results.jsonl")),
     loopCalls: () => lines(join(claudeDir, "tool-results.jsonl")),
     permissionResults: () => lines(join(claudeDir, "permission-results.jsonl")),
+    installClaude: () => {
+      claudeInstalled = true;
+    },
     cliPath,
     setSignedIn: (signedIn) =>
       signedIn

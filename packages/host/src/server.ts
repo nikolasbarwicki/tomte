@@ -3,12 +3,7 @@ import { fileURLToPath } from "node:url";
 import { LaunchToken, SidecarReady } from "@tomte/contract/sidecar";
 
 import { getBot } from "./bots/index.ts";
-import {
-  adoptClaudeConfigDir,
-  installManagedCli,
-  resolveCli,
-  type ResolvedCli,
-} from "./harness/index.ts";
+import { adoptClaudeConfigDir } from "./harness/index.ts";
 import { createHostServer, type HostServer } from "./host-server/index.ts";
 import { acquireDataRootLock, DataRootLocked } from "./platform/data-root-lock.ts";
 import { openDb } from "./platform/db.ts";
@@ -71,13 +66,6 @@ async function uiAssets(): Promise<UiAssets | undefined> {
 }
 const ui = await uiAssets();
 
-const resolved = resolveCli(config.dataRoot);
-if (!resolved && !config.sidecar) {
-  console.error(
-    `refusing to start: no claude binary resolved (CLAUDE_PATH, managed copy, PATH); set CLAUDE_PATH or run \`${hostCommand("install-cli", "--data-root", config.dataRoot)}\``,
-  );
-  process.exit(2);
-}
 const lock = (() => {
   try {
     return acquireDataRootLock(config.dataRoot);
@@ -103,27 +91,10 @@ process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());
 void sidecarInput?.ended.then(shutdown);
 
-/** The desktop app's first launch has no terminal to run `install-cli` in, so a sidecar installs the managed Claude CLI itself. */
-async function installSidecarCli(): Promise<ResolvedCli> {
-  console.error(`no claude binary resolved; installing the managed copy into ${config.dataRoot}`);
-  try {
-    console.error(`installed ${await installManagedCli(config.dataRoot)}`);
-    const installed = resolveCli(config.dataRoot);
-    if (installed) return installed;
-    console.error("the installed claude binary did not resolve");
-  } catch (e) {
-    console.error(`could not install the managed claude binary: ${(e as Error).message}`);
-  }
-  lock.release();
-  process.exit(2);
-}
-const cli = resolved ?? (await installSidecarCli());
-
 server = await (async () => {
   const secrets = openSecrets(config);
   return createHostServer({
     config,
-    cli,
     db: await openDb(config.dataRoot, secrets),
     secrets,
     botId: botArg,

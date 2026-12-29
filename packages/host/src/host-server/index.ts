@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { fileURLToPath } from "node:url";
 
 import { ClaudeGateway } from "@tomte/contract/api";
-import type { IntegrationsEvent, RoutinesEvent } from "@tomte/contract/events";
+import { HarnessId, type IntegrationsEvent, type RoutinesEvent } from "@tomte/contract/events";
 import type { ClaudeState } from "@tomte/contract/host-status";
 
 import {
@@ -47,6 +47,7 @@ import {
   VERSION,
   createClaudeAccess,
   createHarnessDirectory,
+  resolveCli,
   type AdapterId,
   type HostServersSource,
   type ResolvedCli,
@@ -56,6 +57,7 @@ import { createLoopStore } from "../loop/index.ts";
 import { AGENT_ADDRESS, clientOrigin, agentOrigin, type HostConfig } from "../platform/config.ts";
 import { snapshotDatabase } from "../platform/db.ts";
 import { openSecrets } from "../platform/file-secrets.ts";
+import { hostCommand } from "../platform/launch.ts";
 import {
   claudeGatewaySecretName,
   claudeLongLivedTokenSecretName,
@@ -89,6 +91,7 @@ import { createHostStatus } from "./host-status.ts";
 import { agentRoutes, clientRoutes, createRequestListener } from "./http.ts";
 import { createHostIsolation } from "./isolation.ts";
 import { openListener } from "./listener.ts";
+import { createNewBotSettings } from "./new-bot.ts";
 import { createPhoneChat, forwardToOrigin } from "./phone-chat.ts";
 import { runNotice } from "./run-notices.ts";
 import { createTranscripts } from "./transcript.ts";
@@ -98,7 +101,11 @@ import { createWaitCards } from "./wait-cards.ts";
 export interface HostServerOptions {
   /** Deployment choices parsed once at startup: the data root, where to listen and what URL users reach, and Vite. */
   config: HostConfig;
-  cli: ResolvedCli;
+  /**
+   * The Claude CLI: a fixed one, or how to look for one; looked for as every harness's CLI is when omitted. Local mode starts
+   * without one and finds one installed later; remote mode refuses to start.
+   */
+  cli?: ResolvedCli | (() => ResolvedCli | undefined);
   db: Database;
   /** Where secrets live; the store `config.secrets` names (the OS keychain or the encrypted file) when omitted. */
   secrets?: SecretStore;
@@ -184,8 +191,16 @@ export interface HostServer {
 const ABSENCE_CHECK_MS = 60 * 60_000;
 
 export async function createHostServer(o: HostServerOptions): Promise<HostServer> {
-  const { cli, db } = o;
+  const { db } = o;
   const dataRoot = o.config.dataRoot;
+  const given = o.cli;
+  const findCli =
+    typeof given === "function" ? given : given ? () => given : () => resolveCli(dataRoot);
+  const remote = o.config.mode === "remote";
+  if (remote && !findCli())
+    throw new Error(
+      `refusing to start: remote mode runs bots on Claude Code only (the other harnesses run in local mode), and no claude binary resolved (CLAUDE_PATH, managed copy, PATH); set CLAUDE_PATH or run \`${hostCommand("install-cli", "--data-root", dataRoot)}\``,
+    );
   const secrets = o.secrets ?? openSecrets(o.config);
   const cwd = ensureWorkspace(dataRoot);
   const initial = o.botId ? getBot(dataRoot, o.botId) : listBots(dataRoot)[0];
@@ -261,8 +276,18 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     unattended: (botId) => chats.unattended(botId),
     // The way the create-bot route does it, but the owner's open chat stays where it is. A new bot has the browser off, and the
     // tool sets nothing else of it.
-    createBot: (spec) => {
-      const bot = createBot(dataRoot, spec.name, spec.purpose, undefined, undefined, spec.memory);
+    newBotSettings: (chatMode) =>
+      newBotSettings({ backgroundTasks: chatMode === "background_tasks" }),
+    createBot: (spec, on) => {
+      const bot = createBot(
+        dataRoot,
+        spec.name,
+        spec.purpose,
+        undefined,
+        undefined,
+        spec.memory,
+        on,
+      );
       if (spec.chatMode !== "standard") setChatMode(dataRoot, bot.id, spec.chatMode);
       botsChanged();
       chats.announceBots();
@@ -312,6 +337,7 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     ]);
   /** Other bots' directories are on every bot's deny-read list, so a bot that appears or goes reaches the open sessions. */
   const botsChanged = () => {
+    statusChanged();
     if (o.config.isolateAllBots) chats.reconfigure(undefined, "bots changed");
   };
   const removeBot = async (botId: string) => {
@@ -356,7 +382,7 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     events: externalEvents,
     loop,
   });
-  const claude = createClaudeAccess(o.config, cli, {
+  const claude = createClaudeAccess(o.config, findCli, {
     ...(o.claudeRecheckMs !== undefined && { recheckMs: o.claudeRecheckMs }),
     onTokenRejected: (digest) =>
       void secrets.set(claudeTokenRejectedSecretName, digest).catch((e: unknown) => {
@@ -385,14 +411,40 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
   });
   const harnesses = createHarnessDirectory({
     claude,
-    cli,
     dataRoot,
+    remote,
     paths: o.harnessPaths,
     log: (l) => console.error(l),
   });
-  const hostStatus = createHostStatus({ config: o.config, claude, upkeep });
-  claude.onChange(() => broadcast(hostStatus.event()));
-  upkeep.onChange(() => broadcast(hostStatus.event()));
+  const newBotSettings = createNewBotSettings({ dataRoot, db, harnesses });
+  const botHarnesses = () => new Set(listBots(dataRoot).map((b) => b.harness));
+  const hostStatus = createHostStatus({
+    config: o.config,
+    claude,
+    harnesses,
+    used: botHarnesses,
+    upkeep,
+  });
+  /** Tells the page and the owner's channels the host's status as it is now. */
+  const statusChanged = () => {
+    const event = hostStatus.event();
+    broadcast(event);
+    hostAlerts.sync(event.status);
+  };
+  /** Set once the host listens: no harness is probed before that, so a slow CLI never delays the start. */
+  let probing = false;
+  /**
+   * Asks the harnesses whose state the status needs: those bots run on, and every one while Claude cannot run a bot, to tell
+   * whether anything can.
+   */
+  const probeHarnesses = () => {
+    if (!probing) return;
+    const claudeDown = !claude.cli() || claude.status().state === "signed-out";
+    const used = botHarnesses();
+    harnesses.probe(
+      HarnessId.options.filter((id) => id !== "claude").filter((id) => claudeDown || used.has(id)),
+    );
+  };
   const storedGateway = await secrets.get(claudeGatewaySecretName);
   if (storedGateway) {
     try {
@@ -413,7 +465,6 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     parkAfterMs: o.parkAfterMs,
     cwd,
     dataRoot,
-    cli,
     claude,
     harnesses,
     db,
@@ -461,8 +512,12 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     hostName: hostNameOf(clientAt.publicUrl),
     notify: (notice) => void channels.notify(notice),
   });
-  claude.onChange(() => hostAlerts.sync(hostStatus.current()));
-  upkeep.onChange(() => hostAlerts.sync(hostStatus.current()));
+  claude.onChange(() => {
+    statusChanged();
+    probeHarnesses();
+  });
+  upkeep.onChange(statusChanged);
+  const stopHarnessNews = harnesses.onChange(statusChanged);
   const receive: Channels["receive"] = (kind, inbound) => channels.receive(kind, inbound);
   channels.register(
     createTelegramChannel({ secrets, receive, ...(o.telegram && { options: o.telegram }) }),
@@ -569,9 +624,10 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     pauseAfterAbsenceDays: o.config.pauseAfterAbsenceDays,
     hasActiveTasks: (botId) => loop.hasActive(botId),
     dataRoot,
-    cli,
     claude,
     harnesses,
+    newBotSettings,
+    statusChanged,
     upkeep,
     config: o.config,
     db,
@@ -587,6 +643,8 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     events,
     reveal: o.config.reveal ? (o.reveal ?? reveal) : undefined,
     snapshot: () => {
+      // A CLI may have been installed since; a page that opens must not wait for its answer for good.
+      probeHarnesses();
       const botId = chats.currentBotId();
       return [
         chats.botsEvent(),
@@ -632,6 +690,11 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     ),
   );
   agentListener.serve(createRequestListener(agent, (_req, res) => void res.writeHead(404).end()));
+  // After the caller has printed its listening line.
+  const firstProbe = setImmediate(() => {
+    probing = true;
+    probeHarnesses();
+  });
 
   return {
     clientUrl: clientAt.localUrl,
@@ -649,6 +712,9 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     async close() {
       clientListener.pause();
       agentListener.pause();
+      clearImmediate(firstProbe);
+      probing = false;
+      stopHarnessNews();
       claude.close();
       upkeep.stop();
       gate.stop();

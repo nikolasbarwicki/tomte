@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { VERSION, type CallDecision, type ToolCall } from "../harness/index.ts";
 import type { GoogleConfirmations, IntegrationsSource } from "../integrations/index.ts";
+import { expandHome, realTarget, realTargets } from "../platform/real-path.ts";
 import { firstChars, showInvisible } from "../platform/untrusted-text.ts";
 import { ALWAYS_ASK_TOOLS } from "../waits/index.ts";
 import { appendMemory, readMemory, writeMemory, type MemoryPaths } from "./memory.ts";
@@ -126,6 +127,9 @@ export const isHostTool = (name: string) =>
     name.startsWith(p),
   );
 
+/** As macOS and Windows look a name up; the round trip also folds letters such as `ſ`. */
+const foldCase = (name: string) => name.toUpperCase().toLowerCase();
+
 /**
  * Tomte's permission rules for one session: host tools run freely, integration tools follow their setting, and files outside the
  * session's roots and shell commands need the user. A tool the owner always allows for the bot (`allows`) skips the question; a
@@ -148,20 +152,40 @@ export function createToolRules(o: {
 }): (call: ToolCall) => Promise<CallDecision> {
   const inside = (p: unknown, roots: string[]): boolean => {
     if (typeof p !== "string") return false;
-    const abs = resolve(o.cwd, p);
-    return roots.some((r) => {
-      const rel = relative(r, abs);
-      return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-    });
+    try {
+      // A link in the workspace can lead anywhere, and the CLIs follow it.
+      const written = expandHome(p);
+      if (written === undefined) return false;
+      const real = roots.map((r) => realTarget(resolve(r)));
+      return realTargets(o.cwd, written).every((target) =>
+        real.some((root) => {
+          const rel = relative(root, target);
+          return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+        }),
+      );
+    } catch {
+      return false;
+    }
   };
   const ask: HostDelegate["approve"] = async (...call) => {
     const decision = await o.delegate.approve(...call);
     return decision.allow ? { ...decision, byOwner: true } : decision;
   };
-  /** Whether a path goes through one of the guarded folders; in lower case, as macOS and Windows look a file up. */
+  /** Whether a path goes through one of the guarded folders, in whatever case. */
   const guarded = (path: string) => {
-    const parts = resolve(o.cwd, path).toLowerCase().split(sep);
-    return (o.guarded ?? []).some((dir) => parts.includes(dir.toLowerCase()));
+    const folders = (o.guarded ?? []).map(foldCase);
+    if (folders.length === 0) return false;
+    const written = expandHome(path) ?? path;
+    let targets: string[];
+    try {
+      targets = realTargets(o.cwd, written);
+    } catch {
+      return true;
+    }
+    return [resolve(o.cwd, written), ...targets].some((p) => {
+      const parts = foldCase(p).split(sep);
+      return folders.some((dir) => parts.includes(dir));
+    });
   };
   return async ({ name, input, foreign }) => {
     if (ALWAYS_ASK_TOOLS.has(name)) {
@@ -202,7 +226,8 @@ export function createToolRules(o: {
     if (o.allows?.(name)) return { allow: true, input };
     if (READ_TOOLS.has(name) || WRITE_TOOLS.has(name)) {
       const shown = typeof path === "string" ? path : JSON.stringify(path);
-      if (path === undefined || inside(path, o.roots)) return { allow: true, input };
+      if ((path === undefined && READ_TOOLS.has(name)) || inside(path, o.roots))
+        return { allow: true, input };
       if (READ_TOOLS.has(name) && inside(path, o.readable?.() ?? [])) return { allow: true, input };
       if (READ_TOOLS.has(name)) return ask(name, input, `read outside workspace: ${shown}`);
       return ask(name, input, `write outside workspace: ${shown}`);

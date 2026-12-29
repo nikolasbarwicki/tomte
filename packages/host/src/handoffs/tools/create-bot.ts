@@ -43,7 +43,7 @@ export function registerCreateBot(mcp: McpServer, ctx: BotsToolContext) {
           ),
       },
     },
-    ({ name, purpose, memory, chat_mode }) => {
+    async ({ name, purpose, memory, chat_mode }) => {
       if (ctx.unattended()) return errorResult(UNATTENDED_CREATE_REFUSAL);
       const spec = {
         name: name.trim(),
@@ -65,11 +65,19 @@ export function registerCreateBot(mcp: McpServer, ctx: BotsToolContext) {
         return errorResult(
           `the memory seed is ${spec.memory.length} characters; keep it to ${MAX_MEMORY_LENGTH} or fewer`,
         );
-      if (ctx.cards().length >= MAX_BOTS)
-        return errorResult(
-          `the host already has ${MAX_BOTS} bots, the most create_bot allows; ask the owner to delete one`,
-        );
-      const bot = ctx.createBot(spec);
+      const full = () =>
+        ctx.cards().length >= MAX_BOTS
+          ? errorResult(
+              `the host already has ${MAX_BOTS} bots, the most create_bot allows; ask the owner to delete one`,
+            )
+          : undefined;
+      const refused = full();
+      if (refused) return refused;
+      const on = await ctx.newBotSettings(spec.chatMode);
+      // Counted again: other calls can create a bot while this one waits.
+      const filled = full();
+      if (filled) return filled;
+      const bot = ctx.createBot(spec, on);
       return jsonResult({
         bot_id: bot.id,
         name: bot.name,

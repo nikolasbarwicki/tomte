@@ -8,10 +8,16 @@ import { followHost } from "./host-stream.ts";
 const status: HostStatus = {
   version: "0.1.0",
   mode: "remote",
-  claude: { state: "signed-out", ignoredEnv: [], checkedAt: 1 },
+  harnesses: {
+    claude: { name: "Claude", state: "signed-out" },
+    codex: { name: "Codex", state: "missing" },
+    antigravity: { name: "Antigravity", state: "missing" },
+    opencode: { name: "OpenCode", state: "missing" },
+    pi: { name: "Pi", state: "missing" },
+  },
   update: { status: "unmanaged", reason: "x" },
   autoUpdate: false,
-  problems: [{ kind: "claude-signed-out" }],
+  problems: [{ kind: "harness-signed-out", harness: "claude", name: "Claude" }],
 };
 const sse = (event: unknown) => `data: ${JSON.stringify(event)}\n\n`;
 

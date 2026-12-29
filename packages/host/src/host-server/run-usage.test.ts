@@ -118,6 +118,21 @@ describe.each([
     expect(failed.costUsd).toBeCloseTo(0.7);
     expect(failed.usage).toMatchObject({ inputTokens: 700, outputTokens: 70 });
   });
+
+  test("so does one that failed for want of a sign-in, whose error says how to fix that", async () => {
+    const { routineId } = await setup(chatHosted);
+
+    host.setUsage({
+      cost: 0.7,
+      input: 700,
+      output: 70,
+      error: "Not logged in · Please run /login",
+    });
+    const failed = await runOnce(routineId);
+    expect(failed.error).toContain("the Claude card says how to sign in");
+    expect(failed.costUsd).toBeCloseTo(0.7);
+    expect(failed.usage).toMatchObject({ inputTokens: 700, outputTokens: 70 });
+  });
 });
 
 test("a chat turn between two runs is not charged to the second", async () => {

@@ -295,12 +295,13 @@ describe("providers", () => {
   });
 
   test("the answer does not wait for a CLI: its card is checking until the probe answers", async () => {
-    const [, agy] = await providers();
-    expect(agy).toMatchObject({ checking: true, status: "unknown", models: [] });
+    const card = async (options?: Parameters<typeof providers>[0]) =>
+      (await providers(options)).find((p) => p.id === "antigravity");
+    expect(await card()).toMatchObject({ checking: true, status: "unknown", models: [] });
     expect(await antigravityCard()).toMatchObject({ checking: false, status: "connected" });
     // Ready is kept; Refresh forgets it.
-    expect((await providers())[1]?.checking).toBe(false);
-    expect((await providers({ check: "all" }))[1]?.checking).toBe(true);
+    expect((await card())?.checking).toBe(false);
+    expect((await card({ check: "all" }))?.checking).toBe(true);
     await antigravityCard();
   });
 

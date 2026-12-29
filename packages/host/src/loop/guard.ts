@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { resolve, sep } from "node:path";
+
+import { expandHome, realTargets } from "../platform/real-path.ts";
 
 /** The input keys through which each file tool names a path it reads or writes. */
 const PATH_KEYS: Record<string, string[]> = {
@@ -22,20 +23,6 @@ function globBase(pattern: string): string {
     parts.slice(0, end === -1 ? parts.length : end).join("/") ||
     (pattern.startsWith("/") ? "/" : "")
   );
-}
-
-/** Follows symlinks in the part of the path that exists, so a link inside a root that points out of it is seen for what it is. */
-function realTarget(path: string): string {
-  let existing = path;
-  while (!existsSync(existing) && dirname(existing) !== existing) existing = dirname(existing);
-  return resolve(realpathSync(existing), path.slice(existing.length).replace(/^[/\\]+/, ""));
-}
-
-/** `~` and `~/…` are the home directory, as the CLI's file tools read them; `~name` is somebody else's, which nothing allows. */
-function expandHome(path: string): string | undefined {
-  if (path === "~") return homedir();
-  if (path.startsWith("~/") || path.startsWith("~\\")) return join(homedir(), path.slice(2));
-  return path.startsWith("~") ? undefined : path;
 }
 
 /** Says why a tool call must be refused, or undefined when it may run. */
@@ -65,11 +52,9 @@ export function createPathGuard(o: { cwd: string; roots: string[] }): PathGuard 
       if (typeof value !== "string") return `${toolName}.${key} must be a path string`;
       const expanded = expandHome(glob ? globBase(value) : value);
       const start = glob && typeof args.path === "string" ? resolve(cwd, args.path) : cwd;
-      const target =
-        expanded === undefined
-          ? undefined
-          : realTarget(isAbsolute(expanded) ? resolve(expanded) : resolve(start, expanded));
-      if (target === undefined || !roots.some((r) => target === r || target.startsWith(r + sep)))
+      const within = (target: string) =>
+        roots.some((r) => target === r || target.startsWith(r + sep));
+      if (expanded === undefined || !realTargets(start, expanded).every(within))
         return `${value} is outside the places you may work in. Use paths inside your working directory or your files folder.`;
     }
     return undefined;

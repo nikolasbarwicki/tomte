@@ -1,4 +1,4 @@
-import type { ChatMode, ServerEvent } from "@tomte/contract/events";
+import type { Bot, ChatMode, ServerEvent } from "@tomte/contract/events";
 
 import type { HandoffStore } from "../store.ts";
 
@@ -9,6 +9,8 @@ type AgentCard = {
   description: string;
   status: "idle" | "working";
 };
+
+type NewBotOn = Pick<Bot, "harness" | "model" | "effort">;
 
 /** What every bots tool may touch; the caller's id comes from the token and is never an argument. */
 export interface BotsToolContext {
@@ -27,7 +29,9 @@ export interface BotsToolContext {
   /** Whether the call comes from a scheduled run (a routine turn or a headless run) right now; checked on every call. Never true for an attended lease (a background-tasks front). */
   unattended(): boolean;
   /** Creates a bot the way the create-bot route does, with the memory seed written and the chat mode set; the browser is off. */
-  createBot(spec: NewBotSpec): { id: string; name: string; chatMode: ChatMode };
+  createBot(spec: NewBotSpec, on: NewBotOn): { id: string; name: string; chatMode: ChatMode };
+  /** What the new bot would run on; rejects with the reason when no harness can run it. */
+  newBotSettings(chatMode: ChatMode): Promise<NewBotOn>;
 }
 
 interface NewBotSpec {

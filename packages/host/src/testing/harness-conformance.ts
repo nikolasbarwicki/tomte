@@ -257,6 +257,18 @@ export const CONFORMANCE: ConformanceCheck[] = [
       }),
   },
   {
+    name: "a command that only reads is asked about too",
+    turns: 1,
+    run: (rig) =>
+      withBot(rig, async ({ chat, asked }) => {
+        await chat().send(prompt(rig, { run: "cat /etc/hosts" }, shellPrompt("cat /etc/hosts")));
+        must(
+          asked.some((c) => c.name === "Bash" && String(c.input.command).includes("/etc/hosts")),
+          `the host was asked about ${JSON.stringify(asked)}`,
+        );
+      }),
+  },
+  {
     name: "a denied command does not run, and the bot says something",
     turns: 2,
     run: (rig) =>
