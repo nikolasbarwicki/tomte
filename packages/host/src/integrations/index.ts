@@ -28,8 +28,8 @@ import {
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { OAuthStart } from "@tomte/contract/api";
 import type {
-  BuiltinService,
   CatalogInfo,
+  GoogleService,
   Integration,
   IntegrationAuth,
   IntegrationTransport,
@@ -47,7 +47,6 @@ import {
   prepareBuiltinApproval,
 } from "./builtin.ts";
 import { CATALOG, type CatalogEntry } from "./catalog.ts";
-import { GmailError } from "./gmail/client.ts";
 import {
   GOOGLE_ENDPOINTS,
   GrantRevoked,
@@ -57,6 +56,14 @@ import {
   refreshTokens,
   type GoogleEndpoints,
 } from "./google-oauth.ts";
+import { GoogleError, createGoogleClient } from "./google/client.ts";
+import { createGoogleServer, createGoogleToolList, googleRefusal } from "./google/server.ts";
+import {
+  GOOGLE_LOCKED_TOOLS,
+  GOOGLE_SERVICES,
+  googleReadOnly,
+  googleTools,
+} from "./google/services.ts";
 import { buildPlugin, gitClone, scanSkills, type GitClone } from "./skills.ts";
 import * as store from "./store.ts";
 import type { DiscoveredTool, IntegrationRecord } from "./store.ts";
@@ -68,7 +75,7 @@ export type ToolDecision = "deny" | "ask" | "allow";
 export type SessionIntegrations = {
   mcpServers: Record<ServerName, McpServerConfig>;
   /**
-   * In-process servers of built-in integrations, by server name, a fresh set for every session. An instance cannot be serialised,
+   * In-process servers of the built-in and Google integrations, by server name, a fresh set for every session. An instance cannot be serialised,
    * so these never go into the CLI's `--mcp-config` file: a session merges them into the SDK `query()` options' `mcpServers`.
    */
   builtinServers: Record<ServerName, McpSdkServerConfigWithInstance>;
@@ -88,7 +95,8 @@ export interface IntegrationsSource {
   decide(toolName: string): ToolDecision | undefined;
   /**
    * The input to show the owner for approval and then run: a built-in tool may add what the owner must see and the run must still
-   * find true (a send of a draft gains the draft's content). `refused` is why the call cannot be offered. Any other tool: `input`.
+   * find true (a send of a draft gains the draft's content). `refused` is why the call cannot be offered, for a Google tool an
+   * argument it does not have. Any other tool: `input`.
    */
   prepareApproval(
     toolName: string,
@@ -247,7 +255,8 @@ function parseStdio(input: {
 
 const remoteUrl = (t: IntegrationTransport): string => {
   if (t.type === "stdio") throw new InvalidInput("a local server cannot sign in with OAuth");
-  if (t.type === "builtin") throw new InvalidInput("a built-in server does not sign in with MCP");
+  if (t.type === "builtin" || t.type === "google")
+    throw new InvalidInput("a server the host runs itself does not sign in with MCP");
   return t.url;
 };
 
@@ -263,11 +272,32 @@ const takesToken = (a: IntegrationAuth) =>
 const toolId = (server: string, tool: string) => `mcp__${server}__${tool}`;
 
 const entryTransport = (c: CatalogEntry): IntegrationTransport =>
-  c.builtin !== undefined ? { type: "builtin", service: c.builtin } : { type: "http", url: c.url };
+  c.builtin !== undefined
+    ? { type: "builtin", service: c.builtin }
+    : c.google !== undefined
+      ? { type: "google", service: c.google }
+      : { type: "http", url: c.url };
+
+/** A failure as the card shows it, with Google's own words when it has any. */
+const cardError = (e: unknown) =>
+  e instanceof GoogleError && e.detail !== undefined
+    ? `${e.message}: ${e.detail}`
+    : (e as Error).message;
+
+/** Refuses a Google sign-in that was granted less than it asked for. An answer without a scope granted what was asked (RFC 6749 §5.1). */
+function requireScopes(requested: string, granted: string | undefined) {
+  if (granted === undefined) return;
+  const has = new Set(granted.split(" "));
+  const missing = requested.split(" ").filter((s) => !has.has(s));
+  if (missing.length)
+    throw new Error(
+      `Google did not grant ${missing.map((s) => s.slice(s.lastIndexOf("/") + 1)).join(", ")}; press Connect again and allow every permission`,
+    );
+}
 
 /** Lists a remote server's tools straight through the MCP client; Claude Code is not involved. */
 async function discover(
-  t: IntegrationTransport,
+  t: Exclude<IntegrationTransport, { type: "google" }>,
   token?: string,
   env?: Record<string, string>,
 ): Promise<DiscoveredTool[]> {
@@ -340,7 +370,8 @@ export function createIntegrations(deps: {
   const now = deps.now ?? Date.now;
   const catalog = deps.catalog ?? CATALOG;
   const clone = deps.gitClone ?? gitClone;
-  const lockedTools = deps.lockedTools ?? BUILTIN_LOCKED_TOOLS;
+  const lockedTools =
+    deps.lockedTools ?? new Set([...BUILTIN_LOCKED_TOOLS, ...GOOGLE_LOCKED_TOOLS]);
   const google = { ...GOOGLE_ENDPOINTS, ...deps.google };
   const log = deps.log ?? ((line: string) => console.error(line));
   const isLocked = (toolName: string) => lockedTools.has(toolName);
@@ -461,10 +492,20 @@ export function createIntegrations(deps: {
   }
 
   // A built-in row's tools follow its definition: a row converted from a hosted server, or made by a release with fewer tools, shows
-  // the whole list at start with the default policies; a tool it already has keeps the owner's policy.
+  // the whole list at start with the default policies; a tool it already has keeps the owner's policy. A Google row holds exactly the
+  // tools of its service's table: those an earlier release recorded from Google's own list go.
   for (const r of store.list(db))
     if (r.transport.type === "builtin")
       store.upsertTools(db, r.id, builtinTools(r.transport.service), now());
+    else if (r.transport.type === "google") {
+      const tools = googleTools(r.transport.service);
+      store.keepTools(
+        db,
+        r.id,
+        tools.map((t) => t.name),
+      );
+      store.upsertTools(db, r.id, tools, now());
+    }
 
   const readSecret = async (id: string): Promise<Secret> => {
     const raw = await secrets.get(secretName(id));
@@ -476,11 +517,7 @@ export function createIntegrations(deps: {
     { id: string; at: number } & (
       | { provider: OAuthState }
       | {
-          google: {
-            service: BuiltinService;
-            client: OAuthClientInformationMixed;
-            verifier: string;
-          };
+          google: { client: OAuthClientInformationMixed; verifier: string; scope: string };
         }
     )
   >();
@@ -508,7 +545,8 @@ export function createIntegrations(deps: {
     return { token: o.tokens.access_token, expiresAt: o.expiresAt };
   }
 
-  const builtinToken = async (id: string) => (await readSecret(id)).oauth?.tokens?.access_token;
+  /** The stored access token of an integration that signs in with Google and calls it from the host. */
+  const googleToken = async (id: string) => (await readSecret(id)).oauth?.tokens?.access_token;
 
   /**
    * Removes a sign-in's tokens. A client the owner entered (the Google services share one by `appLabel`) stays, so connecting
@@ -530,29 +568,41 @@ export function createIntegrations(deps: {
     onChange();
   }
 
-  const SIGNED_OUT = "Gmail is not signed in; the owner must sign in again in Integrations";
+  const labelOf = (id: string) => {
+    const r = store.get(db, id);
+    return catalog.find((c) => c.id === r?.catalogId)?.label ?? r?.name ?? "Google";
+  };
+  const signedOut = (id: string) =>
+    new GoogleError(
+      401,
+      `${labelOf(id)} is not signed in; the owner must sign in again in Integrations`,
+    );
 
   /** Concurrent callers share one token request per integration. */
   const refreshing = new Map<string, Promise<string>>();
 
   /** Trades the stored refresh token for a new access token and writes it back, keeping the refresh token Google leaves out. */
-  async function refreshBuiltin(id: string): Promise<string> {
+  async function refreshGoogle(id: string): Promise<string> {
     const o = (await readSecret(id)).oauth;
     const refresh = o?.tokens?.refresh_token;
-    if (!o?.client || !refresh) throw new GmailError(401, SIGNED_OUT);
+    if (!o?.client || !refresh) throw signedOut(id);
     let fresh: OAuthTokens;
     try {
-      fresh = await refreshTokens(google, { client: o.client, refreshToken: refresh });
+      fresh = await refreshTokens(google, {
+        client: o.client,
+        refreshToken: refresh,
+        label: labelOf(id),
+      });
     } catch (e) {
-      if (!(e instanceof GrantRevoked)) throw new GmailError(0, (e as Error).message);
+      if (!(e instanceof GrantRevoked)) throw new GoogleError(0, (e as Error).message);
       await needsSignIn(id);
-      throw new GmailError(401, SIGNED_OUT);
+      throw signedOut(id);
     }
     // A sign-in that ended or was replaced while Google answered owns the entry now; this answer is for the old grant.
     const secret = await readSecret(id);
     const current = secret.oauth;
     if (current?.tokens?.refresh_token !== refresh)
-      return current?.tokens?.access_token ?? Promise.reject(new GmailError(401, SIGNED_OUT));
+      return current?.tokens?.access_token ?? Promise.reject(signedOut(id));
     const next: OAuthSecret = {
       ...current,
       tokens: { ...fresh, refresh_token: fresh.refresh_token ?? refresh },
@@ -564,18 +614,18 @@ export function createIntegrations(deps: {
   }
 
   /**
-   * The access token a built-in server presents, read on every request: the stored one, or a refreshed one when it is within the
+   * The access token an in-process server presents to Google, read on every request: the stored one, or a refreshed one when it is within the
    * expiry margin or is `rejected` (the token a request just failed with, unless a refresh has already replaced it).
    */
   async function accessToken(id: string, rejected?: string): Promise<string> {
     const o = (await readSecret(id)).oauth;
     const token = o?.tokens?.access_token;
-    if (!token) throw new GmailError(401, SIGNED_OUT);
+    if (!token) throw signedOut(id);
     const expired = o.expiresAt !== undefined && now() >= o.expiresAt - EXPIRY_MARGIN_MS;
     if (!expired && token !== rejected) return token;
     let shared = refreshing.get(id);
     if (!shared) {
-      shared = refreshBuiltin(id).finally(() => refreshing.delete(id));
+      shared = refreshGoogle(id).finally(() => refreshing.delete(id));
       refreshing.set(id, shared);
     }
     return shared;
@@ -587,13 +637,49 @@ export function createIntegrations(deps: {
     return r;
   };
 
+  const googleUrl = (service: GoogleService) =>
+    google.mcpUrls[service] ?? GOOGLE_SERVICES[service].url;
+  const toolLists = new Map<GoogleService, ReturnType<typeof createGoogleToolList>>();
+  /** The tools Google's server lists for a service, as a bot may see them; one list per service for the life of the host. */
+  const googleToolList = (service: GoogleService) => {
+    let list = toolLists.get(service);
+    if (!list) {
+      list = createGoogleToolList({ url: googleUrl(service), service, log, now });
+      toolLists.set(service, list);
+    }
+    return list;
+  };
+
+  /** Proves with one read that a Google sign-in works, then returns the service's tools. Throws when it does not. */
+  async function verifyGoogle(
+    service: GoogleService,
+    token: (rejected?: string) => Promise<string>,
+  ): Promise<DiscoveredTool[]> {
+    const client = createGoogleClient({
+      url: googleUrl(service),
+      service,
+      accessToken: token,
+      readOnly: googleReadOnly(service),
+      log,
+    });
+    try {
+      await GOOGLE_SERVICES[service].verify(client.call);
+    } finally {
+      await client.close();
+    }
+    return googleTools(service, await googleToolList(service)());
+  }
+
   /** Connects with `token` when given, else with the stored one. The token is stored only once the server accepts it. */
   async function connect(id: string, token?: string): Promise<Integration> {
     const r = need(id);
     syncSkills(r);
     const pasted = token !== undefined;
     if (r.auth.kind !== "none" && !token) {
-      token = r.transport.type === "builtin" ? await builtinToken(id) : (await readToken(id)).token;
+      token =
+        r.transport.type === "builtin" || r.transport.type === "google"
+          ? await googleToken(id)
+          : (await readToken(id)).token;
       if (!token) {
         if (r.auth.kind === "oauth") {
           store.setState(db, id, "needs-auth", null, now());
@@ -605,14 +691,21 @@ export function createIntegrations(deps: {
     }
     try {
       const env = r.transport.type === "stdio" ? (await readSecret(id)).env : undefined;
-      store.upsertTools(db, id, await discover(r.transport, token, env), now());
+      const found =
+        r.transport.type === "google"
+          ? await verifyGoogle(r.transport.service, (rejected) => accessToken(id, rejected))
+          : await discover(r.transport, token, env);
+      store.upsertTools(db, id, found, now());
       await ensureClone(r);
       syncSkills(r);
       if (token && pasted && takesToken(r.auth))
         await secrets.set(secretName(id), JSON.stringify({ token } satisfies Secret));
       store.setState(db, id, "connected", null, now());
     } catch (e) {
-      store.setState(db, id, "failed", (e as Error).message, now());
+      if (e instanceof GoogleError && e.signInLost) {
+        await dropTokens(r);
+        store.setState(db, id, "needs-auth", null, now());
+      } else store.setState(db, id, "failed", cardError(e), now());
     }
     onChange();
     return view(need(id));
@@ -632,7 +725,7 @@ export function createIntegrations(deps: {
     }
   }
 
-  /** Registers (or reuses) a client, then returns the provider's authorize URL. A dynamically registered client that was registered for another redirect URL is dropped and registers again; its tokens stay stored until the new sign-in completes. A browsed built-in gets its row here; no secret is stored until sign-in completes. */
+  /** Registers (or reuses) a client, then returns the provider's authorize URL. A dynamically registered client that was registered for another redirect URL is dropped and registers again; its tokens stay stored until the new sign-in completes. A browsed built-in gets its row here; no secret is stored before the provider accepted the sign-in. */
   async function connectOAuth(
     rawId: string,
     own?: { clientId: string; clientSecret: string },
@@ -660,14 +753,14 @@ export function createIntegrations(deps: {
         throw new InvalidInput(`enter the client ID and secret of your ${ownClient.appLabel}`);
     }
     const id = added(rawId);
-    if (r.transport.type === "builtin") {
+    if (r.transport.type === "builtin" || r.transport.type === "google") {
       if (!client || ownClient?.scope === undefined)
         throw new InvalidInput("no Google client to sign in with");
       const { verifier, challenge } = newPkce();
       pending.set(state, {
         id,
         at: now(),
-        google: { service: r.transport.service, client, verifier },
+        google: { client, verifier, scope: ownClient.scope },
       });
       const authorizeUrl = authorizationUrl(google, {
         clientId: client.client_id,
@@ -720,6 +813,15 @@ export function createIntegrations(deps: {
           verifier: p.google.verifier,
           redirectUrl: deps.oauthRedirectUrl,
         });
+        if (r.transport.type === "google") {
+          // Google accepted the client, so it is kept even when a later step fails: the next Connect does not ask for it again.
+          if (!(await googleToken(r.id)))
+            await secrets.set(
+              secretName(r.id),
+              JSON.stringify({ oauth: { client: p.google.client } } satisfies Secret),
+            );
+          requireScopes(p.google.scope, tokens.scope);
+        }
         secret = {
           client: p.google.client,
           tokens,
@@ -736,11 +838,19 @@ export function createIntegrations(deps: {
         tokens = p.provider.secret.tokens!;
         secret = p.provider.secret;
       }
-      store.upsertTools(db, r.id, await discover(r.transport, tokens.access_token), now());
+      const token = tokens.access_token;
+      const found =
+        r.transport.type === "google"
+          ? await verifyGoogle(r.transport.service, async (rejected) => {
+              if (rejected === undefined) return token;
+              throw new GoogleError(401, "Google rejected the sign-in it just gave");
+            })
+          : await discover(r.transport, token);
+      store.upsertTools(db, r.id, found, now());
       await secrets.set(secretName(r.id), JSON.stringify({ oauth: secret } satisfies Secret));
       store.setState(db, r.id, "connected", null, now());
     } catch (e) {
-      store.setState(db, r.id, "failed", (e as Error).message, now());
+      store.setState(db, r.id, "failed", cardError(e), now());
     }
     onChange();
     return view(need(r.id));
@@ -898,19 +1008,31 @@ export function createIntegrations(deps: {
           if (path) plugins.push({ type: "local", path, skipMcpDiscovery: true });
         }
         if (!r.enabled || r.state !== "connected") continue;
-        if (r.transport.type === "builtin") {
-          if (!(await builtinToken(r.id))) {
+        if (r.transport.type === "builtin" || r.transport.type === "google") {
+          if (!(await googleToken(r.id))) {
             store.setState(db, r.id, "needs-auth", null, now());
             setTimeout(onChange, 0);
             continue;
           }
-          builtinServers[r.name as ServerName] = createBuiltinServer(r.transport.service, {
-            apiBase: google.gmailApiBase,
-            accessToken: (rejected) => accessToken(r.id, rejected),
+          const shared = {
+            accessToken: (rejected?: string) => accessToken(r.id, rejected),
             signInLost: () => needsSignIn(r.id),
-            filesDir,
             log,
-          });
+          };
+          builtinServers[r.name as ServerName] =
+            r.transport.type === "google"
+              ? createGoogleServer({
+                  ...shared,
+                  url: googleUrl(r.transport.service),
+                  service: r.transport.service,
+                  label: labelOf(r.id),
+                  tools: googleToolList(r.transport.service),
+                })
+              : createBuiltinServer(r.transport.service, {
+                  ...shared,
+                  apiBase: google.gmailApiBase,
+                  filesDir,
+                });
         } else if (r.transport.type === "stdio") {
           const env = (await readSecret(r.id)).env;
           mcpServers[r.name as ServerName] = {
@@ -997,6 +1119,11 @@ export function createIntegrations(deps: {
 
     async prepareApproval(toolName: string, input: Record<string, unknown>) {
       const o = owner(toolName);
+      if (o?.r.transport.type === "google") {
+        const tools = await googleToolList(o.r.transport.service)();
+        const refused = googleRefusal(tools, o.tool, input);
+        return refused === undefined ? { input } : { refused };
+      }
       if (o?.r.transport.type !== "builtin") return { input };
       const { id } = o.r;
       return prepareBuiltinApproval(

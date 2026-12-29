@@ -1,10 +1,12 @@
-// A fake Google for tests (prior art: fake-telegram.ts): the OAuth consent page and token endpoint, and the Gmail REST routes the built-in
-// Gmail tools call, on one loopback origin. `HostServerOptions.google` takes `endpoints`; nothing here ever reaches accounts.google.com,
-// oauth2.googleapis.com or gmail.googleapis.com. It records every request (`requests`), so a test can say what the host asked for and with
+// A fake Google for tests (prior art: fake-telegram.ts): the OAuth consent page and token endpoint, the Gmail REST routes the built-in
+// Gmail tools call, and the hosted MCP servers (`mcp`, in `fake-google-mcp.ts`), on one loopback origin. `HostServerOptions.google` takes `endpoints`; nothing here ever reaches accounts.google.com,
+// oauth2.googleapis.com, gmail.googleapis.com or a hosted MCP server. It records every request (`requests`), so a test can say what the host asked for and with
 // which bearer token. To make a route misbehave (a token refusal, a 403, a 429) script it with `respond`; to add a Gmail route, add a case
 // in `gmail` below and, for data, a seeding method next to `thread`.
 
 import { createHash, randomBytes } from "node:crypto";
+
+import type { GoogleService } from "@tomte/contract/events";
 
 import {
   mailboxWrites,
@@ -12,11 +14,12 @@ import {
   type FakeLabelChange,
   type FakeSent,
 } from "./fake-gmail-write.ts";
+import { fakeGoogleMcp, isFakeMcpPath, type FakeMcp } from "./fake-google-mcp.ts";
 
 export type { FakeDraft, FakeLabelChange, FakeSent };
 
 export interface FakeRequest {
-  kind: "authorize" | "token" | "gmail";
+  kind: "authorize" | "token" | "gmail" | "mcp";
   method: string;
   /** The path below the origin, such as `/token` or `/gmail/v1/users/me/threads`. */
   path: string;
@@ -25,7 +28,7 @@ export interface FakeRequest {
   form?: Record<string, string>;
   /** The `Authorization` header, if any. */
   authorization?: string;
-  /** The JSON body of a Gmail request, if it had one. */
+  /** The JSON body of a Gmail or MCP request, if it had one. */
   body?: unknown;
   /** Whether it carried an access token this server issued and has not revoked. */
   authorized: boolean;
@@ -57,9 +60,14 @@ export interface FakeAttachment {
 }
 
 export interface FakeGoogle {
-  /** The origin, and the three endpoints for `HostServerOptions.google`. */
+  /** The origin, and the endpoints for `HostServerOptions.google`. */
   readonly url: string;
-  readonly endpoints: { authorizationUrl: string; tokenUrl: string; gmailApiBase: string };
+  readonly endpoints: {
+    authorizationUrl: string;
+    tokenUrl: string;
+    gmailApiBase: string;
+    mcpUrls: Record<GoogleService, string>;
+  };
   /** The OAuth client the server accepts. */
   readonly client: { id: string; secret: string };
   stop(): Promise<void>;
@@ -68,10 +76,19 @@ export interface FakeGoogle {
   approve(authorizeUrl: string): Promise<{ code: string; state: string; redirectUri: string }>;
   /** Makes the next `times` requests whose `"<METHOD> <path>"` starts with `route` answer `status` and `body` instead. */
   respond(route: string, answer: { status: number; body?: unknown }, times?: number): void;
+  /** An access token as a sign-in gives, for tests of a client on its own. */
+  issueAccessToken(): string;
   /** From now on every access token issued so far is refused with 401, as for tokens that expired or were revoked. */
   revokeAccessTokens(): void;
   /** The lifetime in seconds of the access tokens issued from now on; an hour by default. */
   lifetime(seconds: number): void;
+  /** What a sign-in from now on is granted, given the scope it asked for; undefined leaves the scope out of the answer. All of it by default. */
+  grant(scope: (requested: string) => string | undefined): void;
+
+  /** The hosted MCP servers. */
+  readonly mcp: FakeMcp;
+  /** The `tools/call` requests, refused ones included, oldest first. */
+  toolCalls(): FakeRequest[];
 
   /** Adds a thread to the mailbox, newest last. */
   thread(id: string, messages: FakeMessageInput[]): void;
@@ -142,10 +159,13 @@ export function fakeGoogle(o: { clientId?: string; clientSecret?: string } = {})
   };
   const requests: FakeRequest[] = [];
   const threads = new Map<string, { messages: FakeMessageInput[]; ats: number[] }>();
-  const codes = new Map<string, { challenge: string; redirectUri: string }>();
-  const refreshTokens = new Set<string>();
+  const codes = new Map<string, { challenge: string; redirectUri: string; scope: string }>();
+  /** The scope each refresh token was granted. */
+  const refreshTokens = new Map<string, string | undefined>();
   const accessTokens = new Set<string>();
   const scripted: { route: string; status: number; body: unknown; left: number }[] = [];
+  const mcp = fakeGoogleMcp();
+  let granted: (requested: string) => string | undefined = (requested) => requested;
   let expiresIn = 3600;
   let issued = 0;
   let clock = Date.UTC(2026, 10, 1);
@@ -162,15 +182,18 @@ export function fakeGoogle(o: { clientId?: string; clientSecret?: string } = {})
     hasMessage: (id) => findMessage(id) !== undefined,
   });
 
-  /** An authorization-code answer carries the refresh token; a refresh answer leaves it out, as Google's does. */
-  const issue = (refresh?: string) => {
+  const newAccessToken = () => {
     const token = `ya29.fake-access-${++issued}`;
     accessTokens.add(token);
+    return token;
+  };
+  /** An authorization-code answer carries the refresh token; a refresh answer leaves it out, as Google's does. */
+  const issue = (scope: string | undefined, refresh?: string) => {
     return Response.json({
-      access_token: token,
+      access_token: newAccessToken(),
       expires_in: expiresIn,
       ...(refresh !== undefined && { refresh_token: refresh }),
-      scope: "https://www.googleapis.com/auth/gmail.modify",
+      ...(scope !== undefined && { scope }),
       token_type: "Bearer",
     });
   };
@@ -183,7 +206,9 @@ export function fakeGoogle(o: { clientId?: string; clientSecret?: string } = {})
       return failure(401, "invalid_client");
     if (form.grant_type === "refresh_token") {
       const refresh = form.refresh_token ?? "";
-      return refreshTokens.has(refresh) ? issue() : failure(400, "invalid_grant");
+      return refreshTokens.has(refresh)
+        ? issue(refreshTokens.get(refresh))
+        : failure(400, "invalid_grant");
     }
     const code = codes.get(form.code ?? "");
     codes.delete(form.code ?? "");
@@ -195,8 +220,9 @@ export function fakeGoogle(o: { clientId?: string; clientSecret?: string } = {})
         .digest("base64url") === code.challenge;
     if (!verified) return failure(400, "invalid_grant");
     const refresh = `1//fake-refresh-${++issued}`;
-    refreshTokens.add(refresh);
-    return issue(refresh);
+    const scope = granted(code.scope);
+    refreshTokens.set(refresh, scope);
+    return issue(scope, refresh);
   }
 
   function gmail(
@@ -280,14 +306,16 @@ export function fakeGoogle(o: { clientId?: string; clientSecret?: string } = {})
           ? "token"
           : u.pathname === "/o/oauth2/v2/auth"
             ? "authorize"
-            : "gmail";
+            : isFakeMcpPath(u.pathname)
+              ? "mcp"
+              : "gmail";
       const entry: FakeRequest = {
         kind,
         method: req.method,
         path: u.pathname,
         query,
         ...(kind === "token" && { form }),
-        ...(kind === "gmail" && json !== undefined && { body: json }),
+        ...((kind === "gmail" || kind === "mcp") && json !== undefined && { body: json }),
         ...(bearer !== undefined && { authorization: bearer }),
         authorized: bearer !== undefined && accessTokens.has(bearer.replace(/^Bearer /, "")),
         status: 0,
@@ -314,13 +342,15 @@ export function fakeGoogle(o: { clientId?: string; clientSecret?: string } = {})
           codes.set(code, {
             challenge: u.searchParams.get("code_challenge")!,
             redirectUri,
+            scope: u.searchParams.get("scope") ?? "",
           });
           const back = new URL(redirectUri);
           back.searchParams.set("code", code);
           back.searchParams.set("state", u.searchParams.get("state") ?? "");
           res = new Response(null, { status: 302, headers: { location: back.toString() } });
         }
-      } else res = gmail(req, u.pathname, u.searchParams, entry.authorized, json);
+      } else if (kind === "mcp") res = await mcp.handle(req, u.pathname, json, entry.authorized);
+      else res = gmail(req, u.pathname, u.searchParams, entry.authorized, json);
       entry.status = res.status;
       return res;
     },
@@ -333,6 +363,7 @@ export function fakeGoogle(o: { clientId?: string; clientSecret?: string } = {})
       authorizationUrl: `${url}/o/oauth2/v2/auth`,
       tokenUrl: `${url}/token`,
       gmailApiBase: `${url}/gmail/v1`,
+      mcpUrls: { "google-calendar": `${url}/mcp/google-calendar` },
     },
     client,
     stop: () => server.stop(true),
@@ -351,10 +382,19 @@ export function fakeGoogle(o: { clientId?: string; clientSecret?: string } = {})
     respond(route, answer, times = 1) {
       scripted.push({ route, status: answer.status, body: answer.body, left: times });
     },
+    issueAccessToken: newAccessToken,
     revokeAccessTokens: () => accessTokens.clear(),
     lifetime(seconds) {
       expiresIn = seconds;
     },
+    grant(scope) {
+      granted = scope;
+    },
+    mcp,
+    toolCalls: () =>
+      requests.filter(
+        (r) => r.kind === "mcp" && (r.body as { method: string }).method === "tools/call",
+      ),
     thread(id, messages) {
       threads.set(id, { messages, ats: messages.map((m) => m.at ?? (clock += 60_000)) });
     },

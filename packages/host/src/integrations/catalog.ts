@@ -1,19 +1,25 @@
 import type {
   BuiltinService,
   CatalogInfo,
+  GoogleService,
   IntegrationAuth,
   OwnClient,
 } from "@tomte/contract/events";
 
+import { GOOGLE_SERVICES } from "./google/services.ts";
 import { ICONS } from "./icons.ts";
 
-/** A built-in service. Adding one means adding an entry here, not a new code path. It names a hosted MCP server by `url`, or a server the host runs itself by `builtin`. */
+/** A built-in service. Adding one means adding an entry here, not a new code path. It names a hosted MCP server by `url`, a server the host runs itself by `builtin`, or a Google service, whose URL and scopes `GOOGLE_SERVICES` holds, by `google`. */
 export type CatalogEntry = CatalogInfo & {
   id: string;
   label: string;
   /** What the screen asks for; "none" until an auth flow for the service exists. */
   auth: IntegrationAuth;
-} & ({ url: string; builtin?: undefined } | { builtin: BuiltinService; url?: undefined });
+} & (
+    | { url: string; builtin?: undefined; google?: undefined }
+    | { builtin: BuiltinService; url?: undefined; google?: undefined }
+    | { google: GoogleService; url?: undefined; builtin?: undefined }
+  );
 
 const GITHUB_OAUTH: OwnClient = {
   appLabel: "GitHub OAuth App",
@@ -80,13 +86,11 @@ export const CATALOG: readonly CatalogEntry[] = [
   {
     id: "google-calendar",
     label: "Google Calendar",
-    url: "https://calendarmcp.googleapis.com/mcp/v1",
+    google: "google-calendar",
     auth: {
       kind: "oauth",
       client: "own",
-      ownClient: googleClient(
-        "calendar.calendarlist.readonly calendar.events.freebusy calendar.events",
-      ),
+      ownClient: googleClient(GOOGLE_SERVICES["google-calendar"].scope),
     },
     category: "Productivity",
     tagline: "Events, availability and invitations",

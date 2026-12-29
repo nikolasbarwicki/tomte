@@ -1,7 +1,8 @@
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 
+import { GoogleError } from "../google/client.ts";
 import { VERBS } from "../verbs.ts";
-import { GmailError, createGmailApi } from "./client.ts";
+import { createGmailApi } from "./client.ts";
 import { ToolInputError, type ApprovalInput } from "./tool.ts";
 import { GMAIL_TOOLS } from "./tools.ts";
 
@@ -19,7 +20,7 @@ type ServerDeps = {
  */
 async function failureText(e: unknown, tool: string, o: ServerDeps): Promise<string> {
   if (e instanceof ToolInputError) return e.message;
-  if (e instanceof GmailError) {
+  if (e instanceof GoogleError) {
     if (e.signInLost) await o.signInLost();
     return `Gmail error (${e.status || "no answer"}): ${e.message}`;
   }

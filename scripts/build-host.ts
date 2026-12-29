@@ -7,6 +7,7 @@ import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 
 import { EMBEDDED_UI_DIR } from "../packages/host/src/ui/index.ts";
+import { compileHost } from "./compile-host.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const ENTRY = join(ROOT, "packages/host/src/main.ts");
@@ -44,29 +45,12 @@ async function buildWeb(): Promise<void> {
 
 async function compile(target: Target): Promise<void> {
   const started = performance.now();
-  const result = await Bun.build({
-    entrypoints: [ENTRY],
-    target: "bun",
-    // Minified: the bundle is mostly dependencies nobody reads (about 1 MB smaller). The sourcemap is embedded compressed (about 2 MB), so a crash report from a user's machine still names source files and lines.
-    minify: true,
-    sourcemap: "linked",
-    // Vite only serves the dev UI (`--vite`) and needs the web package source; a binary refuses that flag at startup.
-    external: ["vite"],
-    compile: {
-      target: TARGETS[target],
-      outfile: outfile(target),
-      assets: [join(STAGE, EMBEDDED_UI_DIR)],
-      // A server binary must not pick up a `.env` or `bunfig.toml` from whatever directory it is started in.
-      autoloadDotenv: false,
-      autoloadBunfig: false,
-    },
+  await compileHost({
+    entry: ENTRY,
+    outfile: outfile(target),
+    target: TARGETS[target],
+    assets: [join(STAGE, EMBEDDED_UI_DIR)],
   });
-  if (!result.success) {
-    for (const log of result.logs) console.error(`${log.name}: ${log.message}`);
-    throw new Error(`compiling ${target} failed`);
-  }
-  // The map is already embedded in the binary; the build also writes it beside the binary, where nothing reads it.
-  await rm(outfile(target).replace(/(\.exe)?$/, ".map"), { force: true });
   const { size } = await stat(outfile(target));
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   console.log(

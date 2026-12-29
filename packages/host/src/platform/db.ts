@@ -575,23 +575,23 @@ const StoredSecret = z.object({
   oauth: z.object({ client: z.record(z.string(), z.unknown()).optional() }).optional(),
 });
 
-/**
- * The ids of Gmail rows still on Google's hosted MCP server. A row converted by V30 has the `builtin` transport and is not found,
- * so the conversion and the secret sweep before it do nothing the second time.
- */
-function hostedGmailRows(db: Database): string[] {
+/** The ids of a catalog entry's rows whose transport is not `type` yet, so a conversion to it does nothing the second time. */
+function rowsNotOn(db: Database, catalogId: string, type: string): string[] {
   const present = db
     .query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'integrations'")
     .get();
   if (!present) return [];
   return db
-    .query<{ id: string; transport: string }, []>(
-      "SELECT id, transport FROM integrations WHERE catalog_id = 'gmail'",
+    .query<{ id: string; transport: string }, [string]>(
+      "SELECT id, transport FROM integrations WHERE catalog_id = ?",
     )
-    .all()
-    .filter((r) => StoredTransportType.parse(JSON.parse(r.transport)).type !== "builtin")
+    .all(catalogId)
+    .filter((r) => StoredTransportType.parse(JSON.parse(r.transport)).type !== type)
     .map((r) => r.id);
 }
+
+/** The ids of Gmail rows still on Google's hosted MCP server. */
+const hostedGmailRows = (db: Database) => rowsNotOn(db, "gmail", "builtin");
 
 /** The built-in Gmail tool that replaces each tool of the hosted server; the four label tools became one. */
 const HOSTED_GMAIL_TOOLS: Record<string, { replacedBy: string; readOnly: boolean }> = {
@@ -656,6 +656,16 @@ async function sweepHostedGmailSecrets(db: Database, secrets: SecretStore): Prom
   }
 }
 
+// The host calls Google's Calendar server itself. The scopes are the same, so the row keeps its sign-in, its state and the owner's
+// tool settings; stored tools outside the service's table are removed at start.
+const SCHEMA_V31 = (db: Database) => {
+  for (const id of rowsNotOn(db, "google-calendar", "google"))
+    db.query("UPDATE integrations SET transport = ? WHERE id = ?").run(
+      JSON.stringify({ type: "google", service: "google-calendar" }),
+      id,
+    );
+};
+
 const MIGRATIONS = [
   SCHEMA_V1,
   SCHEMA_V2,
@@ -687,6 +697,7 @@ const MIGRATIONS = [
   SCHEMA_V28,
   SCHEMA_V29,
   SCHEMA_V30,
+  SCHEMA_V31,
 ];
 
 /** The schema version this binary writes and the newest database it can open. */

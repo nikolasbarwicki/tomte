@@ -1,3 +1,5 @@
+import { GoogleError, safeGoogleText } from "../google/client.ts";
+
 const REQUEST_TIMEOUT_MS = 30_000;
 
 type Query = Record<string, string | number | readonly string[] | undefined>;
@@ -16,43 +18,21 @@ export interface GmailApi {
   call(op: string, req: GmailRequest, ref?: string): Promise<unknown>;
 }
 
-/** A Gmail API failure. `message` is safe to show a bot: Google's text without URLs or token-like strings. */
-export class GmailError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    /** Google's machine-readable reason, such as `rateLimitExceeded` or `insufficientPermissions`. */
-    readonly reason?: string,
-  ) {
-    super(message);
-  }
-
-  /** The sign-in itself is the problem: Gmail rejected the token, or the grant lacks a scope a tool needs. Only a new sign-in helps. */
-  get signInLost(): boolean {
-    return (
-      this.status === 401 || (this.status === 403 && this.reason === "insufficientPermissions")
-    );
-  }
-}
-
-/** URLs and token-like strings never reach a bot through an error message. */
-const URL_OR_TOKEN = /https?:\/\/\S+|\bya29\.[\w.-]+|\b[\w-]{40,}\b/g;
-
-async function failure(res: Response): Promise<GmailError> {
+/** An error answer of the Gmail API, with Google's text made safe to show a bot. */
+async function failure(res: Response): Promise<GoogleError> {
   let message: string | undefined;
   let reason: string | undefined;
   try {
     const body = (await res.json()) as {
       error?: { message?: unknown; errors?: { reason?: unknown }[] };
     };
-    if (typeof body.error?.message === "string")
-      message = body.error.message.replace(URL_OR_TOKEN, "[removed]").slice(0, 300);
+    if (typeof body.error?.message === "string") message = safeGoogleText(body.error.message);
     const first = body.error?.errors?.[0]?.reason;
     if (typeof first === "string") reason = first;
   } catch {
     // An answer that is not JSON gets the generic text for its status.
   }
-  return new GmailError(
+  return new GoogleError(
     res.status,
     message ??
       (res.status === 401
@@ -97,7 +77,7 @@ export function createGmailApi(o: {
           });
         } catch {
           o.log(`[gmail] ${label} failed before an answer`);
-          throw new GmailError(0, "Gmail could not be reached");
+          throw new GoogleError(0, "Gmail could not be reached");
         }
         o.log(`[gmail] ${label} -> ${res.status}`);
         return res;

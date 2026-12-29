@@ -2,7 +2,7 @@
 
 Checked on 2026-12-29 against Google's guides and an unauthenticated `tools/list` answer from each server. No call was made with a signed-in Google account. **[V]** marks a fact read in a source, **[I]** an inference.
 
-Calendar, Drive, Docs and Sheets connect to Google's hosted MCP servers. Gmail is a built-in integration on the Gmail REST API ([ADR 0012](../../adr/0012-gmail-is-a-built-in-integration-on-the-rest-api.md)). The earlier sign-in research is in [google-oauth-research.md](../google-oauth-research.md).
+Calendar, Drive, Docs and Sheets connect to Google's hosted MCP servers. For Calendar the host is the MCP client and gives the Claude CLI an in-process server (`packages/host/src/integrations/google/`); for the others the CLI connects itself. Gmail is a built-in integration on the Gmail REST API ([ADR 0012](../../adr/0012-gmail-is-a-built-in-integration-on-the-rest-api.md)). The earlier sign-in research is in [google-oauth-research.md](../google-oauth-research.md).
 
 ## Shared facts [V]
 
@@ -16,7 +16,7 @@ Calendar, Drive, Docs and Sheets connect to Google's hosted MCP servers. Gmail i
 - **No dynamic client registration.** `https://<host>/.well-known/oauth-protected-resource/mcp/v1` names `https://accounts.google.com/` as the authorization server and `header` as the only bearer method. Google's OpenID configuration has no `registration_endpoint`. The catalog entries therefore use `{ kind: "oauth", client: "own" }`.
 - **The client must be marked for an agent.** The servers reject a user's OAuth client that does not have **Use this client for an AI-powered agent** selected.
 - **`tools/list` needs no sign-in.** Google checks the token and its scopes on `tools/call`, so a successful `tools/list` does not prove that the sign-in works.
-- **Refresh tokens.** A Web application client gets one only when it asks for offline access, with `access_type=offline` or the `offline_access` scope next to an API scope. `prompt=consent` makes Google issue a new one for an app the user already authorized. The hosted entries send both parameters through `withOfflineAccess`. The built-in Gmail sign-in sends them itself.
+- **Refresh tokens.** A Web application client gets one only when it asks for offline access, with `access_type=offline` or the `offline_access` scope next to an API scope. `prompt=consent` makes Google issue a new one for an app the user already authorized. The hosted entries send both parameters through `withOfflineAccess`. The Gmail and Calendar sign-ins send them themselves.
 
 ## Setup
 
@@ -44,7 +44,7 @@ The servers ask the user to approve some calls through MCP form elicitation, pro
 - A call that needs approval fails with `MissingRequiredClientCapability` when the client does not declare elicitation support.
 - `/mcp/v1self` is a second endpoint for clients without elicitation. It leaves out some tools, for example `delete_event` on Calendar and `share_file` on Drive.
 
-Tomte has no elicitation handler. A call that needs Google's approval therefore probably fails on the hosted entries [I].
+On Calendar the host declares elicitation support but cannot show Google's request yet: such a call ends as a tool error that says nothing was run. On the entries the CLI connects to, a call that needs Google's approval probably fails [I].
 
 ## Scope classification
 

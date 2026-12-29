@@ -18,7 +18,7 @@ export class ToolInputError extends Error {}
 /**
  * One tool of the built-in Gmail server. Its name, description and input schema are the server's public interface; its verb class
  * decides the default policy, the annotations and whether it is locked (`../verbs.ts`). `run` returns the text the bot reads and
- * throws a `GmailError` for an API failure or a `ToolInputError` for a call it cannot carry out.
+ * throws a `GoogleError` for an API failure or a `ToolInputError` for a call it cannot carry out.
  */
 export interface GmailTool {
   name: string;

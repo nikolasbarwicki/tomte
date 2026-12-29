@@ -191,7 +191,7 @@ function calendarRow() {
     id,
     catalogId: calendar.id,
     name: calendar.id,
-    transport: { type: "http", url: defined(calendar.url) },
+    transport: { type: "google", service: "google-calendar" },
     auth: calendar.auth,
     enabled: true,
     state: "disconnected",

@@ -2,7 +2,15 @@ import { expect, test } from "bun:test";
 
 import type { CatalogCategory, Integration, IntegrationTool } from "@tomte/contract/events";
 
-import { byCategory, health, listSections, needsAttention, toolGroups } from "./model.ts";
+import {
+  byCategory,
+  endpoint,
+  health,
+  host,
+  listSections,
+  needsAttention,
+  toolGroups,
+} from "./model.ts";
 
 const tool = (
   name: string,
@@ -119,4 +127,14 @@ test("built-ins to connect group by category in catalog order, and search filter
   ]);
   expect(groups("pages")).toEqual([["Productivity", ["Notion"]]]);
   expect(groups("issues")).toEqual([["Engineering", ["Linear", "Sentry"]]]);
+});
+
+test("a server the host calls or runs itself is named without an address", () => {
+  const google = integration("Google Calendar", {
+    transport: { type: "google", service: "google-calendar" },
+  });
+  expect([host(google), endpoint(google)]).toEqual(["Google", "Google's MCP server"]);
+  const gmail = integration("Gmail", { transport: { type: "builtin", service: "gmail" } });
+  expect([host(gmail), endpoint(gmail)]).toEqual(["Built in", "Runs inside Tomte"]);
+  expect(host(integration("Notion"))).toBe("x.test");
 });
