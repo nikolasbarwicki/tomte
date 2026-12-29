@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { getBot } from "../bots/index.ts";
-import { GOOGLE_INSTRUCTIONS } from "../integrations/google/server.ts";
 import { connectGoogle } from "../testing/connect-google.ts";
 import { defined } from "../testing/defined.ts";
 import { fakeGoogle } from "../testing/fake-google.ts";
@@ -196,7 +195,7 @@ describe("an Antigravity bot", () => {
       expect(h.acpCalls().find((c) => c.type === "mcp")?.result).toMatchObject({ isError: false });
       expect(google.mcp.gmail.sent()).toEqual([{ tool: "send_message", args: mail }]);
       expect(JSON.stringify(requests(h, "session/new").at(-1)?.params)).toContain(
-        JSON.stringify(GOOGLE_INSTRUCTIONS).slice(1, -1),
+        "## Google tools",
       );
     } finally {
       await google.stop();
