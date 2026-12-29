@@ -259,6 +259,9 @@ describe("a host restart with two agents running", () => {
 
     await send("drop ALPHA");
     await host.until(() => log.getTask("agent-1")?.status === "cancelled");
+    await host.until(() =>
+      watch.events().some((e) => e.taskId === "agent-1" && e.state === "cancelled"),
+    );
     watch.stop();
 
     expect(log.getTask("agent-2")?.status).toBe("interrupted");

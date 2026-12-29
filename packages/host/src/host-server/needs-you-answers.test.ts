@@ -253,7 +253,7 @@ describe("answering a needs-you item whose bot is waiting on a question about it
       await sendAnswer("typed answer", eventId),
     );
     expect(queued.outcome).toBe("queued");
-    expect(page.rows()[eventId]).toBe("open");
+    await host.until(() => page.rows()[eventId] === "open");
 
     host.release();
     await host.until(() => page.asks().length === 1);
