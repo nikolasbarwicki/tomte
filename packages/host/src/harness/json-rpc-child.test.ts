@@ -80,4 +80,39 @@ describe("a JSON-RPC child", () => {
     for (let i = 0; i < 100 && alive(pid); i++) await Bun.sleep(20);
     expect(alive(pid)).toBe(false);
   });
+
+  // `left` is a process the CLI leaves behind, which keeps its stderr open. Its delays are real, as no fake clock reaches a process.
+  const exits = (left: string) => {
+    const child = new JsonRpcChild(
+      {
+        name: "Agent",
+        path: "/bin/sh",
+        args: ["-c", `(${left}) & exit 3`],
+        env: process.env,
+        cwd: dir,
+        log: () => {},
+      },
+      { notified: () => {}, asked: () => undefined },
+    );
+    children.push(child);
+    return child.request("text", {});
+  };
+
+  test.skipIf(process.platform === "win32")(
+    "that exits is reported with words that arrive after its exit",
+    async () => {
+      await expect(exits("sleep 0.1; echo out of quota >&2")).rejects.toThrow(
+        "Agent exited (3): out of quota",
+      );
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "that exits is reported although a process it left keeps its output open",
+    async () => {
+      const started = Date.now();
+      await expect(exits("sleep 4")).rejects.toThrow("Agent exited (3)");
+      expect(Date.now() - started).toBeLessThan(3000);
+    },
+  );
 });

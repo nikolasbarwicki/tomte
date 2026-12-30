@@ -19,6 +19,8 @@ export interface ChildLaunch {
 const STDERR_TAIL = 2000;
 /** How long a CLI told to stop may take before it is killed. */
 const STOP_MS = 3000;
+/** How long after its exit a CLI's output is still read, as a process it left behind can keep that open. */
+const LAST_WORDS_MS = 500;
 
 /** Calls `line` for each line of a stream. Only LF ends a line: `node:readline` also splits on U+2028, which a JSON string may hold. */
 function eachLine(stream: Readable, line: (l: string) => void) {
@@ -65,12 +67,18 @@ export class JsonLinesChild {
     this.child.stdin.on("error", () => {});
     this.child.on("error", (e) => this.end(new Error(`${name} could not start: ${e.message}`)));
     this.child.on("exit", (code, signal) => {
-      const tail = this.stderr.trim();
-      this.end(
-        new Error(
-          `${name} exited (${code ?? signal})${tail ? `: ${tail.split("\n").slice(-5).join(" | ")}` : ""}`,
-        ),
-      );
+      const report = () => {
+        clearTimeout(timer);
+        const tail = this.stderr.trim();
+        this.end(
+          new Error(
+            `${name} exited (${code ?? signal})${tail ? `: ${tail.split("\n").slice(-5).join(" | ")}` : ""}`,
+          ),
+        );
+      };
+      // Why it exited can still be in the pipe; `close` comes once that is read to its end.
+      const timer = setTimeout(report, LAST_WORDS_MS);
+      this.child.on("close", report);
       if (this.leadsGroup) this.kill("SIGTERM");
     });
   }
