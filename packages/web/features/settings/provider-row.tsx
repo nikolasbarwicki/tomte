@@ -1,5 +1,5 @@
 import { CaretDownIcon } from "@phosphor-icons/react";
-import type { ReactNode } from "react";
+import { useCallback, useRef, type ReactNode } from "react";
 
 import { BotAvatar } from "@/components/bot-avatar.tsx";
 import { Button } from "@/components/ui/button";
@@ -40,6 +40,13 @@ export function ProviderRow({
   const label = statusLabel(p);
   const busy = p.checking || p.install.state === "installing";
   const attention = groupOf(p) === "attention";
+  // The row's own button is gone once the row is open, so the panel it opened takes the focus the button had.
+  const takeFocus = useRef(false);
+  const panel = useCallback((el: HTMLDivElement | null) => {
+    if (!el || !takeFocus.current) return;
+    takeFocus.current = false;
+    el.focus();
+  }, []);
   return (
     <Collapsible open={open} onOpenChange={onOpenChange} render={<li />}>
       <div className="hover:bg-accent/40 relative flex items-center gap-3 px-4 py-3">
@@ -72,7 +79,10 @@ export function ProviderRow({
           <RowAction
             provider={p}
             primary={attention}
-            onOpen={() => onOpenChange(true)}
+            onOpen={() => {
+              takeFocus.current = true;
+              onOpenChange(true);
+            }}
             onChange={onChange}
           />
         )}
@@ -85,7 +95,13 @@ export function ProviderRow({
         />
       </div>
       <CollapsibleContent className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-200 ease-out data-ending-style:h-0 data-starting-style:h-0 motion-reduce:transition-none">
-        <div className="grid grid-cols-1 gap-6 px-4 pt-2 pb-6 sm:pl-14">
+        <div
+          ref={panel}
+          role="group"
+          aria-label={p.name}
+          tabIndex={-1}
+          className="focus-visible:ring-ring/50 grid grid-cols-1 gap-6 px-4 pt-2 pb-6 outline-none focus-visible:ring-3 focus-visible:ring-inset sm:pl-14"
+        >
           {p.status === "connected" ? (
             <ReadyDetails provider={p} usage={usage} onChange={onChange} />
           ) : (

@@ -252,6 +252,8 @@ try {
     await main.getByRole("button", { name: "Copy the Pi sign-in command" }).waitFor();
   });
   await main.getByRole("button", { name: "Sign in to Claude", exact: true }).click();
+  // The button is gone with the row open, so the panel has its focus.
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Claude");
   await state("models-claude-sign-in", async () => {
     await main.getByRole("button", { name: "Sign in", exact: true }).waitFor();
     // One row is open at a time.
