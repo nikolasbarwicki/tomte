@@ -235,6 +235,8 @@ export interface Running {
   /** Calls `listener` with each line of stdin, read as JSON. */
   onMessage: (listener: (message: never) => void) => void;
   exit: (code: number) => void;
+  /** Has `listener` called when the host kills the program, which then ends once it calls `exit`; without one it ends at once. */
+  onKill: (listener: () => void) => void;
 }
 
 /** What can be started, by path. */
@@ -259,6 +261,7 @@ class MemoryChild extends EventEmitter {
   exitCode: number | null = null;
   readonly signalCode = null;
   killed = false;
+  private killListener = () => this.exit(143);
 
   constructor(path: string, args: string[], o: StartOptions) {
     super();
@@ -283,6 +286,7 @@ class MemoryChild extends EventEmitter {
           this.stdout.write((typeof line === "string" ? line : JSON.stringify(line)) + "\n"),
         onMessage: (l) => (listener = l),
         exit: (code) => this.exit(code),
+        onKill: (l) => (this.killListener = l),
       });
       let rest = "";
       this.stdin.on("data", (chunk: Buffer) => {
@@ -307,7 +311,7 @@ class MemoryChild extends EventEmitter {
 
   kill() {
     this.killed = true;
-    this.exit(143);
+    this.killListener();
     return true;
   }
 }

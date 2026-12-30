@@ -17,7 +17,7 @@ Each bot has its own events URL and event token. A sender posts `POST /api/bots/
 
 Every kind except `progress` reaches the bot as untrusted text and shows as one compact transcript row, which updates to handled, dismissed or resolved and shows the relay result.
 
-A seventh kind, `notice`, is the host's own: it raises a notice about itself (a routine paused after 5 failed runs) from the source "Tomte". The route refuses it with 400. It never reaches the bot and has no transcript row; it counts as a Needs-you item and offers `Dismiss` only.
+A seventh kind, `notice`, is the host's own: it raises a notice about itself (a routine run that failed or was interrupted, a routine paused after 5 failed runs) from the source "Tomte". The route refuses it with 400. It never reaches the bot and has no transcript row; it counts as a Needs-you item and offers `Dismiss` only.
 
 **Work tab** (bot panel). One card per source, most urgent first, with status, step and `done/total`. A snapshot (a step plus up to 200 items) comes only from direct route posts; each replaces the last. `tomte-notify` sends none, so its sources show events and times only. Click a card for the detail: `Status`, `Focus`, `Pause` (chat messages to the bot), items by group, and a timeline. Archive is disabled while any item is open, and the host answers 409 too. An archived source returns if it posts again.
 
