@@ -194,8 +194,19 @@ describe("steering", () => {
     expect(tasks.view().running).toMatchObject([{ steers: 2 }]);
 
     await session(id).say("Second answer.");
-    expect(reports(id)).toEqual(["Second answer."]);
+    expect(reports(id)).toEqual(["First answer.\n\nSecond answer."]);
     expect(sessions).toHaveLength(1);
+  });
+
+  test("a task that fails after it was steered reports what it had from every turn", async () => {
+    const id = await start("alpha");
+    tasks.steer(id, "Add Aider.");
+    await session(id).say("First answer.");
+    session(id).o.onText("Half of the second.");
+    await session(id).fail("the CLI exited");
+    expect(reports(id)).toEqual([
+      "This one failed (the CLI exited). Here is what it had before it broke:\n\nFirst answer.\n\nHalf of the second.",
+    ]);
   });
 
   test("an instruction to a task that ended resumes its session, and it reports again", async () => {
@@ -465,7 +476,7 @@ describe("a card of a task", () => {
     // The owner's answer is not an instruction of the front's.
     expect(log.events("steer", id)).toEqual([]);
     await session(id).say("Team it is.");
-    expect(reports(id)).toEqual(["Team it is."]);
+    expect(reports(id)).toEqual(["I asked; I will go on when you answer.\n\nTeam it is."]);
   });
 
   test("an answer after a restart resumes the task, which the front is not asked to do", async () => {

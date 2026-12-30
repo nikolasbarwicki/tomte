@@ -144,7 +144,7 @@ test("a running task is steered in its own thread, a queued one starts by itself
 
   host.harnessAllow("codex", "finish");
   await host.until(() => of("report").length === 1);
-  expect(of("report")[0]?.text).toBe("In the EU it costs 20 euros.");
+  expect(of("report")[0]?.text).toBe("First answer.\n\nIn the EU it costs 20 euros.");
   const [brief, instruction] = tasksHeard();
   expect(instruction).toMatchObject({ text: "Only EU.", threadId: brief?.threadId });
   await host.until(() => tasksHeard().some((t) => t.text.includes("BRIEF(compare)")));

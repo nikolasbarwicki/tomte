@@ -147,8 +147,10 @@ interface Run {
   over: boolean;
   /** Its session has answered, so its native id is worth keeping. */
   started: boolean;
-  /** The last thing the agent said. */
+  /** The last thing the agent said in the turn that runs. */
   said: string;
+  /** What it replied in each turn that is over; its report holds them all. */
+  replies: string[];
   /** How many of its calls wait for the owner, and the status line from before the first. */
   cards: number;
   before?: string | undefined;
@@ -280,7 +282,7 @@ export class Tasks {
     });
     return {
       ok: true,
-      text: was ? "It gets the instruction after its current step." : "It is running again.",
+      text: was ? "It gets the instruction after its current turn." : "It is running again.",
     };
   }
 
@@ -408,23 +410,35 @@ export class Tasks {
   /** Runs a task that the log already has as running. */
   private run(t: LoopTask, prompt: string, status: string, taking: (() => void)[] = []): void {
     this.setStatus(t.taskId, status);
-    const run: Run = { steers: [], taking, over: false, started: false, said: "", cards: 0 };
+    const run: Run = {
+      steers: [],
+      taking,
+      over: false,
+      started: false,
+      said: "",
+      replies: [],
+      cards: 0,
+    };
     this.runs.set(t.taskId, run);
     this.d.changed();
     this.work(t, run, prompt).catch((e: Error) => {
       if (run.over) return;
+      const had = [...run.replies, run.said].filter(Boolean).join("\n\n");
       // Nobody is left to use an answer to them.
       this.d.dropCards(t.taskId);
       this.finish(
         t.taskId,
         run,
         "failed",
-        `This one failed (${e.message}).${run.said ? ` Here is what it had before it broke:\n\n${run.said}` : " It left no output."}`,
+        `This one failed (${e.message}).${had ? ` Here is what it had before it broke:\n\n${had}` : " It left no output."}`,
       );
     });
   }
 
-  /** The task's turns, one after another, until nothing is left to tell it; what it said last is its report. */
+  /**
+   * The task's turns, one after another, until nothing is left to tell it. Its report is every turn's reply: a turn it was steered
+   * after is often the one that holds the findings.
+   */
   private async work(t: LoopTask, run: Run, prompt: string): Promise<void> {
     const on =
       t.model !== undefined && t.effort !== undefined
@@ -460,6 +474,8 @@ export class Tasks {
         return send(text);
       });
       this.keepSession(t.taskId, run);
+      if (said.trim()) run.replies.push(said.trim());
+      run.said = "";
       while (!run.over && !run.steers.length && this.d.asking(t.taskId)) {
         this.setStatus(t.taskId, "Waiting for your answer");
         await new Promise<void>((resolve) => {
@@ -472,7 +488,7 @@ export class Tasks {
           t.taskId,
           run,
           "done",
-          said.trim() || "(The task finished without a report.)",
+          run.replies.join("\n\n") || "(The task finished without a report.)",
         );
     }
   }

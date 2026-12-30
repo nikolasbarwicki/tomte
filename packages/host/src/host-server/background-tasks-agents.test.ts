@@ -354,7 +354,7 @@ describe("a background-tasks bot's parallel tasks", () => {
     host.allow("end-alpha");
     await host.until(() => reportsIn(watch.events()).length > 0);
     expect(reportsIn(watch.events())).toEqual([
-      { type: "report", taskId: alpha, text: REPORT, at: expect.any(Number) },
+      { type: "report", taskId: alpha, text: `Done.\n\n${REPORT}`, at: expect.any(Number) },
     ]);
     const heard = tasksHeard(host, bot).filter((t) => t.text === "Focus on pricing.");
     expect(heard).toHaveLength(1);
@@ -371,6 +371,32 @@ describe("a background-tasks bot's parallel tasks", () => {
       [beta, "cancelled", null],
       [queued.taskId, "running", null],
     ]);
+  });
+
+  test("a task steered after it wrote its report posts that report too, not only its reply to the instruction", async () => {
+    const bot = await backgroundTasksBot(host);
+    const watch = await watchEvents(host);
+    const tasks = tasksOf(host, bot);
+    const full = "FULL REPORT: X costs $20 a month.";
+    host.loopScript(
+      startsTask("research ALPHA"),
+      taskDoes("research ALPHA", [{ waitFor: "end-alpha" }], full),
+      frontCalls("also check Team", "steer_task", { id: "{task}", instruction: "Price Team." }),
+      { match: "Price Team.", steps: [{ result: "Team is $30." }] },
+    );
+
+    await say(host, "research ALPHA");
+    await tasks.running("research ALPHA");
+    await say(host, "also check Team");
+    await host.until(() => host.loopCalls().some((c) => c.tool === "steer_task" && c.result));
+    expect(host.loopCalls().at(-1)?.result?.content[0]?.text).toContain("after its current turn");
+    host.allow("end-alpha");
+
+    await host.until(() => frontHeard(host, bot).some((t) => t.startsWith("<task-ended")));
+    watch.stop();
+    const posted = `${full}\n\nTeam is $30.`;
+    expect(reportsIn(watch.events()).map((e) => e.text)).toEqual([posted]);
+    expect(frontHeard(host, bot).find((t) => t.startsWith("<task-ended"))).toContain(posted);
   });
 
   test("a fourth task is refused, and the front is told to queue it", async () => {
