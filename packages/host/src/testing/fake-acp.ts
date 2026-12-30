@@ -5,7 +5,8 @@
 //   sessions/<id>  each session's model and effort, so a later launch can resume it
 //   no-category    when it exists, the effort option comes without a category
 //   script.json    what a prompt does, in this order (see `Script`): exit with `crash` on stderr, say `before`, ask to run `execute` (only recorded)
-//                  or `shell` (really run in the working directory when allowed), call the MCP tool `mcp` (a list: all at once; with `asks: false`
+//                  or `shell` (really run in the working directory when allowed), as Antigravity
+//                  ask to write `write` (really written when allowed), call the MCP tool `mcp` (a list: all at once; with `asks: false`
 //                  without a permission request, as a CLI that never asks), reply `reply`
 //                  (`echo: <message>` when left out) in two pieces `pauseMs` apart, end on `stopReason` (`end_turn`) or fail with `error`. `once` runs the script
 //                  for one prompt only; `after` is a command an OpenCode wants once the turn has ended, `afterMcp` an MCP tool
@@ -25,7 +26,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -56,6 +57,7 @@ type Script = {
   before?: string;
   pauseMs?: number;
   execute?: string;
+  write?: { path: string; content: string };
   mcp?: McpCall | McpCall[];
   reply?: string;
   stopReason?: string;
@@ -250,6 +252,21 @@ async function prompt(params: { sessionId: string; prompt: { text?: string }[] }
     if (!allowed) return DENIED;
     if (script.shell !== undefined) spawnSync("sh", ["-c", script.shell]);
     record({ type: "ran", command });
+  }
+  if (script.write !== undefined) {
+    const { content } = script.write;
+    const file = resolve(script.write.path);
+    const allowed = await permitted(sessionId, {
+      toolCallId: randomUUID(),
+      name: "write_to_file",
+      title: script.write.path,
+      kind: "edit",
+      locations: [{ path: file }],
+      rawInput: { TargetFile: file, CodeContent: content },
+    });
+    if (!allowed) return DENIED;
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, content);
   }
   const calls = script.mcp ? [script.mcp].flat() : [];
   const refused = await Promise.all(

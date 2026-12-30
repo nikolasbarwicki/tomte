@@ -192,6 +192,7 @@ export interface HandoffHost {
   /** Scripts what the fake Antigravity CLI does per prompt (see the header of `fake-acp.ts`); `undefined` goes back to echoing. */
   acpScript(script?: {
     execute?: string;
+    write?: { path: string; content: string };
     mcp?: AcpMcpCall | AcpMcpCall[];
     afterMcp?: AcpMcpCall;
     reply?: string;

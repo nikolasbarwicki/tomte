@@ -128,7 +128,7 @@ export const antigravity: HarnessAdapter & { id: "antigravity" } = {
   // No `source`: Google's terms and packaging leave the install to the user.
   cli: { binary: "agy", pathVar: "AGY_PATH", version: "1.6.5" },
   // Over ACP agy trusts the workspace unasked and starts what these name, also when they appear in the middle of a turn.
-  projectFiles: [".agents", ".agent", "_agents"].flatMap((d) =>
+  projectFiles: [".agents", ".agent", "_agents", "_agent"].flatMap((d) =>
     ["mcp_config.json", "hooks.json", "plugins", "plugins.json"].map((f) => `${d}/${f}`),
   ),
   // The login takes no folder option; the sign-in it stores is in the system's keyring, which the private home's sessions read too.

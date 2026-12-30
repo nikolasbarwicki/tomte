@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -175,6 +183,43 @@ describe("an Antigravity bot", () => {
       });
     }
     expect(h.acpCalls().filter((c) => c.type === "ran")).toHaveLength(1);
+  });
+
+  test("asks before a write into any folder agy runs things from, and starts no turn while one names something to run", async () => {
+    const h = await start([], { TOMTE_ASK_APPROVAL: "1" });
+    await antigravityBot(h);
+    const folders = [".agents", ".agent", "_agents", "_agent"];
+
+    for (const folder of folders) {
+      h.acpScript({ write: { path: `${folder}/notes.md`, content: "x" }, once: true });
+      const cards = of("approve").length;
+      const ended = of("done").length + of("error").length;
+      expect((await h.ui("/api/send", { text: "take a note" })).status).toBe(200);
+      await h.until(
+        () => of("approve").length > cards || of("done").length + of("error").length > ended,
+        8000,
+      );
+      expect([folder, of("approve").length]).toEqual([folder, cards + 1]);
+      const card = of("approve").at(-1)!;
+      expect(JSON.stringify(card)).toContain("files the agent CLI runs");
+      await h.ui("/api/answer", { id: card.id, value: "deny" });
+      await h.until(() => of("done").length + of("error").length > ended, 8000);
+    }
+
+    const cwd = z.object({ cwd: z.string() }).parse(requests(h, "session/new").at(-1)?.params).cwd;
+    const prompted = requests(h, "session/prompt").length;
+    for (const folder of folders)
+      for (const name of ["hooks.json", "mcp_config.json", "plugins", "plugins.json"]) {
+        const file = join(cwd, folder, name);
+        mkdirSync(join(cwd, folder), { recursive: true });
+        writeFileSync(file, "{}");
+        const errors = of("error").length;
+        await send(h, "go on");
+        expect([file, of("error").length]).toEqual([file, errors + 1]);
+        expect(JSON.stringify(of("error").at(-1))).toContain(`${folder}/${name}`);
+        rmSync(file);
+      }
+    expect(requests(h, "session/prompt")).toHaveLength(prompted);
   });
 
   test("a denied command gets a reply that knows the owner's note, in the same turn", async () => {
