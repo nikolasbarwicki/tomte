@@ -159,10 +159,9 @@ describe("a background-tasks bot's researcher", () => {
     const [front, task] = host.launches();
     expect(front?.argv).toContain("--model=claude-haiku-5-5");
     expect(task?.argv).toContain("--model=opus");
-    expect(host.controls()).toContainEqual({
-      subtype: "apply_flag_settings",
-      settings: { effortLevel: "high" },
-    });
+    // A launch is recorded when the CLI starts, and its effort is set after that.
+    const high = { subtype: "apply_flag_settings", settings: { effortLevel: "high" } };
+    await host.until(() => host.controls().some((c) => Bun.deepEquals(c, high)));
     expect(tasksIn(watch.events())[0]).toMatchObject({ model: "opus", effort: "high" });
     expect(watch.events().some((e) => e.type === "info")).toBe(false);
     watch.stop();
@@ -393,6 +392,8 @@ describe("a background-tasks bot's parallel tasks", () => {
     host.allow("end-alpha");
 
     await host.until(() => frontHeard(host, bot).some((t) => t.startsWith("<task-ended")));
+    // The page's stream can get the report after the front has heard of it.
+    await host.until(() => reportsIn(watch.events()).length > 0);
     watch.stop();
     const posted = `${full}\n\nTeam is $30.`;
     expect(reportsIn(watch.events()).map((e) => e.text)).toEqual([posted]);

@@ -199,10 +199,11 @@ test("a task a restart cut off goes on in its own thread when the front resumes 
     { match: "Go on.", say: "X costs $20." },
   ]);
   await host.restart();
-  await host.until(() => tasks().status("research X") === "done");
+  // After the restart two CLIs start one after the other, the front's and then the task's; a loaded CI runner once took over 4 s.
+  await host.until(() => tasks().status("research X") === "done", 15_000);
   expect(tasks().log.events("report")).toMatchObject([{ taskId: id, text: "X costs $20." }]);
   expect(turns().find((t) => t.text.includes("Go on."))?.threadId).toBe(thread);
-});
+}, 30_000);
 
 test("offers no research task, as Codex has no web tools", async () => {
   host.harnessScript("codex", [{ ...starts("research X", "researcher"), say: "Hm." }]);
