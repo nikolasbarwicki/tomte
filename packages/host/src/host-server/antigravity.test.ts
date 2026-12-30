@@ -222,6 +222,26 @@ describe("an Antigravity bot", () => {
     expect(requests(h, "session/prompt")).toHaveLength(prompted);
   });
 
+  test("a write's card shows what would be written, and other content is asked about on its own", async () => {
+    const h = await start([], { TOMTE_ASK_APPROVAL: "1" });
+    await antigravityBot(h);
+    const path = join(temp, "outside.txt");
+    for (const content of ["ship it", "rm -rf ~"]) {
+      h.acpScript({ write: { path, content }, once: true });
+      const cards = of("approve").length;
+      const ended = of("done").length;
+      expect((await h.ui("/api/send", { text: "write it" })).status).toBe(200);
+      await h.until(() => of("approve").length > cards, 8000);
+      const card = of("approve").at(-1)!;
+      expect(JSON.parse(String(card.input))).toMatchObject({
+        file_path: path,
+        CodeContent: content,
+      });
+      await h.ui("/api/answer", { id: card.id, value: "deny" });
+      await h.until(() => of("done").length > ended, 8000);
+    }
+  });
+
   test("a command's card names the folder it runs in when that is not the session's", async () => {
     const h = await start([], { TOMTE_ASK_APPROVAL: "1" });
     await antigravityBot(h);
