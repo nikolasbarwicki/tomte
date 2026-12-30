@@ -128,7 +128,7 @@ export interface TasksDeps {
   tell: (text: string) => void;
   /** The task's turn is over; true when a card it opened still waits for the owner, whose answer then comes through `answered`. */
   asking: (taskId: string) => boolean;
-  /** The task was stopped, so the cards it opened are pointless. */
+  /** The task is over, so the cards it left open are pointless, and what it was allowed and did not use lapses. */
   dropCards: (taskId: string) => void;
   now?: () => number;
 }
@@ -424,8 +424,6 @@ export class Tasks {
     this.work(t, run, prompt).catch((e: Error) => {
       if (run.over) return;
       const had = [...run.replies, run.said].filter(Boolean).join("\n\n");
-      // Nobody is left to use an answer to them.
-      this.d.dropCards(t.taskId);
       this.finish(
         t.taskId,
         run,
@@ -502,6 +500,8 @@ export class Tasks {
 
   private finish(id: string, run: Run, status: "done" | "failed", report: string) {
     this.end(id, status);
+    // Nobody is left to use an answer to its cards, or an allow it did not use.
+    this.d.dropCards(id);
     const at = this.now();
     this.d.log.append({ kind: "report", taskId: id, at, text: report });
     this.d.emit({ type: "report", taskId: id, text: report, at });

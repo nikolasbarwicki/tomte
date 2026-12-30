@@ -123,6 +123,8 @@ export interface Waits {
   cards(botId: string): ServerEvent[];
   /** Allows a tool call once when the user approved exactly this input and no call has used that approval yet. */
   consumeApproval(botId: string, tool: string, input: Record<string, unknown>): boolean;
+  /** A background task ended: what it was allowed and has not used allows no later call. */
+  dropAllowances(botId: string, taskId: string): void;
   /**
    * A Google confirmation the owner allowed for exactly this bot, tool and input, in the last 24 hours, that no call has used; one of a
    * routine run counts only until the run ends. Reading it uses it up, so of two calls made at once one gets it. `restore` undoes that.
@@ -446,6 +448,7 @@ export function createWaits(o: WaitsOptions): Waits {
         .open(botId)
         .filter((w) => handlers.has(w.kind))
         .map((w) => handlerOf(w.kind).card(w)),
+    dropAllowances: (botId, taskId) => store.dropAllowances(botId, taskId, now()),
     consumeApproval: (botId, tool, input) =>
       store.consumeAllowance(botId, tool, canonicalInput(input), now()),
     takeConfirmation(botId, tool, input) {

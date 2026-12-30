@@ -80,7 +80,15 @@ export interface ChatsDeps extends ThreadEnv {
   waits: ParkingWaits &
     Pick<
       Waits,
-      "cards" | "list" | "unsent" | "find" | "answer" | "park" | "resolve" | "restoreConfirmation"
+      | "cards"
+      | "list"
+      | "unsent"
+      | "find"
+      | "answer"
+      | "park"
+      | "resolve"
+      | "restoreConfirmation"
+      | "dropAllowances"
     >;
   /** The name of the routine a run belongs to, for the sidebar's Needs-you sources. */
   routineName(runId: string): string | undefined;
@@ -713,6 +721,7 @@ export function createChats(deps: ChatsDeps): Chats {
       dropCards(taskId) {
         for (const w of cardsOf(bot, taskId))
           deps.waits.resolve(w.id, "cancelled", "its task is over");
+        deps.waits.dropAllowances(bot.id, taskId);
       },
       onText(text) {
         if (!text.trim()) return;

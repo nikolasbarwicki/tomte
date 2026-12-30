@@ -310,4 +310,39 @@ describe("approvals asked of a worker", () => {
     ]);
     watch.stop();
   });
+
+  test("an allow the task never used ends with it: a later task's same command asks again", async () => {
+    const h = await start([], { TOMTE_ASK_APPROVAL: "1" });
+    const bot = await backgroundTasksBot(h);
+    const watch = await watchEvents(h);
+    const first = startsWorker([BASH]);
+    h.loopScript(...first);
+    await say(h, GOAL);
+    await h.until(() => cardsOf(watch, "approve").length === 1);
+    watch.stop();
+    const id = String(defined(cardsOf(watch, "approve")[0]).id);
+
+    // After the restart no call waits for the answer, and the resumed task ends without making the call again.
+    const LATER = "count the invoices";
+    h.loopScript(
+      ...first,
+      { match: "ls invoices", steps: [{ result: "Not needed after all." }] },
+      startsTask(LATER, { agent: "worker" }),
+      taskDoes(LATER, [BASH]),
+    );
+    await h.restart();
+    expect((await h.ui("/api/answer", { id, value: "allow" })).status).toBe(200);
+    await h.until(() => tasksOf(h, bot).status(GOAL) === "done");
+
+    const later = await watchEvents(h);
+    // A page connecting is replayed the first card too.
+    const asked = () => cardsOf(later, "approve").filter((c) => String(c.id) !== id);
+    await say(h, LATER);
+    await h.until(() => asked().length > 0 || tasksOf(h, bot).status(LATER) === "done");
+    expect(asked()).toMatchObject([
+      { tool: "Bash", reason: `shell command, for the task "${LATER}"` },
+    ]);
+    expect(h.permissionResults()).toEqual([]);
+    later.stop();
+  });
 });

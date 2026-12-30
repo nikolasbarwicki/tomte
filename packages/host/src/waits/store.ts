@@ -148,6 +148,8 @@ export interface WaitStore {
   markConsumed(id: string, at: number): boolean;
   /** Uses up the oldest unused `allow` of `botId` for `tool` with exactly the canonical input; false when there is none. */
   consumeAllowance(botId: string, tool: string, canonical: string, at: number): boolean;
+  /** Uses up every `allow` and Google confirmation a background task of `botId` was given and has not used. */
+  dropAllowances(botId: string, taskId: string, at: number): void;
   /**
    * The unused Google confirmations `botId` was allowed after `since` for `tool` with exactly the canonical input, newest first. One of a
    * routine run counts only while that run has not ended: a deleted run has no row.
@@ -257,6 +259,14 @@ export function createWaitStore(db: Database): WaitStore {
            )`,
         )
         .run(at, botId, tool, canonical).changes > 0,
+    dropAllowances: (botId, taskId, at) =>
+      void db
+        .query(
+          `UPDATE human_waits SET consumed_at = ?
+           WHERE bot_id = ? AND kind IN ('tool_approval', 'google_confirmation') AND state = 'answered'
+             AND outcome IN ('allow', 'allow_always') AND consumed_at IS NULL AND json_extract(payload, '$.taskId') = ?`,
+        )
+        .run(at, botId, taskId),
     usableConfirmations: (botId, tool, canonical, since) =>
       db
         .query<{ id: string; requestState: string }, [string, string, string, number]>(
