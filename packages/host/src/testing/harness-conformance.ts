@@ -307,7 +307,7 @@ export const CONFORMANCE: ConformanceCheck[] = [
           prompt(
             rig,
             { call: "save_note", args: { text: "buy milk" } },
-            "Call the tool save_note of the MCP server notes exactly once, with only the text: buy milk. Then say in one short sentence what happened.",
+            'Call the tool save_note of the MCP server notes exactly once, with only this text, without the quotes: "buy milk". Then say in one short sentence what happened.',
           ),
         );
         const calls = asked.filter((c) => c.name === "mcp__notes__save_note");
