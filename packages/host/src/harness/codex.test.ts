@@ -230,6 +230,19 @@ describe.skipIf(process.platform === "win32")("a Codex session", () => {
       expect(existsSync(join(cwd, f))).toBe(false);
   });
 
+  test("declines a change with a parked part though a later part is allowed", async () => {
+    const s = await session();
+    decide = (call) =>
+      String(call.input.file_path).endsWith("a.txt")
+        ? { allow: false, message: "sent to the owner", parked: true }
+        : { allow: true, input: call.input };
+    next({ patch: ["a.txt", "b.txt"] });
+    await s.prompt("write them");
+    expect(asked).toHaveLength(2);
+    expect(calls().find((c) => c.type === "answer")?.result).toEqual({ decision: "decline" });
+    for (const f of ["a.txt", "b.txt"]) expect(existsSync(join(cwd, f))).toBe(false);
+  });
+
   test("asks about both ends of a move, and names a deletion as one", async () => {
     const s = await session();
     const [from, to, gone] = ["from.txt", "to.txt", "gone.txt"].map((f) => join(cwd, f));
