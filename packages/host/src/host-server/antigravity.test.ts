@@ -286,7 +286,8 @@ describe("an Antigravity bot", () => {
     expect((await h.ui("/api/answer", { id: ask.id, value: "postgres" })).status).toBe(200);
     await h.until(() => requests(h, "session/prompt").length === 2, 8000);
     expect(JSON.stringify(requests(h, "session/prompt").at(-1)?.params)).toContain("postgres");
-    expect(page!.stateOf(event)).toBe("acted");
+    // The page hears of it on its own stream, which may be behind the agent.
+    await h.until(() => page!.stateOf(event) === "acted");
   });
 
   /** A bot whose question about an event was parked, with the event's id and the question's card. */
@@ -318,7 +319,7 @@ describe("an Antigravity bot", () => {
     expect((await h.ui("/api/answer", { id: ask.id, value: "postgres" })).status).toBe(200);
     await h.until(() => requests(h, "session/prompt").length === 2, 8000);
     expect(lastPrompt(h)).toContain("postgres");
-    expect(page.stateOf(event)).toBe("acted");
+    await h.until(() => page!.stateOf(event) === "acted");
   });
 
   test("dismissing the event closes the parked question and tells the agent", async () => {
@@ -326,7 +327,7 @@ describe("an Antigravity bot", () => {
     expect((await h.ui("/api/bots/events/dismiss", { botId: id, id: event })).status).toBe(200);
     await h.until(() => requests(h, "session/prompt").length === 2, 8000);
     expect(lastPrompt(h)).toContain("the event it was about was closed");
-    expect(of("ask_expired")).toHaveLength(1);
+    await h.until(() => of("ask_expired").length === 1);
     expect((await h.ui("/api/answer", { id: ask.id, value: "postgres" })).status).toBe(404);
   });
 
