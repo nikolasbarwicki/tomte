@@ -171,6 +171,18 @@ describe("a session", () => {
     },
   );
 
+  test.each([
+    ["input", { ...read, rawInput: { path: "b" } }, { name: "Read", input: { file_path: "b" } }],
+    ["tool", { ...read, name: "write" }, { name: "Write", input: { file_path: "a" } }],
+  ])(
+    "an allow is not reused on the same call id for another %s",
+    async (_what, second, secondTool) => {
+      const { session, decided } = await open(true, { requests: [read, second] });
+      await session.prompt("go");
+      expect(decided).toEqual([{ name: "Read", input: { file_path: "a" } }, secondTool]);
+    },
+  );
+
   test("a turn that a denial ended is done; one that OpenCode cancelled by itself is not", async () => {
     const denied = await open(false, { execute: "touch x" });
     expect(await denied.session.prompt("go")).toMatchObject({ end: "done" });
