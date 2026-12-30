@@ -576,6 +576,24 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     routines: routines.list(botId),
   });
 
+  // Before the waits start: one that expired while the host was down can raise a notice, which the cards then hear of.
+  const phoneChat = createPhoneChat({ dataRoot, db, chats, now: o.now ?? Date.now });
+  const cards = createCards({
+    db,
+    channels,
+    chat: phoneChat,
+    sources: [
+      createEventCards({ events: externalEvents, chats }),
+      createWaitCards({ waits, chats, botName: (botId) => getBot(dataRoot, botId)?.name }),
+    ],
+    publicUrl: clientAt.publicUrl,
+    ...(o.now !== undefined && { now: o.now }),
+    ...(o.cards?.retryMs !== undefined && { retryMs: o.cards.retryMs }),
+  });
+  channels.handle((kind, inbound) => cards.receive(kind, inbound));
+  // A newly linked account gets the cards that waited for one.
+  channels.onLinked(() => void cards.sync());
+
   claude.start();
   upkeep.start();
   // Every kind has its handler by now: what a restart left unanswerable is cancelled, and overdue waits expire.
@@ -599,22 +617,6 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
   const serveBuiltUi = serveUi(o.ui ?? { read: async () => undefined });
 
   const devices = createDeviceAuth({ db, ...(o.now !== undefined && { now: o.now }) });
-  const phoneChat = createPhoneChat({ dataRoot, db, chats, now: o.now ?? Date.now });
-  const cards = createCards({
-    db,
-    channels,
-    chat: phoneChat,
-    sources: [
-      createEventCards({ events: externalEvents, chats }),
-      createWaitCards({ waits, chats, botName: (botId) => getBot(dataRoot, botId)?.name }),
-    ],
-    publicUrl: clientAt.publicUrl,
-    ...(o.now !== undefined && { now: o.now }),
-    ...(o.cards?.retryMs !== undefined && { retryMs: o.cards.retryMs }),
-  });
-  channels.handle((kind, inbound) => cards.receive(kind, inbound));
-  // A newly linked account gets the cards that waited for one.
-  channels.onLinked(() => void cards.sync());
   // A wait opening gets its card, and one closing any way gets its card edited.
   waits.subscribe(() => void cards.sync());
   const sessions = createDeviceSessions();
