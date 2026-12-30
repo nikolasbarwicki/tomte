@@ -22,6 +22,8 @@ const ToolInput = z
     command: z.string().optional().catch(undefined),
     /** Absent when the command runs in the session's folder; `cwd` is then there and says so. */
     workdir: z.string().optional().catch(undefined),
+    /** OpenCode takes it for `workdir` too. */
+    cwd: z.string().optional().catch(undefined),
     background: z.boolean().optional().catch(undefined),
   })
   .loose()
@@ -56,9 +58,10 @@ export function opencodeTool(call: AcpToolCall, cwd: string): ToolCall {
   if (path !== undefined && elsewhere(path)) return own;
   switch (call.name) {
     case "shell": {
-      const { command, workdir, background } = input;
+      const { command, background } = input;
       if (command === undefined) return own;
-      const dir = resolve(cwd, expandHome(workdir ?? cwd) ?? workdir ?? cwd);
+      const folder = input.workdir ?? input.cwd ?? cwd;
+      const dir = resolve(cwd, expandHome(folder) ?? folder);
       const there = dir === resolve(cwd) ? "" : `cd ${quoted(dir)} && `;
       return {
         name: "Bash",

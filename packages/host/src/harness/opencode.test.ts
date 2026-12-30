@@ -39,6 +39,16 @@ describe("what the host decides on", () => {
     expect(call("shell", { workdir: "/etc" }).name).toBe("shell");
   });
 
+  test.each(["workdir", "cwd"])(
+    "a folder sent as %s is on the card, which is also what an approval is kept by",
+    (spelling) => {
+      expect(call("shell", { command: "rm -rf build", [spelling]: "/x" })).toEqual({
+        name: "Bash",
+        input: { command: "cd '/x' && rm -rf build" },
+      });
+    },
+  );
+
   test("a call that names no tool is not taken for the one its title says", () => {
     expect(opencodeTool({ toolCallId: "1", title: "mcp__host__remember" }, CWD).name).toBe("tool");
   });
