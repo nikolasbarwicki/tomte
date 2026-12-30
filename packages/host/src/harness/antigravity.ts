@@ -23,8 +23,9 @@ const ToolInput = z.record(z.string(), z.unknown()).catch({});
 
 /**
  * Antigravity's tool calls under the names the host decides on. An MCP call (`call_mcp_tool`) becomes the server's tool; a
- * command becomes `Bash`, which says when it runs outside `cwd`, the session's folder; a change to a file `Write` and a read or search of one `Read`, so a path inside the workspace passes
- * as it does for Claude. A call without a path, or a change to several files, or of any other kind, keeps Antigravity's name and is asked about.
+ * command becomes `Bash`, which says when it runs outside `cwd`, the session's folder; a change to a file `Write` and a read or
+ * search of one `Read`, so a path inside the workspace passes as it does for Claude. A change to several files keeps Antigravity's
+ * name and lists them for the rules. A call without a path, or of any other kind, keeps its name and is asked about.
  */
 export function antigravityTool(call: AcpToolCall, cwd: string): ToolCall {
   const input = ToolInput.parse(call.rawInput);
@@ -53,6 +54,8 @@ export function antigravityTool(call: AcpToolCall, cwd: string): ToolCall {
     case "delete":
     case "move":
       if (path !== undefined) return { name: "Write", input: { ...input, file_path: path } };
+      if (call.locations && call.locations.length > 1)
+        return { name: call.name ?? call.kind, input, files: call.locations.map((l) => l.path) };
       break;
     case "read":
     case "search":

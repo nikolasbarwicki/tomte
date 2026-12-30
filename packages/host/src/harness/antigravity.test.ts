@@ -59,6 +59,19 @@ describe("Antigravity's tool calls", () => {
         locations: [...at("/w/b.txt"), ...at("/etc/passwd")],
       }).name,
     ).toBe("view_file");
+    // A change to several says which, so the rules judge each.
+    expect(
+      antigravityToolIn({
+        toolCallId: "4",
+        name: "multi_replace_file_content",
+        kind: "edit",
+        locations: [...at("/w/a"), ...at("/etc/passwd")],
+      }),
+    ).toEqual({
+      name: "multi_replace_file_content",
+      input: {},
+      files: ["/w/a", "/etc/passwd"],
+    });
     expect(
       antigravityToolIn({ toolCallId: "5", name: "write_to_file", kind: "edit", rawInput: "oops" }),
     ).toEqual({ name: "write_to_file", input: {} });

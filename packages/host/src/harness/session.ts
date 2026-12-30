@@ -40,6 +40,8 @@ export interface ToolCall {
   input: Record<string, unknown>;
   /** An `mcp__` name of a server that is not one of Tomte's: always asked about, whatever the name says. */
   foreign?: true;
+  /** The files a change to several touches, as the CLI names them; the rules judge it as one `Write` of each. */
+  files?: readonly string[];
 }
 
 /** An allowed call runs with `input`, which the owner's approval can have changed; `byOwner` when the owner approved this very call. */

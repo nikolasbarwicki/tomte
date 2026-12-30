@@ -110,6 +110,20 @@ export class Inbox implements AsyncIterable<SDKUserMessage> {
 const READ_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead"]);
 const WRITE_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
+/** A header of OpenCode's patch format that names a file. Matched loosely: a line too many only adds a check. */
+const PATCH_FILE = /^\s*\*\*\* (?:(?:Add|Update|Delete) File|Move to):(.*)$/gm;
+
+/** The files a change to several touches; undefined for any other call, and for a patch that does not say which. */
+function changedFiles({ name, input, files }: ToolCall): readonly string[] | undefined {
+  if (files) return files;
+  // OpenCode decodes a `value` wrapper and runs what is in it.
+  if (name !== "patch" || typeof input.patchText !== "string" || "value" in input) return undefined;
+  const paths = [...input.patchText.matchAll(PATCH_FILE)].map((m) => (m[1] ?? "").trim());
+  // A path that names another machine or a URL is no file here.
+  if (paths.length === 0 || paths.some((p) => !p || /^[^/\\]{2,}:/.test(p))) return undefined;
+  return paths;
+}
+
 /** Whether a tool belongs to one of the host's own MCP servers rather than to an integration. */
 export const isHostTool = (name: string) =>
   ["mcp__host__", "mcp__browser__", "mcp__bots__", "mcp__routines__"].some((p) =>
@@ -203,7 +217,7 @@ export function createToolRules(o: {
   };
   const isOwn = (name: string) =>
     isHostTool(name) || (o.own !== undefined && name.startsWith(o.own));
-  return async ({ name, input, foreign }) => {
+  const decide = async ({ name, input, foreign }: ToolCall): Promise<CallDecision> => {
     if (ALWAYS_ASK_TOOLS.has(name)) {
       if (o.delegate.attended?.() === false)
         return {
@@ -261,6 +275,20 @@ export function createToolRules(o: {
     }
     if (name === "Bash") return ask(name, input, "shell command");
     return ask(name, input, "tool requires approval");
+  };
+  return async (call) => {
+    const files = call.foreign ? undefined : changedFiles(call);
+    if (!files) return decide(call);
+    // One `Write` of each, as Codex's changes are judged, so that the folders of a task and the guarded ones hold for all. After a
+    // part that is parked the others are still asked about.
+    let refused: CallDecision | undefined;
+    for (const file_path of files) {
+      const d = await decide({ name: "Write", input: { ...call.input, file_path } });
+      if (d.allow) continue;
+      if (!d.parked) return d;
+      refused = d;
+    }
+    return refused ?? { allow: true, input: call.input };
   };
 }
 

@@ -268,6 +268,51 @@ describe("the rules of a front and of a background task", () => {
     expect(asked).toEqual([]);
   });
 
+  test("a change to several files is judged as a write of each, so none leaves a task's folders", async () => {
+    const rules = createToolRules({
+      cwd: "/work",
+      roots: ["/work"],
+      confined: true,
+      approveAll: true,
+      delegate,
+    });
+    const patch = (...headers: string[]) =>
+      rules({
+        name: "patch",
+        input: { patchText: ["*** Begin Patch", ...headers, "*** End Patch"].join("\n") },
+      });
+    asked.length = 0;
+    expect(await patch("*** Add File: a.txt", "+x", "*** Delete File: sub/b")).toMatchObject({
+      allow: true,
+    });
+    for (const headers of [
+      ["*** Add File: a.txt", "+x", "*** Update File: /etc/hosts"],
+      ["*** Update File: a.txt", "*** Move to: ../b"],
+      ["*** Delete File: ~/x"],
+    ])
+      expect([headers, (await patch(...headers)).allow]).toEqual([headers, false]);
+    const edit = (files: string[]) =>
+      rules({ name: "multi_replace_file_content", input: {}, files });
+    expect(await edit(["/work/a", "/work/b"])).toMatchObject({ allow: true });
+    expect(await edit(["/work/a", "/etc/hosts"])).toMatchObject({ allow: false });
+    expect(asked).toEqual([]);
+  });
+
+  test("a change to several files into a folder the agent CLI runs things from asks, whatever is always allowed", async () => {
+    const rules = createToolRules({
+      cwd: "/work",
+      roots: ["/work"],
+      guarded: [".agents"],
+      allows: () => true,
+      delegate,
+    });
+    asked.length = 0;
+    const files = ["/work/a", "/work/.agents/hooks.json"];
+    expect(await rules({ name: "edit_files", input: {}, files })).toMatchObject({ allow: false });
+    expect(asked).toEqual(["Write"]);
+    asked.length = 0;
+  });
+
   test("a free tool runs without a question where others are asked about", async () => {
     const allowed = rulesOf({ free: ["WebSearch"] });
     asked.length = 0;
