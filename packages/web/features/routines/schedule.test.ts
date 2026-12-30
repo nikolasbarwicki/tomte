@@ -103,14 +103,11 @@ test("a new routine's form starts as daily 09:00 in the browser zone, once-time 
     expr: "0 9 * * *",
     tz: browserZone(),
     catchUp: true,
-    notifyResult: false,
   });
 });
 
 test("an edited routine's form starts from its own schedule", () => {
-  const weekly = formFromRoutine(
-    routine(cron("45 17 * * 3"), { catchUp: true, notifyResult: true }),
-  );
+  const weekly = formFromRoutine(routine(cron("45 17 * * 3"), { catchUp: true }));
   expect(weekly).toMatchObject({
     name: "Digest",
     instruction: "Summarise",
@@ -119,7 +116,6 @@ test("an edited routine's form starts from its own schedule", () => {
     time: "17:45",
     tz: TZ,
     catchUp: true,
-    notifyResult: true,
   });
 
   const hourly = formFromRoutine(routine(cron("5 * * * *")));
@@ -128,7 +124,6 @@ test("an edited routine's form starts from its own schedule", () => {
     minute: 5,
     time: "09:00",
     catchUp: false,
-    notifyResult: false,
   });
 
   const custom = formFromRoutine(routine(cron("*/5 * * * *")));
@@ -151,7 +146,6 @@ test("presetFromForm reads only the fields its kind uses", () => {
     expr: "1 2 3 4 5",
     tz: TZ,
     catchUp: true,
-    notifyResult: false,
   };
   expect(presetFromForm({ ...base, kind: "hourly" })).toEqual({ kind: "hourly", minute: 7 });
   expect(presetFromForm({ ...base, kind: "daily" })).toEqual({ kind: "daily", time: "10:15" });

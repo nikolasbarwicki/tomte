@@ -1,4 +1,4 @@
-// Shared harness of the browser smokes (smoke-answer-ui, smoke-needs-you-ui, smoke-blocked-ui, smoke-answers, smoke-loop-ui, smoke-scroll-ui, smoke-channels-ui, smoke-harness-ui).
+// Shared harness of the browser smokes (smoke-answer-ui, smoke-needs-you-ui, smoke-blocked-ui, smoke-answers, smoke-loop-ui, smoke-scroll-ui, smoke-files-ui, smoke-harness-ui).
 // A smoke gets a fresh run directory under the OS temp folder, a web build in it (or the one named by SMOKE_WEB_DIST, which the
 // wrapper smoke-ui.ts builds once), the whole-host test harness (temporary data root, in-memory database and secrets, fake
 // Claude CLI), and headless Chrome in a fresh profile with the paired device's cookie. Nothing touches real app data, the

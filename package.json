@@ -20,7 +20,6 @@
     "smoke:answers": "bun scripts/smoke-answers.ts",
     "smoke:loop-ui": "bun scripts/smoke-loop-ui.ts",
     "smoke:scroll-ui": "bun scripts/smoke-scroll-ui.ts",
-    "smoke:channels-ui": "bun scripts/smoke-channels-ui.ts",
     "smoke:files-ui": "bun scripts/smoke-files-ui.ts",
     "smoke:harness-ui": "bun scripts/smoke-harness-ui.ts",
     "smoke:ui": "bun scripts/smoke-ui.ts",
