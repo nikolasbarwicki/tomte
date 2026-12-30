@@ -215,8 +215,11 @@ describe("a call the agent asked about first", () => {
       },
     });
     await ask();
-    const results = await Promise.all([call(), call(), call("send", { to: "bob" })]);
-    expect(results.filter((r) => r.isError)).toHaveLength(2);
+    // The call with the other input comes first, so it would take the decision if the input did not count.
+    expect((await call("send", { to: "bob" })).isError).toBe(true);
+    expect(ran).toEqual([]);
+    const results = await Promise.all([call(), call()]);
+    expect(results.filter((r) => r.isError)).toHaveLength(1);
     expect(decided).toHaveLength(3);
     expect(ran).toEqual([{ to: "anna" }]);
   });
