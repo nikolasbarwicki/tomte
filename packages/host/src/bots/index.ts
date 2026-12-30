@@ -46,7 +46,7 @@ export { TurnError, createUsageMeter, deleteBotUsage, sessionsOfBot } from "./us
 export { MEMORY_INSTRUCTIONS, memorySections, type HostDelegate } from "./session-kit.ts";
 export { instructionsPath, readMemory, userMemoryPath, writeMemory } from "./memory.ts";
 export { deleteActivity, getActivity, markSeen, recordMessage } from "./activity-store.ts";
-export { deleteOrigin, ownerMessageTimes, setOrigin } from "./origin-store.ts";
+export { deleteOrigin, ownerMessageTimes, recordOwnerMessage } from "./origin-store.ts";
 export { readBotOrder, writeBotOrder } from "./order-store.ts";
 export {
   allowTool,

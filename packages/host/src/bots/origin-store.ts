@@ -1,11 +1,11 @@
 import type { Database } from "bun:sqlite";
 
-/** Records that the owner's latest message to the bot came from `origin`, now. */
-export function setOrigin(db: Database, botId: string, origin: string, at: number) {
+/** Records that the owner wrote to the bot at `at`. */
+export function recordOwnerMessage(db: Database, botId: string, at: number) {
   db.query(
-    `INSERT INTO chat_origins (bot_id, origin, set_at) VALUES (?, ?, ?)
-     ON CONFLICT (bot_id) DO UPDATE SET origin = excluded.origin, set_at = excluded.set_at`,
-  ).run(botId, origin, at);
+    `INSERT INTO chat_origins (bot_id, set_at) VALUES (?, ?)
+     ON CONFLICT (bot_id) DO UPDATE SET set_at = excluded.set_at`,
+  ).run(botId, at);
 }
 
 /** When the owner last wrote to each bot they ever wrote to, by bot id. */

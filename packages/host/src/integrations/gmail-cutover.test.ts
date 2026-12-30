@@ -238,8 +238,8 @@ describe("rules and approvals given for the old tools", () => {
       "WebFetch",
     ])
       db.query("INSERT INTO tool_allowances VALUES ('bot', ?, 1)").run(tool);
-    db.run(`INSERT INTO routines (id, bot_id, name, instruction, schedule, active, catch_up, notify_result, created_at, updated_at)
-      VALUES ('r', 'bot', 'n', 'i', '{"kind":"hourly","minute":0}', 1, 0, 0, 1, 1)`);
+    db.run(`INSERT INTO routines (id, bot_id, name, instruction, schedule, active, catch_up, created_at, updated_at)
+      VALUES ('r', 'bot', 'n', 'i', '{"kind":"hourly","minute":0}', 1, 0, 1, 1)`);
     for (const run of ["gmail-run", "other-run"])
       db.query(
         "INSERT INTO routine_runs (id, routine_id, trigger, status, started_at, parked_at) VALUES (?, 'r', 'manual', 'waiting', 1, 2)",

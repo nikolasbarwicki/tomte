@@ -6,7 +6,7 @@ import {
   attachmentTags,
   botFilesPath,
   getBot,
-  setOrigin,
+  recordOwnerMessage,
 } from "../../bots/index.ts";
 import { withMentions, type Mention } from "../../handoffs/index.ts";
 import { json } from "../http.ts";
@@ -64,7 +64,7 @@ export function chatRoutes({
       );
       if (sent.outcome === "refused") return json(res, { error: sent.reason }, 409);
       // When the owner last wrote to each bot chooses the harness of a new one.
-      setOrigin(db, chat.bot.id, "web", Date.now());
+      recordOwnerMessage(db, chat.bot.id, Date.now());
       if (sent.outcome === "queued")
         return json(res, { ok: true, outcome: "queued", queued: sent.queued });
       json(res, { ok: true, outcome: sent.outcome });

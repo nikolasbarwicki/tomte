@@ -29,8 +29,8 @@ function vaultDatabase(dataRoot: string) {
       "INSERT INTO credential_entries VALUES (?, ?, 'https://example.com/login', 'https://example.com', 'ada', 1, 1)",
     ).run(id, `Label ${id}`);
   db.run("INSERT INTO credential_grants VALUES ('bot', 'e1', 1)");
-  db.run(`INSERT INTO routines (id, bot_id, name, instruction, schedule, active, catch_up, notify_result, created_at, updated_at)
-    VALUES ('r', 'bot', 'n', 'i', '{"kind":"hourly","minute":0}', 1, 0, 0, 1, 1)`);
+  db.run(`INSERT INTO routines (id, bot_id, name, instruction, schedule, active, catch_up, created_at, updated_at)
+    VALUES ('r', 'bot', 'n', 'i', '{"kind":"hourly","minute":0}', 1, 0, 1, 1)`);
   db.run(`INSERT INTO routine_runs (id, routine_id, trigger, status, started_at, parked_at)
     VALUES ('run', 'r', 'manual', 'waiting', 1, 2)`);
   db.run(`INSERT INTO human_waits (id, bot_id, kind, run_id, payload, actions, created_at, expires_at)
