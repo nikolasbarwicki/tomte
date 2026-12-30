@@ -55,14 +55,15 @@ Write another answer into `$FAKE_CLAUDE_DIR/result.txt` to change what it says. 
 
 `bun run check` is the gate: run it before you push (the pre-push hook does) and CI runs it on every pull request. It stops at the first failure, in this order:
 
-| Step      | Script      | What fails it                                                                                                                     |
-| --------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Format    | `fmt:check` | oxfmt would change a file. `bun run fmt` fixes it.                                                                                |
-| Lint      | `lint`      | oxlint, with type information.                                                                                                    |
-| Dead code | `knip`      | An unused file, export or dependency. Delete it rather than exporting it.                                                         |
-| Types     | `typecheck` | `tsc` in every package, then `scripts/`.                                                                                          |
-| Layering  | `depcheck`  | dependency-cruiser: an import that crosses the module rules of [ADR-0003](docs/adr/0003-feature-modules-and-dependency-rules.md). |
-| Tests     | `test`      | `bun test` on four workers, then the coverage gates.                                                                              |
+| Step      | Script          | What fails it                                                                                                                     |
+| --------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Format    | `fmt:check`     | oxfmt would change a file. `bun run fmt` fixes it.                                                                                |
+| Lint      | `lint`          | oxlint, with type information.                                                                                                    |
+| Dead code | `knip`          | An unused file, export or dependency. Delete it rather than exporting it.                                                         |
+| Types     | `typecheck`     | `tsc` in every package, then `scripts/`.                                                                                          |
+| Layering  | `depcheck`      | dependency-cruiser: an import that crosses the module rules of [ADR-0003](docs/adr/0003-feature-modules-and-dependency-rules.md). |
+| Tests     | `test`          | `bun test` on four workers, then the coverage gates.                                                                              |
+| Journeys  | `test:journeys` | What a user must be able to rely on, through the real host with in-memory CLIs, HTTP and time (`packages/host/src/journeys/`).    |
 
 Tests always run with coverage, and two gates apply: a per-file floor (`coverageThreshold` in `bunfig.toml`) and a floor on the totals (`BASELINE` in `scripts/check-coverage.ts`). They only go up. If your change lowers coverage, add tests; never lower a number. When your tests raise the totals, raise `BASELINE` to the new value rounded down.
 
