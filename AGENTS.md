@@ -9,7 +9,7 @@ Definition of done: `bun run check` passes, plus relevant smokes when touching U
 - Full gate (runs in order, stops on first failure): `bun run check`
 - Individual gates: `bun run fmt:check` (`bun run fmt` fixes), `bun run lint`, `bun run knip`, `bun run typecheck`, `bun run depcheck`, `bun run test`, `bun run build:web`
 - Single test file: `bun test ./path/to/file.test.ts`
-- Installer signature checks and database restore, with real programs (needs OpenSSL 3; the release workflow runs it): `bun run test:release`
+- Installer signature checks and database restore, with real programs (needs OpenSSL 3; the release and weekly workflows run it): `bun run test:release`
 - Browser smokes (needs Chrome; outside `check`): `bun run smoke:ui`
 
 ## Non-standard rules and gotchas
@@ -33,5 +33,6 @@ Read only the file matching the area you touch:
 - **Web UI, feature slots, WCO CSS, smoke selectors**: [`packages/web/AGENTS.md`](packages/web/AGENTS.md)
 - **Domain terms and architectural decisions**: [`GLOSSARY.md`](GLOSSARY.md) and [`docs/adr/`](docs/adr/) (conventions in [`docs/agents/domain.md`](docs/agents/domain.md))
 - **Local issues, specs, and triage labels**: [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md) and [`docs/agents/triage-labels.md`](docs/agents/triage-labels.md)
+- **Reviewing a change, or deleting a test**: [`CODING_STANDARDS.md`](CODING_STANDARDS.md)
 - **Browser and update-helper smokes**: [`docs/smoke.md`](docs/smoke.md)
 - **Cutting, signing, or verifying a release**: [`docs/release/releasing.md`](docs/release/releasing.md)

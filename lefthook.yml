@@ -7,7 +7,7 @@ pre-commit:
       fail_text: Unformatted files. Run `bun run fmt`, re-stage, commit again.
     - name: oxlint
       glob: "*.{ts,tsx,js,jsx,mjs,cjs}"
-      run: bunx oxlint {staged_files}
+      run: bunx oxlint --type-aware {staged_files}
     - name: gitleaks
       run: |
         command -v gitleaks >/dev/null 2>&1 || {

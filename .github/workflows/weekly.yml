@@ -1,6 +1,7 @@
 name: Weekly
 
-# Checks of our dependencies. A new advisory or release turns them red without a change of ours, so they block no pull request.
+# What blocks no pull request: checks of our dependencies, which a new advisory or release turns red without a change of ours, and the
+# checks with real programs that a release needs, so that a tag is not the first to run them.
 on:
   schedule:
     - cron: "0 6 * * 1"
@@ -25,6 +26,21 @@ jobs:
           bun-version-file: .bun-version
 
       - run: bunx sherif@${SHERIF_VERSION}
+
+  release-checks:
+    name: release checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - run: bun install --frozen-lockfile
+
+      - run: bun run test:release
 
   audit:
     name: audit

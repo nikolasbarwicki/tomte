@@ -65,7 +65,7 @@ Write another answer into `$FAKE_CLAUDE_DIR/result.txt` to change what it says. 
 | Tests     | `test`      | `bun test`, with HTTP, child processes and time in memory (`packages/host/src/testing/hermetic.ts`).                              |
 | Web build | `build:web` | Vite cannot build the web UI.                                                                                                     |
 
-The journeys in `packages/host/src/journeys/` say what a user must be able to rely on, through the real host. There is no coverage gate. `bun run test:release` checks the installer's signature check and the database restore with real programs; the release workflow runs it, and you need it only when you change `deploy/install.sh`, `packages/host/src/update-helper/system.ts` or `packages/host/src/harness/install.ts`.
+The journeys in `packages/host/src/journeys/` say what a user must be able to rely on, through the real host. There is no coverage gate. `bun run test:release` checks the installer's signature check and the database restore with real programs; the release and weekly workflows run it, and you need it only when you change `deploy/install.sh`, `packages/host/src/update-helper/system.ts` or `packages/host/src/harness/install.ts`.
 
 The hooks run on their own once `bun install` has installed them: pre-commit formats, lints and runs gitleaks on staged files, commit-msg checks the message, pre-push runs `bun run check`. Do not skip them with `--no-verify`.
 
