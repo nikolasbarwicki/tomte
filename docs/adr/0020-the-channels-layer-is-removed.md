@@ -6,9 +6,13 @@ Status: accepted, 2026-12-30. Supersedes [ADR-0010](0010-channels-deliver-needs-
 
 ADR-0010 gave Tomte a channel interface that delivered needs-you items and routine results outside the web UI and routed answers back. Telegram was its only adapter outside tests.
 
+The owner no longer uses Telegram and does not want to maintain the layer.
+
 ## Decision
 
-The owner decided that Tomte no longer contains Telegram, and that the whole channels layer is deleted rather than the adapter alone. A later Web Push, Slack or WhatsApp adapter would restore the code from git history.
+The owner decided that Tomte no longer contains Telegram, and that the whole channels layer is deleted rather than the adapter alone.
+
+Reaching the owner away from the computer is postponed, not rejected. Once the core features are more mature, the owner plans a similar or better feature: preferably a native mobile app, otherwise Telegram, Slack or WhatsApp. A chat adapter could start from the code in git history (see [Restoring it](#restoring-it)).
 
 Needs-you items are answered only in the web UI or the desktop app. Nothing is sent to a phone.
 
