@@ -1,14 +1,13 @@
 // README screenshots and hero animation:
 //   bun run shots:readme        (CHROME_PATH names a Chrome/Chromium binary; ffmpeg must be installed for the GIF)
-// Seeds a demo host with the smoke harness (scripts/smoke-kit.ts: whole-host test harness, fake Claude CLI, fake Telegram Bot API; no
-// network, no model) and writes `<name>-light.png` and `<name>-dark.png` for each shot, plus `hero.gif`, to `.github/assets/screens/`.
+// Seeds a demo host with the smoke harness (scripts/smoke-kit.ts: whole-host test harness, fake Claude CLI; no network, no model)
+// and writes `<name>-light.png` and `<name>-dark.png` for each shot, plus `hero.gif`, to `.github/assets/screens/`.
 // The two themes are the page's own: next-themes follows `prefers-color-scheme`, which Playwright's `emulateMedia` sets.
 // Nothing time-dependent is on a shot: transcripts come from session files with fixed times, and the remaining clocks, ports and ids
 // are blanked by `MASK` below. Nothing outside the output folder and the smoke's run directory is written.
 import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 
-import { fakeTelegram } from "../packages/host/src/testing/fake-telegram.ts";
 import { writeSession } from "../packages/host/src/testing/session-file.ts";
 import { DEMO_SCRIPTS, REPORT } from "./shots-kit.ts";
 import { eventAccess, eventPoster, startSmoke } from "./smoke-kit.ts";
@@ -24,7 +23,7 @@ const T0 = Date.UTC(2025, 5, 3, 9, 12);
 const STILL = `*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }`;
 
 /**
- * Runs in every page: the host stamps real times on runs, links and the sidebar, so each date, clock time and "N min ago" the page
+ * Runs in every page: the host stamps real times on runs and the sidebar, so each date, clock time and "N min ago" the page
  * renders is rewritten to a fixed one, again after every change of the page. `Next run` keeps its clock (the schedule is fixed).
  */
 const fixClocks = (still: string) => {
@@ -62,12 +61,8 @@ if (!(await Bun.file(FFMPEG).exists())) {
   process.exit(1);
 }
 
-const telegram = fakeTelegram({ username: "tomte_demo_bot" });
 const smoke = await startSmoke("shots-readme", {
   env: { TOMTE_ASK_APPROVAL: "1" },
-  timing: {
-    telegram: { baseUrl: telegram.url, pollTimeoutSeconds: 2, sendSpacingMs: 0, backoffMs: 50 },
-  },
 });
 const { host, check } = smoke;
 const shotContext = (extra: Parameters<typeof smoke.browser.newContext>[0] = {}) =>
@@ -282,21 +277,6 @@ try {
     check((await succeeded()) === n, `routine run ${n} succeeded`);
   }
 
-  console.log("Telegram: link the owner's account");
-  await page.goto(`${host.clientUrl}/settings/channels`);
-  await page.getByLabel("Bot token").fill(telegram.token);
-  await page.getByRole("button", { name: "Save token" }).click();
-  await page.getByText(`Running as @${telegram.username}`).waitFor();
-  await host.until(() => telegram.of("getUpdates").length > 0);
-  await page.getByRole("button", { name: "Link account" }).click();
-  const dialog = page.getByRole("dialog");
-  const code = (await dialog.locator("code").textContent())!;
-  telegram.message({ id: 4242, first_name: "Maya", last_name: "Lindqvist" }, `/start ${code}`);
-  await host.until(() => telegram.texts().some((t) => t.startsWith("Linked.")));
-  await dialog.getByRole("button", { name: "Done" }).click();
-  await page.getByText("Maya Lindqvist · linked").waitFor();
-  await shoot("channels");
-
   console.log("the other shots");
   await open(inbox);
   await said("Done. I accepted the new time").waitFor();
@@ -336,5 +316,4 @@ try {
   await smoke.fail(e);
 } finally {
   await context.close().catch(() => undefined);
-  await telegram.stop();
 }

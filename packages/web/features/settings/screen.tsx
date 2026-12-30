@@ -16,8 +16,6 @@ type SettingsSlots = {
   aboutYou: ReactNode;
   /** The paired devices, shown under Connections. */
   devices: ReactNode;
-  /** The Channels section's content. */
-  channels: ReactNode;
 };
 
 /** The Settings screen: the open section in one centred column. Its section list is in the sidebar (`SettingsNav`). */
@@ -52,8 +50,6 @@ function Content({ section, slots }: { section: SettingsSection; slots: Settings
       return <Models />;
     case "connections":
       return <Connections devices={slots.devices} />;
-    case "channels":
-      return slots.channels;
     case "about":
       return <About />;
   }

@@ -3,7 +3,6 @@ import {
   CpuIcon,
   DevicesIcon,
   InfoIcon,
-  PaperPlaneRightIcon,
   SlidersHorizontalIcon,
 } from "@phosphor-icons/react";
 import type { ComponentType } from "react";
@@ -11,7 +10,7 @@ import type { ComponentType } from "react";
 /** The Settings sections as the navigation groups them, in its order; each is `/settings/<section>`. */
 export const SETTINGS_GROUPS = [
   { title: "Workspace", sections: ["general", "instructions", "models"] },
-  { title: "Host", sections: ["connections", "channels", "about"] },
+  { title: "Host", sections: ["connections", "about"] },
 ] as const;
 
 export type SettingsSection = (typeof SETTINGS_GROUPS)[number]["sections"][number];
@@ -43,12 +42,6 @@ export const SECTIONS: Record<
     label: "Connections",
     description: "The host this app talks to, and the devices paired with it.",
     icon: DevicesIcon,
-  },
-  channels: {
-    label: "Channels",
-    description:
-      "Where the host reaches you outside this app. Link your account with a one-time code; messages from any other account are ignored.",
-    icon: PaperPlaneRightIcon,
   },
   about: {
     label: "About",
