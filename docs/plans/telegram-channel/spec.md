@@ -1,6 +1,8 @@
 # Spec: a channel for my phone, with Telegram as the first adapter
 
-Status: ready-for-agent
+Status: removed
+
+Removed 2026-12-30: Tomte has no channels and no Telegram ([ADR-0020](../../adr/0020-the-channels-layer-is-removed.md)). This spec is kept as history.
 
 Gate step 3 of `docs/plans/grok-bot-replacement-roadmap.md` ("The cancel gate") and its Decision 6 ("Reaching me on my phone"). Decisions are in [ADR-0010](../../adr/0010-channels-deliver-needs-you-items.md); it builds on [ADR-0008](../../adr/0008-answer-relay-hook.md) and `docs/plans/answer-path-and-relay.md`, and needs [ADR-0009](../../adr/0009-unattended-runs-park-on-durable-human-waits.md).
 

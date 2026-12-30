@@ -13,7 +13,7 @@ Dates are intentionally absent: Tomte has one maintainer.
 ## Next
 
 - **Webhook triggers for routines**: a per-routine secret URL that starts a run with the request body as untrusted data. Needs a decision on how a laptop is reached (a documented tunnel recipe or a relay) and a dedupe key for repeated requests.
-- **`tomte-host doctor`**: one command that reports the host version, data root, agent CLIs, browser engine, channels and recent errors, with secrets redacted.
+- **`tomte-host doctor`**: one command that reports the host version, data root, agent CLIs, browser engine and recent errors, with secrets redacted.
 - **Provenance and an SBOM** for release artifacts, CodeQL and an OpenSSF Scorecard. The page listing every network connection exists: [privacy.md](privacy.md).
 - **Package managers**: a Homebrew cask ([#19](https://github.com/nikolasbarwicki/tomte/issues/19)), winget, Scoop, AUR or Nix ([#20](https://github.com/nikolasbarwicki/tomte/issues/20)), a Docker image.
 - **Translations** of the web UI and the README ([#18](https://github.com/nikolasbarwicki/tomte/issues/18)).
@@ -24,7 +24,6 @@ Dates are intentionally absent: Tomte has one maintainer.
 - **A fallback to another harness** on a rate limit. Codex, Antigravity, OpenCode and Pi are supported beside Claude Code through the harness adapter layer ([ADR-0016](adr/0016-harness-adapter-layer.md)).
 - **Bots exposed to other agents** over A2A or MCP; handoffs are already shaped like it.
 - **Bot-authored skills.**
-- **More channels** (Web Push, Slack, WhatsApp). The channel interface is transport-neutral ([ADR-0010](adr/0010-channels-deliver-needs-you-items.md)).
 
 ## Not planned
 

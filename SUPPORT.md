@@ -15,4 +15,3 @@ Tomte is maintained by one person in their spare time. There is no paid support 
 - **Remote mode on macOS or Windows.** Remote mode runs on Linux only ([ADR-0006](docs/adr/0006-remote-mode-is-linux-only.md)).
 - **Exposing the host to the internet without TLS.** Put it behind a TLS proxy (`deploy/Caddyfile`) or a private network.
 - **Modified builds and forks.** Reproduce on a release or on `master` first.
-- **Telegram itself.** Bot tokens and Telegram's own limits are Telegram's; Tomte's side of a channel is supported.

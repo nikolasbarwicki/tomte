@@ -4,6 +4,8 @@ Status: accepted. Supersedes parts of roadmap item 1 in `docs/roadmap.md` (see C
 
 Amended 2026-11-17: the credential vault was removed (`.scratch/remove-credential-vault/`). The credential approval wait kind, `browser_login` and "Vault use unattended" below no longer exist. A sign-in page in an unattended run is always "source unavailable"; in chat the bot requests a takeover.
 
+Amended 2026-12-30: the channels layer was removed ([ADR-0020](0020-the-channels-layer-is-removed.md)). The owner answers in the web UI or the desktop app, so what this record says about a phone or a channel no longer applies.
+
 ## Context
 
 A routine runs while nobody watches. Three things can need the owner in the middle of a run: a tool approval (`ask` is the default policy), a takeover (an expired login, a CAPTCHA) and an `ask_user` question.

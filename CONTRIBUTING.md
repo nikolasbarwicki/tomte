@@ -6,7 +6,7 @@ Thanks for helping. This file takes you from a fresh clone to a merged pull requ
 
 - Issues labelled [`good first issue`](https://github.com/nikolasbarwicki/tomte/labels/good%20first%20issue) are small and say which files to touch and how to check the result. [`help wanted`](https://github.com/nikolasbarwicki/tomte/labels/help%20wanted) are bigger and need someone with a setup the maintainer lacks (a Windows or Linux machine, another language).
 - For a bug fix or a small improvement, open a PR directly; link the issue if there is one.
-- For anything larger (a new feature, a new dependency, a change to how the host, the desktop app or the channels work), start a [Discussion](https://github.com/nikolasbarwicki/tomte/discussions) or an issue first. A design agreed before the code saves you a rewrite.
+- For anything larger (a new feature, a new dependency, a change to how the host or the desktop app works), start a [Discussion](https://github.com/nikolasbarwicki/tomte/discussions) or an issue first. A design agreed before the code saves you a rewrite.
 - Security problems never go in a public issue: use [private vulnerability reporting](https://github.com/nikolasbarwicki/tomte/security/advisories/new).
 
 ## Set up
@@ -71,7 +71,7 @@ The hooks run on their own once `bun install` has installed them: pre-commit for
 
 ### Browser smokes
 
-Some flows are checked end to end in headless Chrome against the built web UI and the fake CLI. They are not in `bun run check`. Run `bun run smoke:ui` when you change the answer path, the relay, the background-tasks chat mode, the transcript's scrolling or the Channels page. [docs/smoke.md](docs/smoke.md) lists each smoke, what it covers and its prerequisites. A failed smoke keeps its run directory (screenshots, logs) and prints where it is.
+Some flows are checked end to end in headless Chrome against the built web UI and the fake CLI. They are not in `bun run check`. Run `bun run smoke:ui` when you change the answer path, the relay, the background-tasks chat mode or the transcript's scrolling. [docs/smoke.md](docs/smoke.md) lists each smoke, what it covers and its prerequisites. A failed smoke keeps its run directory (screenshots, logs) and prints where it is.
 
 The desktop smokes (`smoke:desktop*`) need a packaged macOS app; [packages/desktop/AGENTS.md](packages/desktop/AGENTS.md) describes them. You only need them when you change `packages/desktop/`.
 
