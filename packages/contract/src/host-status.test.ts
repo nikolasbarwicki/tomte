@@ -39,8 +39,17 @@ describe("problemsOf", () => {
     expect(problemsOf(signedOut, new Set(["claude", "codex"]), calm)).toEqual([
       { kind: "harness-signed-out", harness: "codex", name: "Codex" },
     ]);
-    for (const state of ["ready", "missing", "failed", "unknown"] satisfies HarnessState[])
+    for (const state of ["ready", "unknown"] satisfies HarnessState[])
       expect(problemsOf(harnesses(state), used, calm)).toEqual([]);
+  });
+
+  test("a harness that bots run on and that is missing or failed is a problem", () => {
+    for (const state of ["missing", "failed"] as const) {
+      expect(problemsOf(harnesses(state), used, calm)).toEqual([
+        { kind: "harness-unavailable", harness: "claude", name: "Claude", state },
+      ]);
+      expect(problemsOf(harnesses(state), new Set(), calm)).toEqual([]);
+    }
   });
 
   test("a failed update is a problem that names the version and what was put back; no other update state is one", () => {

@@ -93,3 +93,16 @@ test("a failed update reads in the tray as the update that failed and what was p
     }),
   ).toBe("my-vps: connected · 1 needs you · Update to 0.4.2 failed, rolled back to 0.4.1");
 });
+
+test("a harness that cannot be used reads in the tray as missing or not working", () => {
+  const text = (state: "missing" | "failed") =>
+    hostLineText({
+      id: "p1",
+      name: "my-vps",
+      state: "connected",
+      needsYou: 1,
+      problem: { kind: "harness-unavailable", harness: "codex", name: "Codex", state },
+    });
+  expect(text("missing")).toBe("my-vps: connected · 1 needs you · Codex not installed");
+  expect(text("failed")).toBe("my-vps: connected · 1 needs you · Codex not working");
+});

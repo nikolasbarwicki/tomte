@@ -93,8 +93,13 @@ describe("a host with no CLI at all", () => {
     expect(errorsOf(w)[0]).toContain("Claude Code is not installed");
     expect(errorsOf(w)[0]).toContain("Settings, then Models: the Claude row");
     expect(listBots(h.dataRoot).map((b) => b.id)).toEqual([claudeBot]);
-    // Missing is not signed out: no notice.
-    expect(w.hostStatus()?.problems).toEqual([]);
+    // The bot was made behind the host's back, so the problem is what a page opened now is told.
+    watcher = await watchEvents(h);
+    await h.until(() => watcher?.hostStatus() !== undefined);
+    expect(watcher.hostStatus()?.problems).toEqual([
+      { kind: "harness-unavailable", harness: "claude", name: "Claude", state: "missing" },
+    ]);
+    w.stop();
   });
 });
 

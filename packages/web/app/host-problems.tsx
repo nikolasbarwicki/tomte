@@ -21,6 +21,18 @@ function describe(problem: HostProblem) {
             action: "Sign in",
             to: "models",
           } as const);
+    case "harness-unavailable":
+      return problem.state === "missing"
+        ? ({
+            text: `${problem.name} is not installed on this host, so its bots cannot run.`,
+            action: "Install",
+            to: "models",
+          } as const)
+        : ({
+            text: `${problem.name} cannot be used on this host, so its bots cannot run.`,
+            action: "Details",
+            to: "models",
+          } as const);
     case "update-failed":
       return { text: `${updateFailedText(problem)}.`, action: "Details", to: "about" } as const;
   }
@@ -41,7 +53,7 @@ export function HostProblems({ problems }: { problems: readonly HostProblem[] })
         const { text, action, to } = describe(problem);
         return (
           <Alert
-            key={problem.kind === "harness-signed-out" ? problem.harness : problem.kind}
+            key={"harness" in problem ? problem.harness : problem.kind}
             variant="destructive"
             data-host-problem={problem.kind}
             className="bg-destructive/5 flex items-center gap-2"

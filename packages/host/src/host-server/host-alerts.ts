@@ -16,8 +16,7 @@ export function hostNameOf(publicUrl: string): string {
   return hostname();
 }
 
-const episodeOf = (p: HostProblem) =>
-  p.kind === "harness-signed-out" ? `${p.kind}:${p.harness}` : p.kind;
+const episodeOf = (p: HostProblem) => ("harness" in p ? `${p.kind}:${p.harness}` : p.kind);
 
 /**
  * Tells the owner's channels about a host problem once when it appears, not again while it lasts, and again if it clears and returns.

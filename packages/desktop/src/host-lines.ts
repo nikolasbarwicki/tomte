@@ -31,6 +31,8 @@ export function problemText(problem: HostProblem): string {
   switch (problem.kind) {
     case "harness-signed-out":
       return `${problem.name} ${problem.reason === "token-rejected" ? "token rejected" : "signed out"}`;
+    case "harness-unavailable":
+      return `${problem.name} ${problem.state === "missing" ? "not installed" : "not working"}`;
     case "update-failed":
       return updateFailedText(problem);
   }

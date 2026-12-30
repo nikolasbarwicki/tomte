@@ -28,3 +28,13 @@ test("a failed update is told once while it lasts, and again if it clears and re
   alerts.sync(status([failed]));
   expect(notices).toHaveLength(2);
 });
+
+test("each harness that cannot be used is told on its own", () => {
+  const notices: Notice[] = [];
+  const alerts = createHostAlerts({ hostName: "my-vps", notify: (n) => void notices.push(n) });
+  const gone = (harness: string) =>
+    ({ kind: "harness-unavailable", harness, name: harness, state: "missing" }) as const;
+  alerts.sync({ problems: [gone("codex")] } as unknown as HostStatus);
+  alerts.sync({ problems: [gone("codex"), gone("pi")] } as unknown as HostStatus);
+  expect(notices).toHaveLength(2);
+});

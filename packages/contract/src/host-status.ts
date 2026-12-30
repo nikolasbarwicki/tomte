@@ -112,6 +112,13 @@ export const HostProblem = z.discriminatedUnion("kind", [
     name: z.string(),
     reason: z.literal("token-rejected").exactOptional(),
   }),
+  /** A harness that at least one bot runs on has no CLI, or one that cannot be used. */
+  z.object({
+    kind: z.literal("harness-unavailable"),
+    harness: z.string(),
+    name: z.string(),
+    state: z.enum(["missing", "failed"]),
+  }),
   z.object({
     kind: z.literal("update-failed"),
     version: z.string(),
@@ -149,14 +156,18 @@ export function problemsOf(
   update: UpdateStatus,
 ): HostProblem[] {
   const problems: HostProblem[] = [];
-  for (const [harness, { name, state, reason }] of Object.entries(harnesses))
-    if (state === "signed-out" && used.has(harness))
+  for (const [harness, { name, state, reason }] of Object.entries(harnesses)) {
+    if (!used.has(harness)) continue;
+    if (state === "signed-out")
       problems.push({
         kind: "harness-signed-out",
         harness,
         name,
         ...(reason !== undefined && { reason }),
       });
+    else if (state === "missing" || state === "failed")
+      problems.push({ kind: "harness-unavailable", harness, name, state });
+  }
   if (update.status === "failed")
     problems.push({
       kind: "update-failed",

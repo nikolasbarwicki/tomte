@@ -82,3 +82,22 @@ test("a failed update names the host, the version and what was put back, and lin
   );
   expect(message.link?.url).toBe("https://c.example/settings/about");
 });
+
+test("a harness that cannot be used names the host and the harness, and links to Models", () => {
+  const told = (state: "missing" | "failed") =>
+    noticeMessage(
+      {
+        kind: "host_problem",
+        hostName: "my-vps",
+        problem: { kind: "harness-unavailable", harness: "codex", name: "Codex", state },
+      },
+      "https://c.example",
+    );
+  expect(told("missing").text).toBe(
+    "my-vps: Codex is not installed, so its bots there cannot run. Install it in Settings, Models.",
+  );
+  expect(told("failed").text).toBe(
+    "my-vps: Codex cannot be used, so its bots there cannot run. Details are in Settings, Models.",
+  );
+  expect(told("failed").link?.url).toBe("https://c.example/settings/models");
+});

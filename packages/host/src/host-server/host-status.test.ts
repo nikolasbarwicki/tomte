@@ -52,14 +52,16 @@ test("the event is the status as the stream carries it, and parses as one", () =
   expect(event.status.harnesses.claude.state).toBe("signed-out");
 });
 
-test("a signed-out host reports the problem, a signed-in one or one without the CLI none", () => {
+test("a signed-out host or one without the CLI reports the problem, a signed-in one none", () => {
   const problems = (claude: ClaudeAccess) =>
     createHostStatus({ config: configOf(), claude, harnesses, used, upkeep }).current().problems;
   expect(problems(claudeAs("signed-out"))).toEqual([
     { kind: "harness-signed-out", harness: "claude", name: "Claude" },
   ]);
   expect(problems(claudeAs("signed-in"))).toEqual([]);
-  expect(problems(claudeAs("signed-out", false))).toEqual([]);
+  expect(problems(claudeAs("signed-out", false))).toEqual([
+    { kind: "harness-unavailable", harness: "claude", name: "Claude", state: "missing" },
+  ]);
 });
 
 test("a failed update is a problem beside the sign-in, and the automatic setting is carried", () => {
