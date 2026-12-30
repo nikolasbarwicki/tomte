@@ -29,24 +29,41 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 });
 `;
 
+/**
+ * Stands for Codex's app server: it runs a tool command in a session of its own, outside its group, and ends it only when its stdin
+ * ends. SIGTERM, which it does not handle, ends it at once.
+ */
+const HOUSEKEEPER = `
+const { spawn } = require("node:child_process");
+const tool = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+require("node:readline")
+  .createInterface({ input: process.stdin })
+  .on("line", (line) => console.log(JSON.stringify({ id: JSON.parse(line).id, result: tool.pid })))
+  .on("close", () => {
+    process.kill(-tool.pid, "SIGKILL");
+    process.exit(0);
+  });
+`;
+
 let dir: string;
 const children: JsonRpcChild[] = [];
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "json-rpc-child-"));
   writeFileSync(join(dir, "launcher.cjs"), LAUNCHER);
   writeFileSync(join(dir, "program.cjs"), PROGRAM);
+  writeFileSync(join(dir, "housekeeper.cjs"), HOUSEKEEPER);
 });
-afterAll(() => {
-  for (const c of children) c.close();
+afterAll(async () => {
+  await Promise.all(children.map((c) => c.close()));
   rmSync(dir, { recursive: true, force: true });
 });
 
-function start() {
+function start(args = ["launcher.cjs", "program.cjs"]) {
   const child = new JsonRpcChild(
     {
       name: "Agent",
       path: process.execPath,
-      args: [join(dir, "launcher.cjs"), join(dir, "program.cjs")],
+      args: args.map((file) => join(dir, file)),
       env: process.env,
       cwd: dir,
       log: () => {},
@@ -72,14 +89,33 @@ describe("a JSON-RPC child", () => {
     expect(await start().request("text", {})).toBe(TEXT);
   });
 
-  test.skipIf(process.platform === "win32")("behind a launcher ends together with it", async () => {
-    const child = start();
-    const pid = Number(await child.request("pid", {}));
-    expect(alive(pid)).toBe(true);
-    child.close();
-    for (let i = 0; i < 100 && alive(pid); i++) await Bun.sleep(20);
-    expect(alive(pid)).toBe(false);
-  });
+  test.skipIf(process.platform === "win32")(
+    "behind a launcher ends together with it",
+    async () => {
+      const child = start();
+      const pid = Number(await child.request("pid", {}));
+      expect(alive(pid)).toBe(true);
+      // The program ignores its stdin ending, so it takes the signal; `close` resolves only once the whole group is gone.
+      await child.close();
+      expect(alive(pid)).toBe(false);
+    },
+    10_000,
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "is given the time to end what runs outside its group",
+    async () => {
+      const child = start(["housekeeper.cjs"]);
+      const tool = Number(await child.request("tool", {}));
+      try {
+        await child.close();
+        for (let i = 0; i < 100 && alive(tool); i++) await Bun.sleep(20);
+        expect(alive(tool)).toBe(false);
+      } finally {
+        if (alive(tool)) process.kill(tool, "SIGKILL");
+      }
+    },
+  );
 
   // `left` is a process the CLI leaves behind, which keeps its stderr open. Its delays are real, as no fake clock reaches a process.
   const exits = (left: string) => {

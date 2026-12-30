@@ -235,7 +235,7 @@ class PiRpc {
   }
 
   close() {
-    this.child.close();
+    return this.child.close();
   }
 }
 
@@ -345,7 +345,7 @@ async function probe(o: {
     return { state: "failed", detail: (e as Error).message };
   } finally {
     clearTimeout(timer);
-    rpc?.close();
+    void rpc?.close();
   }
 }
 
@@ -602,7 +602,7 @@ class LivePi implements HarnessSession {
   }
 
   close() {
-    this.rpc.close();
+    void this.rpc.close();
   }
 }
 
@@ -652,7 +652,7 @@ async function open(spec: SessionSpec, host: SessionHost): Promise<HarnessSessio
     mcpJson: join(home, "mcp.json"),
   };
   let rpc: PiRpc | undefined;
-  const stop = () => rpc?.close();
+  const stop = () => void rpc?.close();
   spec.signal.addEventListener("abort", stop);
   try {
     spec.signal.throwIfAborted();
@@ -693,7 +693,7 @@ async function open(spec: SessionSpec, host: SessionHost): Promise<HarnessSessio
     await live.configure(spec);
     return live;
   } catch (e) {
-    rpc?.close();
+    void rpc?.close();
     throw e;
   } finally {
     spec.signal.removeEventListener("abort", stop);

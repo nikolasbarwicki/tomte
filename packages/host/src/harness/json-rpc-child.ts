@@ -17,8 +17,11 @@ export interface ChildLaunch {
 }
 
 const STDERR_TAIL = 2000;
-/** How long a CLI told to stop may take before it is killed. */
-const STOP_MS = 3000;
+/** How long a CLI whose stdin has ended may take to end by itself before it gets SIGTERM. */
+const GRACE_MS = 3000;
+/** How long it then has before it is killed. */
+const STOP_MS = 2000;
+const POLL_MS = 20;
 /** How long after its exit a CLI's output is still read, as a process it left behind can keep that open. */
 const LAST_WORDS_MS = 500;
 
@@ -37,6 +40,7 @@ function eachLine(stream: Readable, line: (l: string) => void) {
 export class JsonLinesChild {
   private readonly child: ChildProcessWithoutNullStreams;
   private stderr = "";
+  private stopped: Promise<void> | undefined;
   ended?: Error;
 
   constructor(
@@ -92,13 +96,45 @@ export class JsonLinesChild {
     if (!this.ended) this.child.stdin.write(JSON.stringify(message) + "\n");
   }
 
-  close() {
+  /**
+   * Ends stdin, on which a CLI ends what it started, also what runs outside its group; then stops what is left. Resolves once the CLI,
+   * and with `ownsGroup` every process of its group, is gone.
+   */
+  close(): Promise<void> {
     this.end(new Error(`${this.launch.name} closed`));
+    return (this.stopped ??= this.stop());
+  }
+
+  private async stop() {
     this.child.stdin.end();
+    if (await this.goneWithin(GRACE_MS)) return;
     this.kill("SIGTERM");
-    const timer = setTimeout(() => this.kill("SIGKILL"), STOP_MS).unref();
-    // Others of its group can outlive it.
-    if (!this.leadsGroup) this.child.on("exit", () => clearTimeout(timer));
+    if (await this.goneWithin(STOP_MS)) return;
+    this.kill("SIGKILL");
+    await this.goneWithin(STOP_MS);
+  }
+
+  private async goneWithin(ms: number) {
+    const until = Date.now() + ms;
+    while (this.running()) {
+      if (Date.now() >= until) return false;
+      await Bun.sleep(POLL_MS);
+    }
+    return true;
+  }
+
+  private running() {
+    const { pid, exitCode, signalCode } = this.child;
+    // Without a pid it never started.
+    if (pid === undefined) return false;
+    if (exitCode === null && signalCode === null) return true;
+    if (!this.leadsGroup) return false;
+    try {
+      process.kill(-pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private kill(signal: NodeJS.Signals) {
@@ -191,9 +227,9 @@ export class JsonRpcChild {
     this.child.send({ jsonrpc: "2.0", method, params });
   }
 
-  /** Stops the CLI; pending requests reject. */
+  /** Stops the CLI; pending requests reject at once. Resolves once the CLI is gone. */
   close() {
-    this.child.close();
+    return this.child.close();
   }
 
   private receive(raw: unknown) {
@@ -215,7 +251,7 @@ export class JsonRpcChild {
       } catch (e) {
         // What it says can no longer be followed, and thrown here it would stop the host.
         this.launch.log(`[${this.launch.name}] ${method} failed: ${(e as Error).message}`);
-        this.close();
+        void this.close();
       }
     } else void this.answer(id, method, params);
   }

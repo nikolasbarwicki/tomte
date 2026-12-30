@@ -64,7 +64,7 @@ export async function openAcpSession(
   const { cwd } = spec;
   let client: AcpClient | undefined;
   const { env, mcpServers, meta, dispose } = profile.setup(spec);
-  const stop = () => client?.close();
+  const stop = () => void client?.close();
   spec.signal.addEventListener("abort", stop);
   try {
     const { agent, can } = await inTurn(profile, spec.home, async () => {
@@ -121,7 +121,7 @@ export async function openAcpSession(
     await live.configure(spec);
     return live;
   } catch (e) {
-    client?.close();
+    void client?.close();
     dispose?.();
     throw e;
   } finally {
@@ -286,7 +286,7 @@ class LiveAcpSession implements HarnessSession {
   }
 
   close() {
-    this.client.close();
+    void this.client.close();
     this.dispose?.();
   }
 }

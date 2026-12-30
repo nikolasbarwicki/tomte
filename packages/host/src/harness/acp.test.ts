@@ -46,7 +46,7 @@ beforeAll(() => {
   writeFileSync(join(dir, "agent.cjs"), AGENT);
 });
 afterAll(() => {
-  for (const c of clients) c.close();
+  for (const c of clients) void c.close();
   rmSync(dir, { recursive: true, force: true });
 });
 

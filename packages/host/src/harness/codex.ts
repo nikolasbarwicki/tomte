@@ -223,7 +223,7 @@ async function probe(o: {
   let late = false;
   const timer = setTimeout(() => {
     late = true;
-    rpc.close();
+    void rpc.close();
   }, PROBE_MS);
   try {
     await connect(rpc, o.path);
@@ -234,7 +234,7 @@ async function probe(o: {
     return { state: "failed", detail };
   } finally {
     clearTimeout(timer);
-    rpc.close();
+    void rpc.close();
   }
 }
 
@@ -482,7 +482,7 @@ class CodexSession implements HarnessSession {
   private abort(e: Error) {
     this.host.log(`[host] ${e.message}`);
     this.fail(e);
-    this.rpc.close();
+    void this.rpc.close();
   }
 
   /** Codex did something the host was not asked about. */
@@ -696,7 +696,8 @@ class CodexSession implements HarnessSession {
     if ((await this.listSkills()).every((path) => this.skillsOff.has(path))) return;
     const old = this.rpc;
     this.rpc = this.launch();
-    old.close();
+    // The old one is gone before the thread is opened again: it may still be writing to it.
+    await old.close();
     try {
       await this.start(this.nativeId, false);
     } catch (e) {
@@ -719,7 +720,7 @@ class CodexSession implements HarnessSession {
   }
 
   close() {
-    this.rpc.close();
+    void this.rpc.close();
   }
 }
 

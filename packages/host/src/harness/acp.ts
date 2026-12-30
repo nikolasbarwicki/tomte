@@ -200,7 +200,7 @@ export class AcpClient {
           `${this.launch.name} did not answer ${method} within ${ANSWER_TIMEOUT_MS / 1000} s`,
         ),
       );
-      this.close();
+      void this.close();
     }, ANSWER_TIMEOUT_MS);
     try {
       return await Promise.race([this.rpc.request(method, params), late]);
@@ -229,7 +229,7 @@ export class AcpClient {
 
   /** Stops the agent; pending requests reject. */
   close() {
-    this.rpc.close();
+    return this.rpc.close();
   }
 
   private notified(params: unknown) {
@@ -318,7 +318,7 @@ export async function discoverCatalog(
     return await Promise.race([listModels(client, launch), timedOut]);
   } finally {
     clearTimeout(timer);
-    client.close();
+    void client.close();
   }
 }
 
