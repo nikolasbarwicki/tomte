@@ -284,7 +284,7 @@ function bashCall(
   const elsewhere = cwd && !workspace.includes(resolve(cwd));
   return {
     name: "Bash",
-    input: { command: elsewhere ? `cd ${JSON.stringify(cwd)} && ${script}` : script },
+    input: { command: elsewhere ? `cd ${JSON.stringify(cwd)} || exit\n${script}` : script },
   };
 }
 

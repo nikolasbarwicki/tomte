@@ -28,13 +28,17 @@ describe("what the host decides on", () => {
     expect(call("shell", { command: "ls", cwd: CWD }, CWD)).toEqual(bash("ls"));
     expect(call("shell", { command: "ls", workdir: "." })).toEqual(bash("ls"));
     expect(call("shell", { command: "rm -rf x", workdir: "/it's" })).toEqual(
-      bash("cd '/it'\\''s' && rm -rf x"),
+      bash(`cd "/it's" || exit\nrm -rf x`),
     );
     expect(call("shell", { command: "ls", workdir: "~/a" })).toEqual(
-      bash(`cd '${join(homedir(), "a")}' && ls`),
+      bash(`cd ${JSON.stringify(join(homedir(), "a"))} || exit\nls`),
     );
     expect(call("shell", { command: "serve", background: true })).toEqual(
       bash("# in the background\nserve"),
+    );
+    // On its own line, so that `a & b` and `a || b` do not read as if only their first part ran there.
+    expect(call("shell", { command: "a || b & c", workdir: "/x", background: true })).toEqual(
+      bash('# in the background\ncd "/x" || exit\na || b & c'),
     );
     expect(call("shell", { workdir: "/etc" }).name).toBe("shell");
   });
@@ -44,7 +48,7 @@ describe("what the host decides on", () => {
     (spelling) => {
       expect(call("shell", { command: "rm -rf build", [spelling]: "/x" })).toEqual({
         name: "Bash",
-        input: { command: "cd '/x' && rm -rf build" },
+        input: { command: 'cd "/x" || exit\nrm -rf build' },
       });
     },
   );

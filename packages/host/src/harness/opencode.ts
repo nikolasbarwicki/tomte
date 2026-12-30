@@ -62,7 +62,7 @@ export function opencodeTool(call: AcpToolCall, cwd: string): ToolCall {
       if (command === undefined) return own;
       const folder = input.workdir ?? input.cwd ?? cwd;
       const dir = resolve(cwd, expandHome(folder) ?? folder);
-      const there = dir === resolve(cwd) ? "" : `cd ${quoted(dir)} && `;
+      const there = dir === resolve(cwd) ? "" : `cd ${JSON.stringify(dir)} || exit\n`;
       return {
         name: "Bash",
         input: { command: `${background ? "# in the background\n" : ""}${there}${command}` },

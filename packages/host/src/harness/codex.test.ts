@@ -269,7 +269,7 @@ describe.skipIf(process.platform === "win32")("a Codex session", () => {
     next({ run: "echo hi", cwd });
     await s.prompt("go");
     expect(asked.map((c) => c.input.command)).toEqual([
-      `cd ${JSON.stringify(dir)} && echo hi`,
+      `cd ${JSON.stringify(dir)} || exit\necho hi`,
       "echo hi",
     ]);
   });
