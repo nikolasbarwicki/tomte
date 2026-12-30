@@ -68,6 +68,7 @@ let asking: Set<string>;
 let dropped: string[];
 let settingsKnown: Promise<void>;
 let model: { model: string; effort: string };
+let clock: number;
 
 const create = () =>
   new Tasks({
@@ -88,6 +89,7 @@ const create = () =>
     tell: (text) => told.push(text),
     asking: (id) => asking.has(id),
     dropCards: (id) => dropped.push(id),
+    now: () => clock,
   });
 
 beforeEach(() => {
@@ -99,6 +101,7 @@ beforeEach(() => {
   dropped = [];
   settingsKnown = Promise.resolve();
   model = { model: "sonnet", effort: "medium" };
+  clock = 1000;
   tasks = create();
 });
 
@@ -359,6 +362,15 @@ describe("the queue", () => {
       expect(log.getTask(b)).not.toHaveProperty("after");
     },
   );
+
+  test("a queued task counts as started when it starts, not when it was queued", async () => {
+    const a = await start("a");
+    const b = await queue("b", a);
+    clock = 5000;
+    await session(a).say("ok");
+    expect(log.getTask(b)).toMatchObject({ status: "running", startedAt: 5000 });
+    expect(tasks.view().running).toMatchObject([{ taskId: b, since: 5000 }]);
+  });
 
   test("the front hears that a task ended after the next one has started", async () => {
     const a = await start("a");

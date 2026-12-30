@@ -103,7 +103,10 @@ const event = (r: EventRow): LoopEvent => ({
 
 /** The tasks and log of one bot session. */
 export interface SessionLog {
-  /** Creates the task, or replaces everything but its start when it exists already; the row is what `status` says from now on. */
+  /**
+   * Creates the task, or replaces it when it exists already; the row is what `status` says from now on. Its start stays, unless it was
+   * queued: then it has only now started.
+   */
   putTask(t: Omit<LoopTask, "updatedAt">, now: number): void;
   getTask(taskId: string): LoopTask | undefined;
   /** Keeps the harness's id of the task's session. */
@@ -151,6 +154,7 @@ export function createLoopStore(db: Database): LoopStore {
              ON CONFLICT (bot_id, session_id, task_id) DO UPDATE SET
                agent_type = excluded.agent_type, model = excluded.model, effort = excluded.effort, goal = excluded.goal,
                brief = excluded.brief, native_id = excluded.native_id,
+               started_at = CASE status WHEN 'queued' THEN excluded.started_at ELSE started_at END,
                status = excluded.status, updated_at = excluded.updated_at, ended_at = excluded.ended_at,
                after_task = excluded.after_task`,
           ).run(
