@@ -20,6 +20,8 @@ The owner also decided that failed runs get a needs-you item before the layer go
 
 **Migration.** Schema step V37 drops the tables `channel_links`, `channel_link_codes` and `channel_cards` and the columns `routines.notify_result` and `chat_origins.origin`. `chat_origins.set_at` stays, because it chooses the harness of a new bot. Before the step, a host that still has `channel_links` deletes the stored bot token (`channel-token:telegram`) from the secret store. If the store refuses, the host logs it and does not try again. Deleting Tomte's copy does not revoke the token: the owner revokes it with @BotFather.
 
+The step was checked on 2026-12-30 on copies of the owner's own data, with a separate secret store, routines paused and stand-in agent CLIs. Apart from the dropped tables and columns, every row was kept, a made-up token was deleted and another secret was not, and the previous code refused the migrated database without changing it.
+
 ## Consequences
 
 What the owner stops hearing:
