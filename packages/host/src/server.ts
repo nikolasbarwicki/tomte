@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { LaunchToken, SidecarReady } from "@tomte/contract/sidecar";
 
 import { getBot } from "./bots/index.ts";
-import { adoptClaudeConfigDir } from "./harness/index.ts";
+import { adoptClaudeConfigDir, closeChildren } from "./harness/index.ts";
 import { createHostServer, type HostServer } from "./host-server/index.ts";
 import { acquireDataRootLock, DataRootLocked } from "./platform/data-root-lock.ts";
 import { openDb } from "./platform/db.ts";
@@ -83,6 +83,8 @@ const shutdown = () =>
   (stopping ??= (async () => {
     const id = server?.currentBotId();
     await server?.close();
+    // Closing told the sessions' CLIs to stop; the exit below must wait for them.
+    await closeChildren();
     lock.release();
     if (id && !config.sidecar) console.log(`reopen with: ${serverCommand(id)}`);
     process.exit(0);

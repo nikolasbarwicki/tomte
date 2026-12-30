@@ -104,7 +104,11 @@ function lines(stream: ReadableStream<Uint8Array>) {
 }
 
 /** Starts the host from source in sidecar mode and writes `token` as the first stdin line, if given. */
-async function startSidecar(token: string | undefined, extra: string[] = []) {
+async function startSidecar(
+  token: string | undefined,
+  extra: string[] = [],
+  env: Record<string, string> = {},
+) {
   const proc = Bun.spawn(
     [
       process.execPath,
@@ -118,7 +122,7 @@ async function startSidecar(token: string | undefined, extra: string[] = []) {
       "file",
       ...extra,
     ],
-    { cwd: REPO, env: hostEnv(), stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+    { cwd: REPO, env: { ...hostEnv(), ...env }, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
   );
   procs.push(proc);
   const stdout = lines(proc.stdout);
@@ -129,8 +133,8 @@ async function startSidecar(token: string | undefined, extra: string[] = []) {
 }
 
 /** Starts a sidecar with `token` and waits for its ready line. */
-async function startReady(token: string) {
-  const sidecar = await startSidecar(token);
+async function startReady(token: string, env?: Record<string, string>) {
+  const sidecar = await startSidecar(token, [], env);
   const ready = SidecarReady.parse(JSON.parse(await sidecar.stdout.next()));
   return { ...sidecar, clientUrl: ready.clientUrl };
 }
@@ -215,6 +219,43 @@ describe("a host started with --sidecar", () => {
     expect(await proc.exited).toBe(0);
     acquireDataRootLock(dataRootOf()).release();
   });
+
+  test.skipIf(process.platform === "win32")(
+    "leaves no harness CLI behind, also a probe's that ignores SIGTERM",
+    async () => {
+      const started = join(scratch, "stuck.pids");
+      const stuck = join(scratch, "stuck-cli");
+      writeFileSync(
+        stuck,
+        `#!/bin/sh\n[ "$1" = --version ] && exec echo 0.0.0\ntrap '' TERM\necho $$ >> ${JSON.stringify(started)}\nexec sleep 60\n`,
+      );
+      chmodSync(stuck, 0o755);
+      // Every one of them, so that no CLI installed on this computer is asked.
+      const paths = { CODEX_PATH: stuck, OPENCODE_PATH: stuck, AGY_PATH: stuck, PI_PATH: stuck };
+      const token = newToken();
+      const { proc, clientUrl } = await startReady(token, paths);
+      const pids = () =>
+        existsSync(started)
+          ? readFileSync(started, "utf8").trim().split("\n").map(Number)
+          : ([] as number[]);
+      const alive = () =>
+        pids().filter((pid) => Bun.spawnSync(["kill", "-0", String(pid)]).exitCode === 0);
+      try {
+        const res = await post(clientUrl, "/api/providers", bearer(token), { check: "none" });
+        expect(res.status).toBe(200);
+        for (let i = 0; i < 200 && pids().length < 4; i++) await Bun.sleep(20);
+        expect(alive()).toHaveLength(4);
+
+        await proc.stdin.end();
+        expect(await proc.exited).toBe(0);
+        for (let i = 0; i < 100 && alive().length > 0; i++) await Bun.sleep(20);
+        expect(alive()).toEqual([]);
+      } finally {
+        for (const pid of alive()) process.kill(pid, "SIGKILL");
+      }
+    },
+    30_000,
+  );
 
   test("ignores lines after the token and keeps running until stdin ends", async () => {
     const { proc, clientUrl } = await startReady(newToken());

@@ -24,6 +24,10 @@ const STOP_MS = 2000;
 const POLL_MS = 20;
 /** How long after its exit a CLI's output is still read, as a process it left behind can keep that open. */
 const LAST_WORDS_MS = 500;
+/** How long a host that is stopping waits for every CLI to go; longer than one takes. */
+const CLOSE_ALL_MS = GRACE_MS + STOP_MS + 1000;
+/** The CLIs that may still be running. */
+const running = new Set<JsonLinesChild>();
 
 /** Calls `line` for each line of a stream. Only LF ends a line: `node:readline` also splits on U+2028, which a JSON string may hold. */
 function eachLine(stream: Readable, line: (l: string) => void) {
@@ -53,6 +57,7 @@ export class JsonLinesChild {
       env: launch.env,
       detached: this.leadsGroup,
     });
+    running.add(this);
     eachLine(this.child.stdout, (l) => {
       let message: unknown;
       try {
@@ -69,7 +74,10 @@ export class JsonLinesChild {
     });
     // A write to a CLI that already exited fails here; the exit itself is what is reported.
     this.child.stdin.on("error", () => {});
-    this.child.on("error", (e) => this.end(new Error(`${name} could not start: ${e.message}`)));
+    this.child.on("error", (e) => {
+      this.end(new Error(`${name} could not start: ${e.message}`));
+      void this.close();
+    });
     this.child.on("exit", (code, signal) => {
       const report = () => {
         clearTimeout(timer);
@@ -79,6 +87,8 @@ export class JsonLinesChild {
             `${name} exited (${code ?? signal})${tail ? `: ${tail.split("\n").slice(-5).join(" | ")}` : ""}`,
           ),
         );
+        // Kills what of its group does not end; after the report, which it would otherwise take the place of.
+        void this.close();
       };
       // Why it exited can still be in the pipe; `close` comes once that is read to its end.
       const timer = setTimeout(report, LAST_WORDS_MS);
@@ -102,7 +112,7 @@ export class JsonLinesChild {
    */
   close(): Promise<void> {
     this.end(new Error(`${this.launch.name} closed`));
-    return (this.stopped ??= this.stop());
+    return (this.stopped ??= this.stop().finally(() => running.delete(this)));
   }
 
   private async stop() {
@@ -137,7 +147,7 @@ export class JsonLinesChild {
     }
   }
 
-  private kill(signal: NodeJS.Signals) {
+  kill(signal: NodeJS.Signals) {
     const { pid } = this.child;
     if (!this.leadsGroup || pid === undefined) return void this.child.kill(signal);
     try {
@@ -152,6 +162,20 @@ export class JsonLinesChild {
     this.ended = e;
     this.on.ended(e);
   }
+}
+
+/**
+ * Stops every CLI still running, a probe's among them, for a host that is about to exit and would else leave one that ignores SIGTERM
+ * behind.
+ */
+export async function closeChildren() {
+  const late = Bun.sleep(CLOSE_ALL_MS).then(() => true);
+  // A probe that waited for another one on the same home starts while that one closes, so the set is read again.
+  while (running.size > 0) {
+    const closed = Promise.all([...running].map((c) => c.close())).then(() => false);
+    if (await Promise.race([closed, late])) break;
+  }
+  for (const c of running) c.kill("SIGKILL");
 }
 
 /** An error a request was answered with; `data` is the CLI's own detail. */
