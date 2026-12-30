@@ -13,7 +13,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SHERIF_VERSION: 1.13.0
   GITLEAKS_VERSION: 8.30.1
   GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
 
@@ -21,7 +20,8 @@ jobs:
   check:
     name: check
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # A slow suite fails here instead of growing; the job takes well under a minute.
+    timeout-minutes: 2
     steps:
       - uses: actions/checkout@v7
 
@@ -38,14 +38,6 @@ jobs:
             bun-${{ runner.os }}-
 
       - run: bun install --frozen-lockfile
-
-      # Browser tests need the Linux sandbox marked available: status()
-      # requires bwrap and socat on PATH (see packages/host/src/browser/sandbox.ts).
-      # The package lists are refreshed only when the image's own are missing or stale: that takes most of this step.
-      - name: Install Linux sandbox tools
-        run: |
-          install="sudo apt-get install -y --no-install-recommends bubblewrap socat"
-          $install || { sudo apt-get update && $install; }
 
       - run: bun run check
 
@@ -70,19 +62,6 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: printf '%s\n' "$PR_TITLE" | bunx commitlint
 
-  sherif:
-    name: sherif
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-
-      - run: bunx sherif@${SHERIF_VERSION}
-
   secrets:
     name: secrets
     runs-on: ubuntu-latest
@@ -105,45 +84,3 @@ jobs:
 
       - name: Scan full history
         run: gitleaks git --redact --no-banner -v .
-
-  audit:
-    name: audit
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # Non-blocking for now: new advisories in transitive dev dependencies we
-    # cannot fix directly would turn CI red. Remove `continue-on-error` once
-    # `bun audit` has stayed at 0 on main, then add `audit` to the required
-    # status checks.
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: .bun-version
-
-      - name: Cache Bun install cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-${{ runner.os }}-
-
-      - run: bun install --frozen-lockfile
-
-      # tar and minimatch reach us vulnerable only through electron-builder
-      # (app-builder-lib 26.18.0, @electron/universal 2.0.3, node-gyp 12.4.0),
-      # which runs at packaging time only and allows no fixed major yet
-      # (electron-userland/electron-builder#10683). New advisories against them
-      # keep appearing, so every one filed against these two packages is
-      # ignored, not a fixed list. Remove once `bun audit fix` can raise them,
-      # and before any runtime dependency starts pulling tar or minimatch in.
-      #
-      # Only high and critical advisories fail the job: lower ones often have no
-      # fix within our dependencies' ranges and kept it red.
-      - name: bun audit
-        run: |
-          report=$(bun audit --json || true)
-          mapfile -t ignores < <(jq -r '(.tar // [], .minimatch // [])[] | "--ignore=" + (.url | split("/") | last)' <<<"$report")
-          bun audit --audit-level=high "${ignores[@]}"

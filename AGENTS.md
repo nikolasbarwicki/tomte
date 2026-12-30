@@ -7,7 +7,7 @@ Definition of done: `bun run check` passes, plus relevant smokes when touching U
 - Install (also installs lefthook git hooks): `bun install`
 - Dev server (host + Vite UI on `127.0.0.1:5173`): `bun run dev`
 - Full gate (runs in order, stops on first failure): `bun run check`
-- Individual gates: `bun run fmt:check` (`bun run fmt` fixes), `bun run lint`, `bun run knip`, `bun run typecheck`, `bun run depcheck`, `bun run test`
+- Individual gates: `bun run fmt:check` (`bun run fmt` fixes), `bun run lint`, `bun run knip`, `bun run typecheck`, `bun run depcheck`, `bun run test`, `bun run build:web`
 - Single test file: `bun test ./path/to/file.test.ts`
 - Installer signature checks and database restore, with real programs (needs OpenSSL 3; the release workflow runs it): `bun run test:release`
 - Browser smokes (needs Chrome; outside `check`): `bun run smoke:ui`
@@ -15,6 +15,8 @@ Definition of done: `bun run check` passes, plus relevant smokes when touching U
 ## Non-standard rules and gotchas
 
 - **Tests run in memory.** `bunfig.toml` preloads `packages/host/src/testing/hermetic.ts`: a test that starts a process, opens a connection or waits for time fails. There is no coverage gate.
+- **A new test is a logic test or a journey.** A logic test calls a function and looks at what it returns. A journey (`packages/host/src/journeys/`) is one thing a user must be able to rely on, through the real host. Break the code once and see the test turn red.
+- **A flaky test is fixed or deleted the same day.** Never retry it, raise its timeout or add a wait. CI stops `check` after 2 minutes.
 - **The repo is public.** Report an unfixed security hole to the owner directly, and keep it out of PRs, issues and commit messages.
 - **Never pass `--no-verify`.** On GitHub only `check` is required to merge into `master`, and admins can bypass it; the smokes do not run there. Pre-commit runs `oxfmt`, `oxlint`, and `gitleaks` (requires `brew install gitleaks` on macOS); `commit-msg` enforces Conventional Commits (`commitlint`, body lines ≤ 100 characters); pre-push runs `bun run check` unless it already passed on the files of every pushed commit.
 - **Stale docs.** When documentation and code disagree, follow the code and report or update every mismatch.

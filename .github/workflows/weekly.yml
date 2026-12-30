@@ -1,0 +1,64 @@
+name: Weekly
+
+# Checks of our dependencies. A new advisory or release turns them red without a change of ours, so they block no pull request.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SHERIF_VERSION: 1.13.0
+
+jobs:
+  sherif:
+    name: sherif
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - run: bunx sherif@${SHERIF_VERSION}
+
+  audit:
+    name: audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Cache Bun install cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - run: bun install --frozen-lockfile
+
+      # tar and minimatch reach us vulnerable only through electron-builder
+      # (app-builder-lib 26.18.0, @electron/universal 2.0.3, node-gyp 12.4.0),
+      # which runs at packaging time only and allows no fixed major yet
+      # (electron-userland/electron-builder#10683). New advisories against them
+      # keep appearing, so every one filed against these two packages is
+      # ignored, not a fixed list. Remove once `bun audit fix` can raise them,
+      # and before any runtime dependency starts pulling tar or minimatch in.
+      #
+      # Only high and critical advisories fail the job: lower ones often have no
+      # fix within our dependencies' ranges and kept it red.
+      - name: bun audit
+        run: |
+          report=$(bun audit --json || true)
+          mapfile -t ignores < <(jq -r '(.tar // [], .minimatch // [])[] | "--ignore=" + (.url | split("/") | last)' <<<"$report")
+          bun audit --audit-level=high "${ignores[@]}"

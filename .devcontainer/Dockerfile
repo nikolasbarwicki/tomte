@@ -2,9 +2,9 @@
 FROM oven/bun:1.4.2-debian
 
 ARG GITLEAKS_VERSION=8.30.1
-# bubblewrap and socat: the browser tests need the Linux sandbox available, as in CI (ci.yml). zip: the signing tests.
+# bubblewrap and socat: a bot's shell runs in the Linux sandbox. The tests need neither.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends bubblewrap ca-certificates curl git procps socat unzip zip \
+  && apt-get install -y --no-install-recommends bubblewrap ca-certificates curl git procps socat unzip \
   && rm -rf /var/lib/apt/lists/* \
   && arch="$(dpkg --print-architecture)" \
   && case "$arch" in amd64) ga=x64 ;; arm64) ga=arm64 ;; *) echo "unsupported arch $arch" >&2; exit 1 ;; esac \
