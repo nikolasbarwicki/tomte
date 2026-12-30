@@ -501,7 +501,6 @@ export class Tasks {
   }
 
   private finish(id: string, run: Run, status: "done" | "failed", report: string) {
-    if (run.over) return;
     this.end(id, status);
     const at = this.now();
     this.d.log.append({ kind: "report", taskId: id, at, text: report });

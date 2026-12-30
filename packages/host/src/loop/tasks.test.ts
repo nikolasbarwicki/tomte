@@ -36,8 +36,12 @@ class Session implements BotThread {
     this.nativeId ??= `native-${this.taskId}`;
     this.turn?.emit({ type: "tool", name, input: JSON.stringify(input) });
   }
-  async say(text: string) {
+  /** The turn ends, but nothing has run on it yet. */
+  resolve(text: string) {
     this.turn?.end.resolve({ text, toolsUsed: [], usage: null });
+  }
+  async say(text: string) {
+    this.resolve(text);
     await settle();
   }
   async fail(message: string) {
@@ -275,6 +279,21 @@ describe("stopping", () => {
     expect(reports(id)).toEqual([]);
     expect(told).toEqual([]);
     expect(tasks.stop(id)).toMatchObject({ ok: false });
+  });
+
+  test.each([
+    ["with nothing left to tell it", []],
+    ["with an instruction still to give it", ["Add Aider."]],
+  ])("a stop that lands after the turn ended posts no report, %s", async (_, steers) => {
+    const id = await start("alpha");
+    for (const s of steers) tasks.steer(id, s);
+    session(id).resolve("The answer.");
+    tasks.stop(id);
+    await settle();
+    expect(status(id)).toBe("cancelled");
+    expect(reports(id)).toEqual([]);
+    expect(told).toEqual([]);
+    expect(session(id).heard).toHaveLength(1);
   });
 
   test("a task stopped before its settings are known never opens a session", async () => {
