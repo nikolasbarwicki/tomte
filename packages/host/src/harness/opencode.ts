@@ -162,7 +162,7 @@ function shell(home: string): string | undefined {
 }
 
 /** What an administrator set for this computer loads after Tomte's configuration, so it could allow what Tomte wants asked, or add plugins. */
-const MANAGED = [
+export const MANAGED = [
   "/etc/opencode",
   "/Library/Application Support/opencode",
   "/Library/Managed Preferences/ai.opencode.managed.plist",

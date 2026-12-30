@@ -12,7 +12,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { opencode, opencodeTool, refuseManaged } from "./opencode.ts";
+import { MANAGED, opencode, opencodeTool, refuseManaged } from "./opencode.ts";
 import type { HarnessSession, ToolCall, SessionEvent } from "./session.ts";
 
 const CWD = "/work";
@@ -257,6 +257,16 @@ describe("a session", () => {
   test("settings for the whole computer keep OpenCode from running", () => {
     expect(() => refuseManaged([tmpdir()])).toThrow("whole computer");
     expect(() => refuseManaged([join(tmpdir(), "no-such-folder")])).not.toThrow();
+  });
+
+  test("a session on a computer with such settings does not start the CLI", async () => {
+    MANAGED.push(tmpdir());
+    try {
+      await expect(open(true, {})).rejects.toThrow("whole computer");
+      expect(existsSync(join(dir, "calls.jsonl"))).toBe(false);
+    } finally {
+      MANAGED.pop();
+    }
   });
 
   test("the effort is found by its id when OpenCode gives the option no category", async () => {
