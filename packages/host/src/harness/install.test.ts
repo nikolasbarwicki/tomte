@@ -250,14 +250,35 @@ describe.skipIf(process.platform === "win32")("an adapter's CLI in the directory
     });
   });
 
-  test("says why an install failed, until a refresh", async () => {
+  test("says why an install failed until it is retried or the CLI is found", async () => {
     const d = directory(npm, npmRelease(good(), Buffer.from("other")));
     d.install("antigravity");
     const failed = await settled(d);
     expect(failed.install).toMatchObject({ state: "failed", canInstall: true });
     expect(failed.install.error).toContain("integrity mismatch");
+    // What opening the page again, Refresh and "Check again" do.
+    for (const which of ["unready", "all"] as const) {
+      d.forget(which);
+      expect(d.card("antigravity").install).toEqual(failed.install);
+    }
+    place(join(dir, "onPath", BINARY), "1.0.0");
+    process.env.TOMTE_FAKE_CLI = join(dir, "onPath", BINARY);
+    expect((await settled(d)).install).toMatchObject({ state: "installed", error: null });
+    delete process.env.TOMTE_FAKE_CLI;
+  });
+
+  test("a failed install of another version stays beside the copy that works", async () => {
+    const managed = place(
+      join(cliRoot(join(dir, "data"), "antigravity"), "0.9.0", BINARY),
+      "0.9.0",
+    );
+    writeFileSync(join(cliRoot(data, "antigravity"), "current"), managed);
+    const d = directory(npm, npmRelease(good(), Buffer.from("other")));
+    await settled(d);
+    expect(d.install("antigravity")).toBe(true);
+    await settled(d);
     d.forget("all");
-    expect(d.card("antigravity").install.state).toBe("missing");
+    expect((await settled(d)).install).toMatchObject({ state: "failed" });
   });
 
   test("cannot be installed without a source", () => {

@@ -35,7 +35,7 @@ export interface HarnessDirectory {
   list(): Promise<HarnessCatalog[]>;
   /** The card's state as known now: it never waits, and starts the probe it says it is `checking`. */
   card(id: AdapterId): HarnessCard;
-  /** Forgets the kept answers of the harnesses that were not ready, or of all, and failed installs, so the next ask really checks. */
+  /** Forgets the kept answers of the harnesses that were not ready, or of all, so the next ask really checks. */
   forget(which: "unready" | "all"): void;
   /** Starts installing the harness's pinned CLI, or joins the install that runs; false when the harness cannot be installed. */
   install(id: HarnessId): boolean;
@@ -149,7 +149,14 @@ export function createHarnessDirectory(o: {
   const seen = new Map<AdapterId, Answer>();
   const asking = new Map<AdapterId, Promise<HarnessCatalog>>();
   const installing = new Set<HarnessId>();
-  const failures = new Map<HarnessId, string>();
+  /** Why the last install failed, and the CLI found then: it stands until the install is retried or another CLI is found. */
+  const failures = new Map<HarnessId, { reason: string; path: string | undefined }>();
+  const failureOf = (id: HarnessId, found: string | undefined) => {
+    const failure = failures.get(id);
+    if (!failure || found === undefined || found === failure.path) return failure?.reason ?? null;
+    failures.delete(id);
+    return null;
+  };
   const listeners = new Set<() => void>();
 
   async function probe(id: AdapterId, file: string): Promise<Answer> {
@@ -243,9 +250,13 @@ export function createHarnessDirectory(o: {
     return answer.status === "disconnected" ? "signed-out" : "failed";
   };
 
-  const installState = (id: HarnessId, found: boolean): ModelProvider["install"]["state"] => {
+  const installState = (
+    id: HarnessId,
+    found: boolean,
+    error: string | null,
+  ): ModelProvider["install"]["state"] => {
     if (installing.has(id)) return "installing";
-    if (failures.has(id)) return "failed";
+    if (error !== null) return "failed";
     return found ? "installed" : "missing";
   };
 
@@ -273,6 +284,7 @@ export function createHarnessDirectory(o: {
     if (file !== undefined && !answer) void ask(id, file);
     const checking = file !== undefined && !answer;
     const version = answer?.version ?? null;
+    const error = failureOf(id, file);
     return {
       found: file !== undefined,
       status: answer?.status ?? (checking ? "unknown" : "disconnected"),
@@ -282,25 +294,24 @@ export function createHarnessDirectory(o: {
       checking,
       untested: version !== null && version !== cli.version,
       install: {
-        state: installState(id, file !== undefined),
+        state: installState(id, file !== undefined, error),
         canInstall:
           installable(id) && (file === undefined || (!checking && version !== cli.version)),
         version: cli.version,
-        error: failures.get(id) ?? null,
+        error,
       },
     };
   };
 
   /** Claude's managed copy follows the newest release, so it is installed only while there is no CLI at all, and has no version. */
   const claudeInstall = (): ModelProvider["install"] => {
-    const found = o.claude.cli() !== undefined;
-    // The owner got it another way since.
-    if (found) failures.delete("claude");
+    const file = o.claude.cli()?.path;
+    const error = failureOf("claude", file);
     return {
-      state: installState("claude", found),
-      canInstall: !found,
+      state: installState("claude", file !== undefined, error),
+      canInstall: file === undefined,
       version: null,
-      error: failures.get("claude") ?? null,
+      error,
     };
   };
 
@@ -316,6 +327,7 @@ export function createHarnessDirectory(o: {
     if (id === "claude" ? o.claude.cli() !== undefined : !installable(id)) return false;
     if (installing.has(id)) return true;
     const { cli } = harnesses[id];
+    const before = id === "claude" ? undefined : path(id);
     installing.add(id);
     failures.delete(id);
     void installCli({ ...cli, source: cli.source! }, cliRoot(o.dataRoot, id), { fetch: o.fetch })
@@ -333,7 +345,7 @@ export function createHarnessDirectory(o: {
         (e: Error) => {
           const reason = e.message.split("\n")[0]!.slice(0, 200);
           o.log(`[harness] installing ${id} failed: ${reason}`);
-          failures.set(id, reason);
+          failures.set(id, { reason, path: before });
         },
       )
       .finally(() => installing.delete(id));
@@ -365,7 +377,6 @@ export function createHarnessDirectory(o: {
       return () => void listeners.delete(listener);
     },
     forget(which) {
-      failures.clear();
       if (which === "all") {
         forgetCliVersions();
         answers.clear();
