@@ -55,7 +55,8 @@ jobs:
     name: rerun-changed-tests
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Ten runs of every changed file: a PR that changes many files that wait on real processes needs more than 20 minutes.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
