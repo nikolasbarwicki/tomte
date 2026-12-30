@@ -92,6 +92,27 @@ journey(
   },
 );
 
+journey("an approval answered after 24 hours is refused and runs nothing", async (start) => {
+  let now = Date.now();
+  const host = await start({ options: { now: () => now } });
+  const botId = await openBot(host);
+  host.world.script = tries;
+  const page = await host.page();
+  await host.ok("/api/send", { text: "clean up" });
+  const card = await page.next("approve");
+
+  now += 24 * 60 * 60_000 + 1;
+  expect((await host.ui("/api/answer", { id: card.id, value: "allow" })).status).toBe(404);
+  expect(await page.next("delta")).toMatchObject({ text: "was refused" });
+  await host.idle(botId);
+  expect(host.world.ran).toEqual([]);
+
+  // Nor does it cover a later call.
+  await host.ok("/api/send", { text: "again" });
+  await page.next("approve", 2);
+  expect(host.world.ran).toEqual([]);
+});
+
 journey("a routine that asks parks, and the answer resumes it once", async (start) => {
   const host = await start();
   const botId = await openBot(host);
