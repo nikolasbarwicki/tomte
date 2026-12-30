@@ -240,3 +240,24 @@ test("chat cards closed before the upgrade are never sent to their bot", async (
     { delivered_at: 3 },
   ]);
 });
+
+test("a message queued behind a routine run in the background survives the chat's reload", async () => {
+  const bot = host.createBot("Dev");
+  await open(host.createBot("Other"));
+  const created = await host.ui("/api/routines/create", {
+    botId: bot,
+    name: "daily",
+    instruction: "check the news",
+    schedule: { kind: "cron", expr: "0 9 * * *", tz: "UTC" },
+  });
+  const { id } = (await created.json()) as { id: string };
+  host.hold();
+  expect((await host.ui("/api/routines/run", { id })).status).toBe(200);
+  await host.until(() => host.launches().length === 1);
+  await open(bot);
+  const sent = await host.ui("/api/send", { text: "and the weather?" });
+  expect(await sent.json()).toMatchObject({ outcome: "queued" });
+
+  host.release();
+  await host.until(() => host.messagesOf(bot).includes("and the weather?"));
+});
