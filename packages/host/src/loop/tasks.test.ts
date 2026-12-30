@@ -316,6 +316,15 @@ describe("the queue", () => {
     expect(log.tasks()).toHaveLength(4);
   });
 
+  test("a freed slot starts one queued task, not the whole queue", async () => {
+    const [a] = [await start("a"), await start("b"), await start("c")];
+    const d = await queue("d");
+    const e = await queue("e");
+    await session(a).say("done");
+    expect([status(d), status(e)]).toEqual(["running", "queued"]);
+    expect(tasks.running()).toBe(3);
+  });
+
   test.each(["done", "failed", "cancelled"] as const)(
     "a task waits for the one it follows until that is %s",
     async (how) => {
