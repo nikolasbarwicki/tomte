@@ -1,4 +1,5 @@
 import { createRootRoute, createRoute, createRouter, Navigate } from "@tanstack/react-router";
+import { HarnessId } from "@tomte/contract/events";
 import { z } from "zod";
 
 import { LINKED_PANELS, PANEL_SECTIONS, upgradePanel } from "@/lib/bot-panel.ts";
@@ -18,6 +19,9 @@ const botSearch = z
     draftEvent: z.string().optional().catch(undefined),
   })
   .transform(({ panel, section, ...rest }) => ({ ...rest, panel: upgradePanel(panel, section) }));
+
+/** `provider` is the row open in Settings, Models; a value that does not parse is dropped. */
+const settingsSearch = z.object({ provider: HarnessId.optional().catch(undefined) });
 
 const rootRoute = createRootRoute({
   component: Shell,
@@ -52,6 +56,7 @@ const settingsRoute = createRoute({
 const settingsSectionRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/settings/$section",
+  validateSearch: settingsSearch,
 }).lazy(() => import("./routes/settings.lazy.tsx").then((d) => d.Route));
 
 export const router = createRouter({

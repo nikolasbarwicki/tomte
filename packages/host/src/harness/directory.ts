@@ -73,7 +73,7 @@ export const CLAUDE_MODELS: HarnessModel[] = ClaudeModel.options.map((id) => ({
   defaultEffort: DEFAULT_EFFORT,
 }));
 
-const SETTINGS = "Its card in Settings, under Models, has the details.";
+const SETTINGS = "Its row in Settings, under Models, has the details.";
 
 const LOCAL_ONLY =
   "Remote mode runs bots on Claude Code only: no other harness can confine a bot's shell";

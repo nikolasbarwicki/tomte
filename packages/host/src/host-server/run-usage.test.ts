@@ -129,7 +129,7 @@ describe.each([
       error: "Not logged in · Please run /login",
     });
     const failed = await runOnce(routineId);
-    expect(failed.error).toContain("the Claude card says how to sign in");
+    expect(failed.error).toContain("the Claude row says how to sign in");
     expect(failed.costUsd).toBeCloseTo(0.7);
     expect(failed.usage).toMatchObject({ inputTokens: 700, outputTokens: 70 });
   });

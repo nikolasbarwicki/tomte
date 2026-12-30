@@ -7,18 +7,18 @@ import { useBots, useHostStatus, useOpenBotId } from "@/host/hooks.ts";
 import { useNewBot } from "../shell.tsx";
 import { Welcome } from "../welcome.tsx";
 
-/** Set once the page has opened on the harness cards, so going back from them is not sent there again. */
-let cardsShown = false;
+/** Set once the page has opened on Settings, Models, so going back from it is not sent there again. */
+let modelsShown = false;
 
-function HarnessCards() {
+function OpenModels() {
   useEffect(() => {
-    cardsShown = true;
+    modelsShown = true;
   }, []);
   return <Navigate to="/settings/$section" params={{ section: "models" }} replace />;
 }
 
 /**
- * Lands on the harness cards when no agent is ready, else on the chat the host is showing, or welcomes the user when there is
+ * Lands on Settings, Models when no agent is ready, else on the chat the host is showing, or welcomes the user when there is
  * none.
  */
 export const Route = createLazyRoute("/")({
@@ -28,7 +28,7 @@ export const Route = createLazyRoute("/")({
     const status = useHostStatus();
     const newBot = useNewBot();
     const ready = status && harnessReady(status);
-    if (ready === false && !cardsShown) return <HarnessCards />;
+    if (ready === false && !modelsShown) return <OpenModels />;
     if (openBotId && bots?.some((b) => b.id === openBotId))
       return <Navigate to="/bots/$botId" params={{ botId: openBotId }} replace />;
     // A first launch waits for the probes rather than offering a bot that may have nothing to run on.

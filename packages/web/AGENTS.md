@@ -22,4 +22,4 @@
   - `[data-panel-section]` (panel body)
   - `[data-testid="profile-button"]` (bot header profile trigger)
   - `data-needs-you`, `data-chief-of-staff`, `data-host-problem`
-- Run `bun run smoke:ui` (requires Chrome; see `docs/smoke.md`) when changing the answer path, relay, background-tasks UI, transcript scrolling, Channels page, or file uploads, and `bun run smoke:harness-ui` when changing the Models cards, first run or the model picker.
+- Run `bun run smoke:ui` (requires Chrome; see `docs/smoke.md`) when changing the answer path, relay, background-tasks UI, transcript scrolling, Channels page, or file uploads, and `bun run smoke:harness-ui` when changing Settings, Models, first run or the model picker.

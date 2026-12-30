@@ -91,7 +91,7 @@ describe("a host with no CLI at all", () => {
 
     await h.until(() => errorsOf(w).length === 1);
     expect(errorsOf(w)[0]).toContain("Claude Code is not installed");
-    expect(errorsOf(w)[0]).toContain("Settings, then Models: the Claude card");
+    expect(errorsOf(w)[0]).toContain("Settings, then Models: the Claude row");
     expect(listBots(h.dataRoot).map((b) => b.id)).toEqual([claudeBot]);
     // Missing is not signed out: no notice.
     expect(w.hostStatus()?.problems).toEqual([]);
@@ -235,7 +235,7 @@ describe("Claude signed out while agy is ready", () => {
     await say(h, claudeBot, "hello");
 
     await h.until(() => errorsOf(w).length === 1);
-    expect(errorsOf(w)[0]).toContain("the Claude card says how to sign in");
+    expect(errorsOf(w)[0]).toContain("the Claude row says how to sign in");
   });
 });
 

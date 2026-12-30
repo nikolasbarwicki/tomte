@@ -2,6 +2,28 @@ import type { ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
+import { SECTIONS, type SettingsSection } from "./sections.ts";
+
+/** The title and description of a section, with what acts on all of it. */
+export function SectionHeader({
+  section,
+  action,
+}: {
+  section: SettingsSection;
+  action?: ReactNode;
+}) {
+  const { label, description } = SECTIONS[section];
+  return (
+    <header className="flex items-start gap-4">
+      <div className="grid min-w-0 flex-1 gap-1">
+        <h2 className="text-xl font-semibold tracking-tight">{label}</h2>
+        <p className="text-muted-foreground text-[13px]">{description}</p>
+      </div>
+      {action}
+    </header>
+  );
+}
+
 /** A titled block of a Settings section: a small heading, an optional line under it, then its cards or rows. */
 export function Group({
   title,

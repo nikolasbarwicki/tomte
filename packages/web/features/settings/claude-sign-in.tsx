@@ -3,7 +3,7 @@ import {
   type ClaudeGatewayAuth,
   type ModelProvider,
 } from "@tomte/contract/api";
-import { useActionState, useState, useTransition } from "react";
+import { useActionState, useState, useTransition, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import {
   cancelClaudeLogin,
@@ -27,10 +28,11 @@ import {
   startClaudeLogin,
   submitClaudeLoginCode,
 } from "./api.ts";
-import { CardHint } from "./card-hint.tsx";
 import { MethodNotes } from "./method-notes.tsx";
+import type { Provider } from "./provider-state.ts";
+import { SetupHint } from "./setup-hint.tsx";
 
-const AUTH_LABEL: Record<ClaudeGatewayAuth, string> = {
+export const AUTH_LABEL: Record<ClaudeGatewayAuth, string> = {
   bearer: "Bearer token",
   api_key: "API key",
 };
@@ -55,6 +57,105 @@ const METHOD_NOTES = {
       "Terms risk: your provider's terms apply, not Anthropic's consumer terms. Check that they allow how you use it.",
   },
 } as const;
+
+type Method = "account" | "token" | "ssh" | "gateway";
+
+const methodInUse = (p: ModelProvider): Method =>
+  p.gateway ? "gateway" : p.longLivedToken ? "token" : "account";
+
+/** The billing and terms lines of a way to use Claude. */
+const notesOf = (p: ModelProvider, method: Method) =>
+  ({
+    account: p.notes,
+    token: METHOD_NOTES.longLivedToken,
+    ssh: METHOD_NOTES.sshCommand,
+    gateway: METHOD_NOTES.customProvider,
+  })[method];
+
+/** The billing and terms lines of what a provider runs on now. */
+export const notesInUse = (p: ModelProvider) => notesOf(p, methodInUse(p));
+
+/**
+ * The ways to use Claude, one shown at a time. The custom provider goes before a long-lived token, and that before the sign-in, so
+ * a way that would have no effect says what to remove first.
+ */
+export function ClaudeSignIn({
+  provider: p,
+  onChange,
+}: {
+  provider: Provider;
+  onChange: () => void;
+}) {
+  const inUse = methodInUse(p);
+  const [method, setMethod] = useState<Method>(inUse);
+  const methods: { id: Method; label: string }[] = [
+    { id: "account", label: "Claude account" },
+    { id: "token", label: "Long-lived token" },
+    ...(p.loginCommand ? [{ id: "ssh", label: "SSH command" } as const] : []),
+    { id: "gateway", label: "Custom provider" },
+  ];
+  const first =
+    method === "gateway" || method === inUse
+      ? undefined
+      : inUse === "gateway"
+        ? "custom provider"
+        : inUse === "token"
+          ? "long-lived token"
+          : undefined;
+
+  const form = () => {
+    switch (method) {
+      case "account":
+        return <SignIn provider={p} onChange={onChange} />;
+      case "token":
+        return p.longLivedToken ? (
+          <LongLivedToken rejected={p.tokenRejected} onChange={onChange} />
+        ) : (
+          <PasteToken onChange={onChange} />
+        );
+      case "ssh":
+        return p.loginCommand && <SshCommand command={p.loginCommand} />;
+      case "gateway":
+        return <CustomProvider provider={p} onChange={onChange} />;
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 gap-4">
+      <ToggleGroup
+        size="sm"
+        variant="outline"
+        spacing={1}
+        className="flex-wrap"
+        aria-label="How Claude signs in"
+        value={[method]}
+        onValueChange={(values: string[]) => {
+          const next = methods.find((m) => m.id === values[0]);
+          if (next) setMethod(next.id);
+        }}
+      >
+        {methods.map((m) => (
+          <ToggleGroupItem key={m.id} value={m.id} className="px-2.5 text-xs">
+            {m.label}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      {first ? (
+        <p className="text-muted-foreground text-sm">
+          Bots use the {first} now. Remove it first to use this instead.
+        </p>
+      ) : (
+        <>
+          {form()}
+          {/* What a working sign-in costs is said above, with the connection. */}
+          {!(p.status === "connected" && method === inUse) && (
+            <MethodNotes notes={notesOf(p, method)} />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 
 /** The billing variables the host started with and does not pass on, with what to do instead. */
 export function IgnoredEnv({ names }: { names: string[] }) {
@@ -84,13 +185,7 @@ export function IgnoredEnv({ names }: { names: string[] }) {
 }
 
 /** The sign-in button, and while a sign-in waits, its page and the code field. */
-export function SignIn({
-  provider: p,
-  onChange,
-}: {
-  provider: ModelProvider;
-  onChange: () => void;
-}) {
+function SignIn({ provider: p, onChange }: { provider: ModelProvider; onChange: () => void }) {
   const [starting, startStarting] = useTransition();
   const [code, setCode] = useState("");
   const [failure, submit, busy] = useActionState(async () => {
@@ -106,10 +201,10 @@ export function SignIn({
   if (!p.login)
     return (
       <div className="flex flex-col gap-2">
-        {p.status !== "connected" && p.connect && <CardHint text={p.connect} />}
+        {p.status !== "connected" && p.connect && <SetupHint text={p.connect} />}
         <div>
           <Button
-            variant="outline"
+            variant={p.status === "connected" ? "outline" : "default"}
             size="sm"
             disabled={starting}
             onClick={() =>
@@ -167,18 +262,17 @@ export function SignIn({
 }
 
 /** The command that signs the host in from a terminal on it. */
-export function SshCommand({ command }: { command: string }) {
+function SshCommand({ command }: { command: string }) {
   return (
-    <div className="flex flex-col gap-2 border-t pt-3">
-      <span className="text-xs font-medium">SSH command: sign in from a terminal on the host</span>
+    <div className="flex flex-col gap-2">
+      <p className="text-sm">Sign in from a terminal on the host:</p>
       <code className="bg-muted rounded-md p-2 font-mono text-xs break-words">{command}</code>
-      <MethodNotes notes={METHOD_NOTES.sshCommand} />
     </div>
   );
 }
 
 /** The form that sets a long-lived token. The token is sent once and never shown again. */
-export function PasteToken({ onChange }: { onChange: () => void }) {
+function PasteToken({ onChange }: { onChange: () => void }) {
   const [token, setToken] = useState("");
   const [, submit, busy] = useActionState(async () => {
     const reason = await setClaudeLongLivedToken(token);
@@ -192,13 +286,12 @@ export function PasteToken({ onChange }: { onChange: () => void }) {
   const invalid = shape?.success === false ? shape.error.issues[0]?.message : undefined;
 
   return (
-    <form action={submit} className="border-t pt-3">
+    <form action={submit}>
       <FieldGroup className="gap-3">
-        <span className="text-xs font-medium">
-          Paste a long-lived token: run <span className="font-mono">claude setup-token</span> on a
-          computer where you are signed in to Claude
-        </span>
-        <MethodNotes notes={METHOD_NOTES.longLivedToken} />
+        <p className="text-sm">
+          Run <span className="font-mono text-xs">claude setup-token</span> on a computer where you
+          are signed in to Claude, then paste the token it prints.
+        </p>
         <Field data-invalid={invalid !== undefined}>
           <FieldLabel htmlFor="claude-long-lived-token">Token</FieldLabel>
           <div className="flex items-center gap-2">
@@ -227,47 +320,55 @@ export function PasteToken({ onChange }: { onChange: () => void }) {
 }
 
 /** The long-lived token in use, with its Remove button. The token itself is never shown. */
-export function LongLivedToken({
-  rejected,
-  onChange,
-}: {
-  rejected: boolean;
-  onChange: () => void;
-}) {
-  const [removing, startRemoving] = useTransition();
+function LongLivedToken({ rejected, onChange }: { rejected: boolean; onChange: () => void }) {
   return (
-    <div className="flex flex-col gap-2 border-t pt-3">
-      <div className="flex items-center gap-2">
-        <p className="min-w-0 flex-1 text-sm break-words">
-          {rejected ? "Long-lived token rejected by Claude" : "Long-lived token in use"}
-        </p>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={removing}
-          onClick={() =>
-            startRemoving(async () => {
-              if (await removeClaudeLongLivedToken()) onChange();
-            })
-          }
-        >
-          {removing && <Spinner data-icon="inline-start" />}
-          Remove
-        </Button>
-      </div>
+    <div className="flex flex-col gap-2">
+      <InUse remove={removeClaudeLongLivedToken} onChange={onChange}>
+        {rejected ? "Long-lived token rejected by Claude" : "Long-lived token in use"}
+      </InUse>
       {rejected && (
         <p className="text-destructive text-xs break-words">
           Bots cannot run on it. Remove it, then paste a new one from{" "}
           <span className="font-mono">claude setup-token</span>.
         </p>
       )}
-      <MethodNotes notes={METHOD_NOTES.longLivedToken} />
+    </div>
+  );
+}
+
+/** What Claude runs on instead of the sign-in, with the button that goes back to it. */
+function InUse({
+  remove,
+  onChange,
+  children,
+}: {
+  remove: () => Promise<boolean>;
+  onChange: () => void;
+  children: ReactNode;
+}) {
+  const [removing, startRemoving] = useTransition();
+  return (
+    <div className="flex items-center gap-2">
+      <p className="min-w-0 flex-1 text-sm break-words">{children}</p>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={removing}
+        onClick={() =>
+          startRemoving(async () => {
+            if (await remove()) onChange();
+          })
+        }
+      >
+        {removing && <Spinner data-icon="inline-start" />}
+        Remove
+      </Button>
     </div>
   );
 }
 
 /** The custom provider in use with its Remove button, or the form that sets one. The token is sent once and never shown again. */
-export function CustomProvider({
+function CustomProvider({
   provider: p,
   onChange,
 }: {
@@ -277,7 +378,6 @@ export function CustomProvider({
   const [baseUrl, setBaseUrl] = useState("");
   const [auth, setAuth] = useState<ClaudeGatewayAuth>("bearer");
   const [token, setToken] = useState("");
-  const [removing, startRemoving] = useTransition();
   const [failure, submit, busy] = useActionState(async () => {
     const reason = await setClaudeGateway({ baseUrl, auth, token });
     if (reason !== undefined) return reason;
@@ -290,38 +390,18 @@ export function CustomProvider({
 
   if (p.gateway)
     return (
-      <div className="flex flex-col gap-2 border-t pt-3">
-        <div className="flex items-center gap-2">
-          <p className="min-w-0 flex-1 text-sm break-words">
-            Custom provider: <span className="font-mono text-xs">{p.gateway.baseUrl}</span> (
-            {AUTH_LABEL[p.gateway.auth]})
-          </p>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={removing}
-            onClick={() =>
-              startRemoving(async () => {
-                if (await removeClaudeGateway()) onChange();
-              })
-            }
-          >
-            {removing && <Spinner data-icon="inline-start" />}
-            Remove
-          </Button>
-        </div>
-        <MethodNotes notes={METHOD_NOTES.customProvider} />
-      </div>
+      <InUse remove={removeClaudeGateway} onChange={onChange}>
+        Custom provider: <span className="font-mono text-xs">{p.gateway.baseUrl}</span> (
+        {AUTH_LABEL[p.gateway.auth]})
+      </InUse>
     );
 
   return (
-    <form action={submit} className="border-t pt-3">
+    <form action={submit}>
       <FieldGroup className="gap-3">
-        <span className="text-xs font-medium">
-          Custom provider: your own gateway or an Anthropic-compatible API, used instead of the
-          sign-in
-        </span>
-        <MethodNotes notes={METHOD_NOTES.customProvider} />
+        <p className="text-sm">
+          Your own gateway or an Anthropic-compatible API, used instead of the sign-in.
+        </p>
         <Field>
           <FieldLabel htmlFor="claude-gateway-url">Base URL</FieldLabel>
           <Input

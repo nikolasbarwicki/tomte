@@ -32,16 +32,22 @@ const BAR: Record<Tone, string> = {
   full: "**:data-[slot=progress-indicator]:bg-destructive",
 };
 
+export interface PlanUsageState {
+  usage: ClaudeUsage | undefined;
+  error: string | undefined;
+}
+
 /**
- * The Claude subscription's session and weekly limits as bars, asked of the host when the page opens, on every refresh of it
- * (`revision` changes) and each minute while the tab is visible. Bots on a background-tasks chat spend them fastest.
+ * The Claude subscription's session and weekly limits, asked of the host when the page opens, on every refresh of it (`revision`
+ * changes) and each minute while the tab is visible. Not asked while `revision` is undefined.
  */
-export function PlanUsage({ revision }: { revision: unknown }) {
+export function useClaudeUsage(revision: number | undefined): PlanUsageState {
   const [usage, setUsage] = useState<ClaudeUsage>();
   const [error, setError] = useState<string>();
   const asked = useRef(0);
 
   useEffect(() => {
+    if (revision === undefined) return;
     const ask = async () => {
       const n = ++asked.current;
       try {
@@ -58,32 +64,51 @@ export function PlanUsage({ revision }: { revision: unknown }) {
     return () => clearInterval(timer);
   }, [revision]);
 
+  return { usage, error };
+}
+
+const labelOf = (w: UsageWindow) => (w.name ? `Weekly ${w.name} limit` : usageLimitLabel(w.window));
+
+/** The window closest to its limit, which is the one that stops the bots first; nothing until there is one. */
+export function TightestLimit({
+  usage,
+  className,
+}: {
+  usage: ClaudeUsage | undefined;
+  className?: string;
+}) {
+  const tightest = usage?.windows.reduce<UsageWindow | undefined>(
+    (most, w) => ((w.percent ?? -1) > (most?.percent ?? -1) ? w : most),
+    undefined,
+  );
+  if (!usage?.available || !tightest || tightest.percent === null) return null;
+  const label = labelOf(tightest);
+  const percent = Math.round(tightest.percent);
+  const tone = toneOf(tightest.percent);
+  return (
+    <div className={cn("flex shrink-0 items-center gap-2 text-xs", className)}>
+      <span className={cn("tabular-nums", TEXT[tone])}>
+        {label.replace(/ limit$/, "")} {percent}%
+      </span>
+      <Progress value={percent} aria-label={`${label} used`} className={cn("w-16", BAR[tone])} />
+    </div>
+  );
+}
+
+/** Every window of the plan as a bar. */
+export function PlanUsage({ usage, error }: PlanUsageState) {
   if (usage && !usage.available)
     return (
-      <p className="text-muted-foreground border-t pt-3 text-xs">
+      <p className="text-muted-foreground text-xs">
         Session and weekly limits don't apply to this sign-in.
       </p>
     );
 
   return (
-    <section aria-labelledby="plan-usage" className="flex flex-col gap-3 border-t pt-3">
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 id="plan-usage" className="text-xs font-medium">
-          Plan usage
-        </h3>
-        {usage && (
-          <span className="text-muted-foreground text-xs tabular-nums">
-            Updated{" "}
-            {new Date(usage.checkedAt).toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-          </span>
-        )}
-      </div>
+    <div className="grid grid-cols-1 gap-3">
       {error && <p className="text-destructive text-xs break-words">{error}</p>}
       {!usage && !error && (
-        <div aria-busy="true" aria-label="Checking usage" className="grid gap-4 sm:grid-cols-2">
+        <div aria-busy="true" aria-label="Checking usage" className="grid gap-6 sm:grid-cols-2">
           <Skeleton className="h-11" />
           <Skeleton className="h-11" />
         </div>
@@ -98,12 +123,21 @@ export function PlanUsage({ revision }: { revision: unknown }) {
           ))}
         </ul>
       )}
-    </section>
+      {usage && (
+        <p className="text-muted-foreground text-xs tabular-nums">
+          Updated{" "}
+          {new Date(usage.checkedAt).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
+        </p>
+      )}
+    </div>
   );
 }
 
 function Window({ window: w, now }: { window: UsageWindow; now: number }) {
-  const label = w.name ? `Weekly ${w.name} limit` : usageLimitLabel(w.window);
+  const label = labelOf(w);
   const tone = toneOf(w.percent);
   const percent = w.percent === null ? null : Math.round(w.percent);
   return (

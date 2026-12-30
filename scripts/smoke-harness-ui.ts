@@ -104,7 +104,10 @@ async function state(name: string, show: (narrow: boolean) => Promise<void>) {
   await page.setViewportSize(WIDE);
 }
 
-/** The status badge of a harness's card. */
+/** Opens a harness's row, or closes the open one. */
+const toggleRow = (id: Harness) =>
+  main.getByRole("button", { name: NAMES[id], exact: true }).click();
+/** The status of a harness's row, which a screen reader hears in every state. */
 const badge = (id: Harness, label: string) =>
   page.getByRole("status").filter({ hasText: new RegExp(`^${NAMES[id]}: ${label}$`) });
 const badges = async (labels: Partial<Record<Harness, string>>) => {
@@ -198,7 +201,7 @@ try {
     await seen("Set up one of these to create a bot");
   });
 
-  // First run lands on the cards; leaving them shows the welcome that sends the owner back.
+  // First run lands on Settings, Models; leaving it shows the welcome that sends the owner back.
   await goto("/");
   await badges(all("Not installed"));
   await page.getByRole("link", { name: "Back to app" }).click();
@@ -209,7 +212,7 @@ try {
 
   await models();
   for (const id of ["claude", "codex", "opencode", "pi"] as const) {
-    await page.getByRole("button", { name: new RegExp(`^Install ${NAMES[id]}( |$)`) }).click();
+    await main.getByRole("button", { name: `Install ${NAMES[id]}`, exact: true }).click();
     await badge(id, "Installing").waitFor();
   }
   await state("models-installing", async () => {
@@ -229,7 +232,10 @@ try {
       opencode: "Install failed",
       pi: "Install failed",
     });
+    // The row installed last is the open one; it stays open in the group it moved to.
     await seen(/answered 503/);
+    await main.getByRole("region", { name: "Needs attention" }).getByText("Pi").first().waitFor();
+    await main.getByRole("button", { name: "Try again: Codex", exact: true }).waitFor();
   });
   check(
     asked.some((u) => u.startsWith("https://registry.npmjs.org/")) &&
@@ -243,32 +249,64 @@ try {
   await refresh();
   await state("models-signed-out", async () => {
     await badges(all("Not signed in"));
+    await main.getByRole("button", { name: "Copy the Pi sign-in command" }).waitFor();
   });
+  await main.getByRole("button", { name: "Sign in to Claude", exact: true }).click();
+  await state("models-claude-sign-in", async () => {
+    await main.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+    // One row is open at a time.
+    await main
+      .getByRole("button", { name: "Copy the Pi sign-in command" })
+      .waitFor({ state: "detached" });
+  });
+  await main.getByRole("button", { name: "Long-lived token", exact: true }).click();
+  await main.getByLabel("Token", { exact: true }).fill("not-a-token");
+  await state("models-claude-token", async () => {
+    await main.getByRole("alert").waitFor();
+    check(
+      await main.getByRole("button", { name: "Save", exact: true }).isDisabled(),
+      "a token of the wrong shape cannot be saved",
+    );
+  });
+  await main.getByRole("button", { name: "Custom provider", exact: true }).click();
+  await state("models-claude-gateway", async () => {
+    await main.getByLabel("Base URL").waitFor();
+  });
+  await toggleRow("claude");
 
   signIn(everyone(true));
   for (const id of ADAPTERS) host.setHarnessVersion(id, "99.0.0");
   await refresh();
+  await badges(all("Ready"));
+  await toggleRow("codex");
   await state("models-untested", async () => {
-    await badges(all("Ready for your bots"));
     await main
-      .getByText(/you have 99\.0\.0/)
+      .getByText(/99\.0\.0 is untested/)
       .nth(ADAPTERS.length - 1)
       .waitFor();
+    await seen(/you have 99\.0\.0/);
+    await main.getByRole("button", { name: /^Install Codex \d/ }).waitFor();
   });
 
   for (const id of ADAPTERS) host.setHarnessVersion(id);
   await refresh();
   await state("models-ready", async () => {
-    await badges(all("Ready for your bots"));
-    await main
-      .getByText(/you have 99/)
-      .first()
-      .waitFor({ state: "detached" });
+    await badges(all("Ready"));
+    await main.getByText(/99/).first().waitFor({ state: "detached" });
+    await main.getByRole("list", { name: "Codex models" }).waitFor();
   });
+  await toggleRow("claude");
+  await main.getByRole("button", { name: "Change how Claude signs in" }).click();
+  await state("models-claude-ready", async () => {
+    await main.getByRole("button", { name: "Sign in again", exact: true }).waitFor();
+  });
+  // The URL names the open row, so a reload keeps it.
+  await page.reload();
+  await main.getByRole("list", { name: "Claude models" }).waitFor();
 
   signIn({ ...everyone(false), codex: true });
   await refresh();
-  await badges({ ...all("Not signed in"), codex: "Ready for your bots" });
+  await badges({ ...all("Not signed in"), codex: "Ready" });
   await goto("/");
   await state("first-run-one", async () => {
     await seen("Create your first bot");
@@ -277,7 +315,7 @@ try {
   signIn(everyone(true));
   await models();
   await refresh();
-  await badges(all("Ready for your bots"));
+  await badges(all("Ready"));
   await goto("/");
   await main.getByRole("button", { name: "New bot" }).click();
   const dialog = page.getByRole("dialog");
@@ -611,6 +649,14 @@ try {
   };
   host.setHarnessInstalled("codex", false);
   await failing("chat-harness-missing", /Codex is not installed/);
+  await models();
+  await state("models-bot-held-up", async () => {
+    await main
+      .getByRole("region", { name: "Needs attention" })
+      .getByText(`1 bot can't run: ${BOTS.codex}`)
+      .first()
+      .waitFor();
+  });
   host.setHarnessInstalled("codex", true);
   host.setHarnessSignedIn("codex", false);
   await failing("chat-harness-signed-out", /Codex.*(not signed in|sign-in)/);

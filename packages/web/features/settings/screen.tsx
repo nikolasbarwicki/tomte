@@ -7,7 +7,8 @@ import { Connections } from "./connections.tsx";
 import { General } from "./general.tsx";
 import { Instructions } from "./instructions.tsx";
 import { Models } from "./models.tsx";
-import { SECTIONS, type SettingsSection } from "./sections.ts";
+import { SectionHeader } from "./parts.tsx";
+import type { SettingsSection } from "./sections.ts";
 
 /** What other features contribute to the screen; the route fills these in, so this feature imports none of them. */
 type SettingsSlots = {
@@ -27,16 +28,13 @@ export function SettingsScreen({
   section: SettingsSection;
   slots: SettingsSlots;
 }) {
-  const meta = SECTIONS[section];
   return (
     <div className="flex h-full min-h-0 flex-col">
       <AppBar />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[640px] flex-col gap-6 px-6 pt-6 pb-10 md:px-8">
-          <header className="grid gap-1">
-            <h2 className="text-xl font-semibold tracking-tight">{meta.label}</h2>
-            <p className="text-muted-foreground text-[13px]">{meta.description}</p>
-          </header>
+          {/* Models has a button in its header, so it renders its own. */}
+          {section !== "models" && <SectionHeader section={section} />}
           <Content section={section} slots={slots} />
         </div>
       </div>

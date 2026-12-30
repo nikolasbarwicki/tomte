@@ -35,5 +35,8 @@ beside the host binaries of a release).
   engine bundled in the desktop app.
 - Chrome for Testing, Copyright Google LLC, bundled in the desktop app under
   Google's terms, with the Chromium licenses.
+- Provider and model icons in the web UI, from Lobe Icons
+  (https://github.com/lobehub/lobe-icons), MIT License, Copyright LobeHub. The
+  marks are trademarks of their owners and only name the providers and models.
 - npm packages compiled into the host binary, the web UI and the desktop app,
   listed with their licenses in the licenses/ folder.

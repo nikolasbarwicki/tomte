@@ -4,7 +4,7 @@
 
 **Is Tomte free?** Yes. The code is AGPL-3.0 ([ADR-0013](adr/0013-agpl-license-cla-and-reserved-name.md)) and there is no paid tier. Bots run on your own agent sign-in, such as a Claude or ChatGPT subscription.
 
-**Do I need an API key?** No. Each agent CLI uses its own sign-in: Claude Pro or Max, a ChatGPT plan for Codex, a Google plan for Antigravity, and whatever provider you connect to OpenCode or Pi. OpenCode's free models need no sign-in. For Claude an API key or an Anthropic-compatible gateway also works. Every card in Settings → Models says who is billed and how to sign in.
+**Do I need an API key?** No. Each agent CLI uses its own sign-in: Claude Pro or Max, a ChatGPT plan for Codex, a Google plan for Antigravity, and whatever provider you connect to OpenCode or Pi. OpenCode's free models need no sign-in. For Claude an API key or an Anthropic-compatible gateway also works. Every row in Settings → Models opens to say who is billed and how to sign in.
 
 **Where does my data go?** Everything Tomte stores stays in its data root on your machine. It leaves only to the provider behind the bot's harness, such as Anthropic or OpenAI (every bot turn), and to Telegram, integration providers, websites and GitHub's update check when you use them. The full table is in the [README](../README.md#your-data); who can reach what is in the [threat model](threat-model.md).
 
