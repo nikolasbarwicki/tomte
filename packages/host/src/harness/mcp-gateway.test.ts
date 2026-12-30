@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { request } from "node:http";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
@@ -140,6 +143,30 @@ describe("what the agent sees of a server", () => {
     up = true;
     expect((await agent.listTools()).tools).toHaveLength(2);
     expect(told.at(-1)).toEqual(["probe", 2]);
+  });
+
+  test("a server lost during the session and not reached again keeps its card, unless it refuses the credential", async () => {
+    const told: unknown[] = [];
+    let down: Error | undefined;
+    let transport: Awaited<ReturnType<McpUpstream>> | undefined;
+    const good = probe();
+    await open({
+      servers: {
+        probe: async () => {
+          if (down) throw down;
+          return (transport = await good());
+        },
+      },
+      status: (_, s) => told.push("error" in s ? [s.error, s.code] : "connected"),
+    });
+    await call();
+    down = new Error("connection refused");
+    await transport!.close();
+    expect(textOf(await call())).toContain("probe could not be reached: connection refused");
+    expect(told).toEqual(["connected"]);
+    down = new StreamableHTTPError(401, "go away");
+    await call();
+    expect(told.at(-1)).toEqual([expect.stringContaining("go away"), 401]);
   });
 
   test("a wrong token, a page's request and a request for another host are refused", async () => {

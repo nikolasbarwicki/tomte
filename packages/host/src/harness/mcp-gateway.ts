@@ -127,6 +127,8 @@ class Upstream {
   private client: Promise<Client> | undefined;
   private listed: Promise<Tool[]> | undefined;
   private closed = false;
+  /** Whether this session has reached the server before. */
+  private reached = false;
   /** The calls under way on each connection, and the connections to close once theirs have ended. */
   private readonly busy = new Map<Client, number>();
   private readonly dropped = new Set<Client>();
@@ -161,11 +163,13 @@ class Upstream {
     } catch (e) {
       lost();
       void client.close().catch(() => {});
-      this.failed(e as Error);
+      // A reported failure takes the integration away until the owner connects it again; losing a server for a moment must not.
+      if (!this.reached || httpStatus(e as Error) === 401) this.failed(e as Error);
       throw e;
     } finally {
       clearTimeout(timer);
     }
+    this.reached = true;
     client.onclose = lost;
     if (this.closed) void client.close();
     return client;
