@@ -4,7 +4,7 @@
 //   calls.jsonl    every launch (argv, cwd, env), request (method, params), permission outcome and MCP tool result, each with a `type`
 //   sessions/<id>  each session's model and effort, so a later launch can resume it
 //   no-category    when it exists, the effort option comes without a category
-//   script.json    what a prompt does, in this order (see `Script`): exit with `crash` on stderr, say `before`, ask to run `execute` (only recorded)
+//   script.json    what a prompt does (`cwd`: the folder a command names, the session's when left out), in this order (see `Script`): exit with `crash` on stderr, say `before`, ask to run `execute` (only recorded)
 //                  or `shell` (really run in the working directory when allowed), as Antigravity
 //                  ask to write `write` (really written when allowed), call the MCP tool `mcp` (a list: all at once; with `asks: false`
 //                  without a permission request, as a CLI that never asks), reply `reply`
@@ -54,6 +54,7 @@ type McpCall = { server: string; tool: string; args?: Record<string, unknown>; a
 type Script = {
   crash?: string;
   shell?: string;
+  cwd?: string;
   before?: string;
   pauseMs?: number;
   execute?: string;
@@ -259,7 +260,7 @@ async function prompt(params: { sessionId: string; prompt: { text?: string }[] }
           name: "run_command",
           title: command,
           kind: "execute",
-          rawInput: { CommandLine: command },
+          rawInput: { CommandLine: command, Cwd: script.cwd ?? process.cwd() },
         });
     if (!allowed) return DENIED;
     if (script.shell !== undefined) spawnSync("sh", ["-c", script.shell]);

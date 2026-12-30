@@ -222,6 +222,24 @@ describe("an Antigravity bot", () => {
     expect(requests(h, "session/prompt")).toHaveLength(prompted);
   });
 
+  test("a command's card names the folder it runs in when that is not the session's", async () => {
+    const h = await start([], { TOMTE_ASK_APPROVAL: "1" });
+    await antigravityBot(h);
+    const shown: string[] = [];
+    for (const cwd of [undefined, temp]) {
+      h.acpScript({ execute: "rm -rf build", cwd, once: true });
+      const cards = of("approve").length;
+      const ended = of("done").length;
+      expect((await h.ui("/api/send", { text: "clean up" })).status).toBe(200);
+      await h.until(() => of("approve").length > cards, 8000);
+      const card = of("approve").at(-1)!;
+      shown.push(z.object({ command: z.string() }).parse(JSON.parse(String(card.input))).command);
+      await h.ui("/api/answer", { id: card.id, value: "deny" });
+      await h.until(() => of("done").length > ended, 8000);
+    }
+    expect(shown).toEqual(["rm -rf build", `cd ${JSON.stringify(temp)} || exit\nrm -rf build`]);
+  });
+
   test("a denied command gets a reply that knows the owner's note, in the same turn", async () => {
     const h = await start([], { TOMTE_ASK_APPROVAL: "1" });
     await antigravityBot(h);

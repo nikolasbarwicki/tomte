@@ -1,8 +1,9 @@
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { z } from "zod";
 
+import { expandHome } from "../platform/real-path.ts";
 import { openAcpSession, probeAcp } from "./acp-session.ts";
 import { acpMcpServers, type AcpProfile, type AcpToolCall } from "./acp.ts";
 import { adapterEnv } from "./adapter-env.ts";
@@ -22,10 +23,10 @@ const ToolInput = z.record(z.string(), z.unknown()).catch({});
 
 /**
  * Antigravity's tool calls under the names the host decides on. An MCP call (`call_mcp_tool`) becomes the server's tool; a
- * command becomes `Bash`; a change to a file `Write` and a read or search of one `Read`, so a path inside the workspace passes
+ * command becomes `Bash`, which says when it runs outside `cwd`, the session's folder; a change to a file `Write` and a read or search of one `Read`, so a path inside the workspace passes
  * as it does for Claude. A call without a path, or a change to several files, or of any other kind, keeps Antigravity's name and is asked about.
  */
-export function antigravityTool(call: AcpToolCall): ToolCall {
+export function antigravityTool(call: AcpToolCall, cwd: string): ToolCall {
   const input = ToolInput.parse(call.rawInput);
   if (
     call.name === "call_mcp_tool" &&
@@ -40,13 +41,14 @@ export function antigravityTool(call: AcpToolCall): ToolCall {
   // With several, the rules would see only the first.
   const path = call.locations?.length === 1 ? call.locations[0]?.path : undefined;
   switch (call.kind) {
-    case "execute":
-      return {
-        name: "Bash",
-        input: {
-          command: typeof input.CommandLine === "string" ? input.CommandLine : (call.title ?? ""),
-        },
-      };
+    case "execute": {
+      const script = typeof input.CommandLine === "string" ? input.CommandLine : (call.title ?? "");
+      const { Cwd } = input;
+      const dir = typeof Cwd === "string" ? resolve(cwd, expandHome(Cwd) ?? Cwd) : resolve(cwd);
+      // `||` on its own line: a `cd X &&` in front would cover only the first of `a & b` or `a || b`.
+      const there = dir === resolve(cwd) ? "" : `cd ${JSON.stringify(dir)} || exit\n`;
+      return { name: "Bash", input: { command: there + script } };
+    }
     case "edit":
     case "delete":
     case "move":

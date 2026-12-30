@@ -2,17 +2,20 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { discoverCatalog } from "./acp.ts";
 import { antigravity, antigravityTool } from "./antigravity.ts";
 import { cliVersion, resolveCli } from "./cli.ts";
 
+const antigravityToolIn = (call: Parameters<typeof antigravityTool>[0]) =>
+  antigravityTool(call, "/w");
+
 describe("Antigravity's tool calls", () => {
   test("map to the names and inputs the host's approvals decide on", () => {
     const at = (path: string) => [{ path }];
     expect(
-      antigravityTool({
+      antigravityToolIn({
         toolCallId: "1",
         name: "call_mcp_tool",
         kind: "other",
@@ -20,7 +23,7 @@ describe("Antigravity's tool calls", () => {
       }),
     ).toEqual({ name: "mcp__gmail__send", input: { to: "a@b.c" } });
     expect(
-      antigravityTool({
+      antigravityToolIn({
         toolCallId: "2",
         name: "run_command",
         kind: "execute",
@@ -29,7 +32,7 @@ describe("Antigravity's tool calls", () => {
       }),
     ).toEqual({ name: "Bash", input: { command: "ls -la" } });
     expect(
-      antigravityTool({
+      antigravityToolIn({
         toolCallId: "3",
         name: "write_to_file",
         kind: "edit",
@@ -37,7 +40,7 @@ describe("Antigravity's tool calls", () => {
       }),
     ).toEqual({ name: "Write", input: { file_path: "/w/a.txt" } });
     expect(
-      antigravityTool({
+      antigravityToolIn({
         toolCallId: "4",
         name: "view_file",
         kind: "read",
@@ -45,11 +48,11 @@ describe("Antigravity's tool calls", () => {
       }),
     ).toEqual({ name: "Read", input: { file_path: "/w/b.txt" } });
     expect(
-      antigravityTool({ toolCallId: "4", name: "search_web", rawInput: { query: "bun" } }),
+      antigravityToolIn({ toolCallId: "4", name: "search_web", rawInput: { query: "bun" } }),
     ).toEqual({ name: "WebSearch", input: { query: "bun" } });
     // Judging only the first place would hide the second.
     expect(
-      antigravityTool({
+      antigravityToolIn({
         toolCallId: "4",
         name: "view_file",
         kind: "read",
@@ -57,8 +60,25 @@ describe("Antigravity's tool calls", () => {
       }).name,
     ).toBe("view_file");
     expect(
-      antigravityTool({ toolCallId: "5", name: "write_to_file", kind: "edit", rawInput: "oops" }),
+      antigravityToolIn({ toolCallId: "5", name: "write_to_file", kind: "edit", rawInput: "oops" }),
     ).toEqual({ name: "write_to_file", input: {} });
+  });
+
+  test("a command that runs outside the session's folder says where, so it is another card and approval", () => {
+    const run = (Cwd: string) =>
+      antigravityTool(
+        {
+          toolCallId: "1",
+          name: "run_command",
+          kind: "execute",
+          rawInput: { CommandLine: "a & b", Cwd },
+        },
+        "/w",
+      ).input.command;
+    expect(run("/w")).toBe("a & b");
+    expect(run("/w/")).toBe("a & b");
+    expect(run("/x y")).toBe(`cd ${JSON.stringify(resolve("/x y"))} || exit\na & b`);
+    expect(run("sub")).toBe(`cd ${JSON.stringify(resolve("/w/sub"))} || exit\na & b`);
   });
 });
 
