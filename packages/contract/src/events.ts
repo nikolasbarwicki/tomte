@@ -425,7 +425,6 @@ export const Routine = z.object({
   /** Why the host stopped the routine (`failures`: five failed runs in a row; `absence`: the owner was away); null when it is active or the owner paused it. */
   pausedReason: z.enum(["failures", "absence"]).nullable(),
   catchUp: z.boolean(),
-  notifyResult: z.boolean(),
   createdAt: z.number(),
   updatedAt: z.number(),
   /** Derived on read from schedule + lastScheduledFor; null when nothing is left to fire. */

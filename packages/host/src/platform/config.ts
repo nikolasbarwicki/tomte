@@ -36,7 +36,7 @@ export interface HostConfig {
   isolateAllBots: boolean;
   /** Run as the desktop app's sidecar: read the launch token from stdin, print one JSON ready line to stdout, and shut down when stdin ends; local mode only; `--sidecar`. */
   sidecar: boolean;
-  /** Days without any action of the owner (a request from a paired device except the event stream, or a linked channel action) after which every active routine is paused; 0 is off. `--pause-after-absence-days`, `TOMTE_PAUSE_AFTER_ABSENCE_DAYS`. */
+  /** Days without any action of the owner (a request from a paired device except the event stream) after which every active routine is paused; 0 is off. `--pause-after-absence-days`, `TOMTE_PAUSE_AFTER_ABSENCE_DAYS`. */
   pauseAfterAbsenceDays: number;
   /** The most bytes one uploaded file may hold, per file; a larger upload is refused with 413. `--max-upload-mib`, `TOMTE_MAX_UPLOAD_MIB` (whole MiB, at least 1); 1 GiB by default. */
   maxUploadBytes: number;

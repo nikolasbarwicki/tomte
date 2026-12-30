@@ -139,7 +139,7 @@ const HostProblems = z.preprocess(
   z.array(HostProblem),
 );
 
-/** "Update to 0.4.2 failed, rolled back to 0.4.1": the one wording of a failed update, in the banner, the tray and the channel message. */
+/** "Update to 0.4.2 failed, rolled back to 0.4.1": the one wording of a failed update, in the banner and the tray. */
 export function updateFailedText(p: {
   version: string;
   rolledBackTo?: string | undefined;

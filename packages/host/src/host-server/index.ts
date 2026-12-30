@@ -31,14 +31,6 @@ import {
   type LiveViewOptions,
   type SandboxStatus,
 } from "../browser/index.ts";
-import {
-  createCards,
-  createChannels,
-  createTelegramChannel,
-  type Channel,
-  type Channels,
-  type TelegramOptions,
-} from "../channels/index.ts";
 import { createDeviceAuth, type DeviceAuth } from "../device-auth/index.ts";
 import { createEvents, eventsPath } from "../events/index.ts";
 import { createHandoffs, type BotsEndpoint } from "../handoffs/index.ts";
@@ -84,19 +76,14 @@ import { pairRoute } from "./api/pair.ts";
 import { withBoundary } from "./boundary.ts";
 import { createChats } from "./chats.ts";
 import { createDeviceSessions } from "./device-sessions.ts";
-import { createEventCards } from "./event-cards.ts";
 import { createEventStream } from "./events.ts";
-import { createHostAlerts, hostNameOf } from "./host-alerts.ts";
 import { createHostStatus } from "./host-status.ts";
 import { agentRoutes, clientRoutes, createRequestListener } from "./http.ts";
 import { createHostIsolation } from "./isolation.ts";
 import { openListener } from "./listener.ts";
 import { createNewBotSettings } from "./new-bot.ts";
-import { createPhoneChat, forwardToOrigin } from "./phone-chat.ts";
-import { runNotice } from "./run-notices.ts";
 import { createTranscripts } from "./transcript.ts";
 import { filesEvent, memoryEvents } from "./views.ts";
-import { createWaitCards } from "./wait-cards.ts";
 
 export interface HostServerOptions {
   /** Deployment choices parsed once at startup: the data root, where to listen and what URL users reach, and Vite. */
@@ -123,17 +110,6 @@ export interface HostServerOptions {
   takeoverInactivityMs?: number;
   /** The built web UI the client listener serves; every request no route claims answers 404 without it. Ignored when `config.vite` is on. */
   ui?: UiAssets;
-  /**
-   * Channel adapters to run besides Telegram, given the function that hands an update to the host (`Channels.receive`); none when omitted.
-   * Tests pass a fake channel here.
-   */
-  channelAdapters?: (receive: Channels["receive"]) => Channel[];
-  /** The Telegram adapter's API base URL and timing; Telegram's own API with its own timing when omitted. Tests point it at a fake server. */
-  telegram?: TelegramOptions;
-  /** Timing of the cards sent to channels; tests set it so a send that failed is tried again soon. */
-  cards?: { retryMs?: number };
-  /** Timing of the messages sent to channels beside the cards (results of runs, host problems); tests set it so a send that failed is tried again soon. */
-  notices?: { retryMs?: number };
   /** The clock device auth reads for pairing code expiry and human waits read for their 24-hour expiry, in epoch milliseconds; the system clock when omitted. */
   now?: () => number;
   /** How long an idle background-tasks front stays open; 10 minutes when omitted. */
@@ -174,8 +150,6 @@ export interface HostServer {
   routines: RoutinesEndpoint;
   /** Pairing codes and device tokens, so a caller can pair a device without going through the exchange. */
   devices: DeviceAuth;
-  /** The channels and their links, so a caller can feed an update in or send to the linked account. */
-  channels: Channels;
   currentBotId: () => string | undefined;
   /** Whether the bot is working (a turn, a busy background-tasks front or a headless run): deleting it, a new session and a mode switch are refused then. */
   isWorking: (botId: string) => boolean;
@@ -303,11 +277,8 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     onChange: (botId, changed) => {
       chats.updateExternal(botId, changed);
       if (botId === chats.currentBotId()) broadcast(externalEvents.work(botId));
-      // An item that left `open` has its card edited; a notice leaves no transcript row, so this does not depend on `changed`.
-      void cards.sync();
     },
     onNeedsYou: () => chats.announceBots(),
-    onOpened: () => void cards.sync(),
     deliver: (botId, text) =>
       void chats
         .deliver(botId, text)
@@ -354,13 +325,10 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     deleteAllowances(db, botId);
     loop.removeBot(botId);
     await externalEvents.removeBot(botId);
-    void cards.sync();
     await chats.drop(botId);
     // Last of the session data, once no thread of the bot is left to write a mark again.
     deleteBotUsage(db, botId, sessions);
     await browser.removeBot(botId);
-    // Its waits are gone with it, and so are their cards.
-    void cards.sync();
     botsChanged();
   };
   const integrations = createIntegrations({
@@ -426,12 +394,8 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     used: botHarnesses,
     upkeep,
   });
-  /** Tells the page and the owner's channels the host's status as it is now. */
-  const statusChanged = () => {
-    const status = hostStatus.current();
-    broadcast(hostStatus.event(status));
-    hostAlerts.sync(status);
-  };
+  /** Tells the page the host's status as it is now. */
+  const statusChanged = () => broadcast(hostStatus.event());
   /** Set once the host listens: no harness is probed before that, so a slow CLI never delays the start. */
   let probing = false;
   /**
@@ -492,27 +456,6 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     routinesEvent: (botId) => routinesEvent(botId),
     workEvent: (botId) => externalEvents.work(botId),
     broadcast,
-    botSaid: (botId, text) => botSaid(botId, text),
-  });
-  // Before the routines: a run that ends while the host starts can send its result through them.
-  const channels = createChannels({
-    db,
-    // Any update from the linked account (a message, a button, free text no card takes) is the owner being here. A failed write never fails the update.
-    onActivity: () => {
-      try {
-        presence.touch();
-      } catch (e) {
-        console.error(`[presence] recording the owner's action failed: ${(e as Error).message}`);
-      }
-    },
-    publicUrl: clientAt.publicUrl,
-    ...(o.now !== undefined && { now: o.now }),
-    ...(o.notices?.retryMs !== undefined && { noticeRetryMs: o.notices.retryMs }),
-  });
-  const botSaid = forwardToOrigin({ dataRoot, db, channels });
-  const hostAlerts = createHostAlerts({
-    hostName: hostNameOf(clientAt.publicUrl),
-    notify: (notice) => void channels.notify(notice),
   });
   claude.onChange(() => {
     statusChanged();
@@ -520,11 +463,6 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
   });
   upkeep.onChange(statusChanged);
   const stopHarnessNews = harnesses.onChange(statusChanged);
-  const receive: Channels["receive"] = (kind, inbound) => channels.receive(kind, inbound);
-  channels.register(
-    createTelegramChannel({ secrets, receive, ...(o.telegram && { options: o.telegram }) }),
-  );
-  for (const adapter of o.channelAdapters?.(receive) ?? []) channels.register(adapter);
   const routines = createRoutines({
     db,
     dataRoot,
@@ -536,11 +474,6 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     events: externalEvents,
     onChange: (botId) => {
       if (botId === chats.currentBotId()) broadcast(routinesEvent(botId));
-    },
-    // The run row is the record; a notice that cannot be sent never changes it.
-    onRunEnded: (end) => {
-      const notice = runNotice(end);
-      if (notice && getBot(dataRoot, end.routine.botId)) void channels.notify(notice);
     },
   });
   const routinesEndpoint = createRoutinesEndpoint({
@@ -576,24 +509,6 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     routines: routines.list(botId),
   });
 
-  // Before the waits start: one that expired while the host was down can raise a notice, which the cards then hear of.
-  const phoneChat = createPhoneChat({ dataRoot, db, chats, now: o.now ?? Date.now });
-  const cards = createCards({
-    db,
-    channels,
-    chat: phoneChat,
-    sources: [
-      createEventCards({ events: externalEvents, chats }),
-      createWaitCards({ waits, chats, botName: (botId) => getBot(dataRoot, botId)?.name }),
-    ],
-    publicUrl: clientAt.publicUrl,
-    ...(o.now !== undefined && { now: o.now }),
-    ...(o.cards?.retryMs !== undefined && { retryMs: o.cards.retryMs }),
-  });
-  channels.handle((kind, inbound) => cards.receive(kind, inbound));
-  // A newly linked account gets the cards that waited for one.
-  channels.onLinked(() => void cards.sync());
-
   claude.start();
   upkeep.start();
   // Every kind has its handler by now: what a restart left unanswerable is cancelled, and overdue waits expire.
@@ -617,8 +532,6 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
   const serveBuiltUi = serveUi(o.ui ?? { read: async () => undefined });
 
   const devices = createDeviceAuth({ db, ...(o.now !== undefined && { now: o.now }) });
-  // A wait opening gets its card, and one closing any way gets its card edited.
-  waits.subscribe(() => void cards.sync());
   const sessions = createDeviceSessions();
   const api = createApi({
     botsChanged,
@@ -641,7 +554,6 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     integrations,
     secrets,
     devices,
-    channels,
     sessions,
     externalEvents,
     events,
@@ -678,9 +590,6 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
   const absenceTimer = setInterval(() => presence.check(), o.absenceCheckMs ?? ABSENCE_CHECK_MS);
   absenceTimer.unref();
   routines.start();
-  channels.start();
-  // Items that arrived while the host or a channel was down get their cards now.
-  void cards.sync();
   handoffs.redeliverOpen();
   clientListener.serve(
     withBoundary(
@@ -708,7 +617,6 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     bots: handoffs.endpoint,
     routines: routinesEndpoint,
     devices,
-    channels,
     currentBotId: chats.currentBotId,
     isWorking: (botId) => chats.isWorking(botId),
     signInState: () => claude.status().state,
@@ -727,8 +635,6 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
       chats.close();
       waits.close();
       clearInterval(absenceTimer);
-      await cards.stop();
-      await channels.stop();
       await externalEvents.stop();
       await browser.close();
       await vite?.close();

@@ -9,7 +9,6 @@ Module layering rules live in `.dependency-cruiser.cjs` and `docs/adr/0003-featu
 - **Fake Claude CLI** (`src/testing/fake-claude.ts`): reads `loop.json` (`host.loopScript(...)`), `plan-usage.json`, `invalid-token`, and `oauth.json` (see file header for all steps). A `loop.json` `match` is a substring of the entire message including the appended `<work_state>` block—use distinctive match strings.
 - **Fake ACP CLI** (`src/testing/fake-acp.ts`): the agent every `startHandoffHost` host runs Antigravity and OpenCode bots on (`HostServerOptions.harnessPaths`). Script a prompt with `host.acpScript(...)` (see file header).
 - **Fake Codex and Pi** (`src/testing/fake-codex.ts`, `src/testing/fake-pi.ts`): a host has them when it is started with `{ installed: ["codex"] }`. Script them with `host.harnessScript(id, …)`.
-- **Fake Telegram** (`src/testing/fake-telegram.ts`): loopback Bot API with real long-polling. Never pass a real-looking token; use `123:fake-token`.
 - **Fake Google** (`src/testing/fake-google.ts`): point `HostServerOptions.google` at it; never aim tests at real Google endpoints. Its hosted MCP servers are in `src/testing/fake-google-mcp.ts`: script answers with `google.mcp.answer(...)`, seed Gmail's drafts and messages with `google.mcp.gmail`.
 - **Update helper tests** (`src/testing/update-world.ts`): run in temp roots with faked `systemctl`/`runuser`; nothing runs as real root in unit tests.
 

@@ -9,7 +9,7 @@ import { journey, until } from "../testing/journey.ts";
 
 const NASTY = `$(touch PWNED); echo \`id\` && rm -rf / 'one' "two" \\ three\n--flag ✓`;
 
-journey("an answer reaches the relay program once, as one argument, unchanged", async (start) => {
+journey("an answer is relayed once, unchanged, and its item takes no other", async (start) => {
   const host = await start();
   const command = join(host.root, "relay");
   const calls: Pick<Running, "args" | "env">[] = [];
@@ -52,9 +52,13 @@ journey("an answer reaches the relay program once, as one argument, unchanged", 
   } finally {
     delete process.env.TOMTE_TEST_SECRET;
   }
-  // Asking for it again changes nothing.
+  // Asking for it again changes nothing, and neither does a second answer.
   await host.ui("/api/bots/events/relay/retry", { botId, id });
   await host.idle(botId);
+  const heard = host.world.heard.length;
+  expect((await host.ui("/api/send", { text: "SQLite", eventId: id })).status).toBe(409);
+  await host.idle(botId);
+  expect(host.world.heard).toHaveLength(heard);
   expect(calls.map((c) => c.args)).toEqual([["prompt", "coord", NASTY]]);
   expect(calls[0]?.env).not.toContainKey("TOMTE_TEST_SECRET");
 });

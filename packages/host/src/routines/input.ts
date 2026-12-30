@@ -16,7 +16,6 @@ export const RoutineInput = z.object({
   }),
   active: z.boolean().optional(),
   catchUp: z.boolean().optional(),
-  notifyResult: z.boolean().optional(),
 });
 export type RoutineInput = z.output<typeof RoutineInput>;
 
@@ -27,6 +26,5 @@ export const RoutinePatch = z.object({
   schedule: RoutineInput.shape.schedule.exactOptional(),
   active: z.boolean().exactOptional(),
   catchUp: z.boolean().exactOptional(),
-  notifyResult: z.boolean().exactOptional(),
 });
 export type RoutinePatch = z.output<typeof RoutinePatch>;

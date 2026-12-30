@@ -18,8 +18,7 @@ export type ActionableItem = {
 };
 
 /**
- * An item's buttons, the primary one first: Enter runs it in the web UI. Every message reads as something the user typed. The web UI and
- * every channel offer these, so a button means the same everywhere; a channel gives a draft action no button and tells the user to reply.
+ * An item's buttons, the primary one first: Enter runs it in the web UI. Every message reads as something the user typed.
  * A kind with no entry here (one added later) has no actions: Dismiss, which is not an action, is all it offers.
  */
 export function itemActions(item: ActionableItem): ItemAction[] {

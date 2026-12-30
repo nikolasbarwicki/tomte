@@ -26,7 +26,6 @@ const routine = (schedule: Schedule, over: Partial<Routine> = {}): Routine => ({
   active: true,
   pausedReason: null,
   catchUp: false,
-  notifyResult: false,
   createdAt: 0,
   updatedAt: 0,
   nextRunAt: null,

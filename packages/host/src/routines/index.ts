@@ -73,9 +73,6 @@ export type Executor = (job: RoutineJob) => {
   stop: (reason: string) => void;
 };
 
-/** A run that reached a terminal status, as the row now stands. */
-export type RunEnd = { run: RoutineRun; routine: RoutineRecord };
-
 /** A run in progress; `removed` marks one stopped by `remove()`, whose row the cascade already owns. */
 type LiveRun = {
   runId: string;
@@ -174,12 +171,6 @@ export function createRoutines(deps: {
   notice(botId: string, text: string): Promise<void>;
   /** Sends a host message into the bot's session through the normal send path (queued while the bot is busy). */
   deliver(botId: string, text: string): Promise<void>;
-  /**
-   * Called once when a run reaches `succeeded`, `failed` or `interrupted`, after its row is final: when a turn ends it, when a parked run
-   * resumes and ends, when a park expires, and for a run the last process left behind (found by `start()`). Not for a skipped run, and not
-   * for a run stopped by `remove()` or by shutdown (the next start reports it as interrupted). A throw is logged and changes nothing.
-   */
-  onRunEnded(end: RunEnd): void;
   /** The host's own needs-you items: a run that did not succeed and a paused routine tell the owner through one. */
   events: Pick<Events, "notice" | "resolveNotices">;
   /** While it is closed (the host is draining for an update) no scheduled run starts and a manual run is refused; open by default. `catchUp()` follows when it reopens. */
@@ -291,16 +282,10 @@ export function createRoutines(deps: {
     });
   }
 
-  /** Reports a run that just reached a terminal status; nothing when its routine is gone. */
+  /** Tells the owner of a run that just ended without succeeding; nothing when its routine is gone. */
   function ended(row: RoutineRun, expired: string[] = []) {
     const routine = store.getRoutine(db, row.routineId);
-    if (!routine) return;
-    tellFailed(row, routine, expired);
-    try {
-      deps.onRunEnded({ run: row, routine });
-    } catch (e) {
-      console.error(`[routines] reporting run ${row.id} failed: ${(e as Error).message}`);
-    }
+    if (routine) tellFailed(row, routine, expired);
   }
 
   /** Inserts the run row synchronously; the agent works in the background until `done`. */
@@ -414,8 +399,7 @@ export function createRoutines(deps: {
         }
         if (pending.some((w) => w.state === "expired")) return expire(row.id);
         if (pending.length === 0) {
-          if (store.finishRun(db, row.id, "succeeded", { output: text, finishedAt: now() }))
-            ended(store.getRun(db, row.id, now())!);
+          store.finishRun(db, row.id, "succeeded", { output: text, finishedAt: now() });
           return;
         }
         message = waits.resultText(pending);
@@ -433,7 +417,7 @@ export function createRoutines(deps: {
     }
   }
 
-  /** Fails a run that has not ended and cancels what it still waits for; the bot is not told. False when the run had ended. */
+  /** Fails a run that has not ended, cancels what it still waits for and raises the owner's notice; false when the run had ended. */
   function endRun(runId: string, error: string, expired: string[] = []): boolean {
     if (!store.finishRun(db, runId, "failed", { error, finishedAt: now() })) return false;
     pauseAfterFailures(runId);
@@ -660,7 +644,6 @@ export function createRoutines(deps: {
         active: input.active ?? true,
         pausedReason: null,
         catchUp: input.catchUp ?? true,
-        notifyResult: input.notifyResult ?? false,
         lastScheduledFor: null,
         createdAt: t,
         updatedAt: t,
@@ -679,7 +662,6 @@ export function createRoutines(deps: {
         ...patch,
         active: patch.active ?? old.active,
         catchUp: patch.catchUp ?? old.catchUp,
-        notifyResult: patch.notifyResult ?? old.notifyResult,
         updatedAt: t,
       };
       // Only the switch moves a routine out of a pause the host chose: an edit of the instruction or the schedule keeps it.
