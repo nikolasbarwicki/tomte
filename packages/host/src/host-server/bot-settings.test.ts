@@ -48,11 +48,11 @@ const profile = (botId: string, body: object = {}) =>
   });
 const promptOf = (n: number) => defined(host.launches()[n], `launch ${n}`).appendSystemPrompt ?? "";
 
-/** Opens the bot, sends a message and waits until its turn has been delivered. */
+/** Opens the bot, sends a message and waits until its turn has been delivered; a task it starts can add the next message at once. */
 async function chatWith(botId: string, text: string, delivered: number) {
   expect((await host.ui("/api/open", { botId })).status).toBe(200);
   expect((await host.ui("/api/send", { text })).status).toBe(200);
-  await host.until(() => host.messagesOf(botId).length === delivered);
+  await host.until(() => host.messagesOf(botId).length >= delivered);
 }
 
 describe("bot profile", () => {
