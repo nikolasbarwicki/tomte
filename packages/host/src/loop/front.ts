@@ -18,6 +18,12 @@ export interface FrontDeps {
   onRest(): void;
 }
 
+/** A message of the app's; `taken` records that a turn has started with it. */
+interface Notice {
+  text: string;
+  taken?: (() => void) | undefined;
+}
+
 /**
  * The voice of a background-tasks chat: a session that answers at once while tasks work. It takes a message at any moment and runs one
  * turn after another: what the user said meanwhile goes first, in one turn, then what the app has to say.
@@ -25,7 +31,7 @@ export interface FrontDeps {
 export class Front {
   readonly tasks: Tasks;
   private readonly said: string[] = [];
-  private readonly notices: string[] = [];
+  private readonly notices: Notice[] = [];
   private busy = false;
   private closed = false;
   /** What it was told about the tasks a restart cut off, or "" when there were none. Forgotten when that turn fails. */
@@ -45,8 +51,8 @@ export class Front {
   }
 
   /** A message of the app's. */
-  tell(text: string): void {
-    this.notices.push(text);
+  tell(text: string, taken?: () => void): void {
+    this.notices.push({ text, taken });
     void this.run();
   }
 
@@ -75,18 +81,18 @@ export class Front {
     this.d.thread.close(reason);
   }
 
-  private next(): string | undefined {
-    return this.said.length ? this.said.splice(0).join("\n\n") : this.notices.shift();
+  private next(): Notice | undefined {
+    return this.said.length ? { text: this.said.splice(0).join("\n\n") } : this.notices.shift();
   }
 
   private async run() {
     if (this.busy) return;
     this.busy = true;
     this.d.onBusy();
-    for (let text = this.next(); text !== undefined && !this.closed; text = this.next()) {
-      const out = await this.turn(text).catch((e: Error) => e);
+    for (let next = this.next(); next !== undefined && !this.closed; next = this.next()) {
+      const out = await this.turn(next).catch((e: Error) => e);
       if (this.closed) return;
-      if (out instanceof Error && text === this.recovered) this.recovered = undefined;
+      if (out instanceof Error && next.text === this.recovered) this.recovered = undefined;
       this.d.onTurn(out);
       if (this.stale !== undefined) this.d.thread.close(this.stale);
       this.stale = undefined;
@@ -95,7 +101,7 @@ export class Front {
     if (!this.closed) this.d.onRest();
   }
 
-  private async turn(text: string): Promise<TurnResult> {
+  private async turn({ text, taken }: Notice): Promise<TurnResult> {
     const { thread, tasks } = this.d;
     if (!thread.isLive) {
       const { model, effort } = await this.d.model();
@@ -103,6 +109,7 @@ export class Front {
       await thread.setEffort(effort);
       if (this.closed) throw new Error("the chat was closed");
     }
+    taken?.();
     return thread.send(`${text}\n\n${workState(tasks.view())}`, (e) => this.d.onEvent(e));
   }
 }

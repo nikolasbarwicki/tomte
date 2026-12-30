@@ -36,7 +36,7 @@ export type ActivityType = "search" | "open" | "tool";
 type LoopEventBody =
   | { kind: "progress"; progress: Progress }
   | { kind: "activity"; type: ActivityType; text: string }
-  | { kind: "steer"; state: "sent" | "failed"; text: string }
+  | { kind: "steer"; state: "sent" | "failed" | "taken"; text: string }
   | { kind: "report"; text: string };
 
 type LoopEvent = LoopEventBody & { taskId: string; at: number };
@@ -52,7 +52,11 @@ const Data = z.discriminatedUnion("kind", [
     type: z.enum(["search", "open", "tool"]),
     text: z.string(),
   }),
-  z.object({ kind: z.literal("steer"), state: z.enum(["sent", "failed"]), text: z.string() }),
+  z.object({
+    kind: z.literal("steer"),
+    state: z.enum(["sent", "failed", "taken"]),
+    text: z.string(),
+  }),
   z.object({ kind: z.literal("report"), text: z.string() }),
 ]);
 

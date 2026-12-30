@@ -11,7 +11,7 @@
 - **Snapshot**: a text accessibility view of the current page with element references (refs).
 - **Live view**: the user's real-time view of a bot's browser in the web UI.
 - **Takeover**: a period during which the user, not the bot, controls a bot's browser.
-- **Human wait**: anything that needs the user before the bot can continue: a tool approval, a Google confirmation, a takeover or an `ask_user` question. It is a row in the `human_waits` table (kind, bot, run id, session id, payload, expiry), so it survives a restart, and the web UI, every channel and the expiry check read that table. See [ADR 0009](docs/adr/0009-unattended-runs-park-on-durable-human-waits.md).
+- **Human wait**: anything that needs the user before the bot can continue: a tool approval, a Google confirmation, a takeover or an `ask_user` question. It is a row in the `human_waits` table (kind, bot, run id, session id, payload, expiry), so it survives a restart, and the web UI, every channel and the expiry check read that table. A closed wait's outcome is **delivered** once the waiting call or a turn of the bot or task has taken it; until then a starting host sends it again. See [ADR 0009](docs/adr/0009-unattended-runs-park-on-durable-human-waits.md).
 - **Google confirmation**: Google's own request, inside a call of one of its tools, that the owner approve that call. It comes after Tomte's approval of the call, carries Google's question and message, and can only be allowed once or refused; an Allow covers exactly that tool and input. It is the human wait of kind `google_confirmation`.
 - **Handoff**: a task one bot gives another, with a brief, messages, a status and a result; an A2A task between tomte bots.
 - **Requester**: the bot that creates a handoff and receives its result.

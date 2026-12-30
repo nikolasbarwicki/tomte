@@ -137,8 +137,10 @@ export interface TasksDeps {
 interface Run {
   /** Absent until its settings are known. */
   thread?: BotThread;
-  /** What it is to be told when its turn ends. */
-  steers: string[];
+  /** What it is to be told when its turn ends; `taken` records that a turn has started with the text. */
+  steers: { text: string; taken?: (() => void) | undefined }[];
+  /** The `taken` of what its next turn says. */
+  taking: (() => void)[];
   /** Set while it has nothing to do until a card is answered. */
   wake?: (() => void) | undefined;
   /** It was stopped or the chat closed, so what its thread still does is of no interest. */
@@ -267,7 +269,7 @@ export class Tasks {
     if (t.status === "queued")
       return refused(`${id} has not started. Stop it and queue it again with the change.`);
     const was = this.runs.has(id);
-    const r = this.instruct(t, instruction);
+    const r = this.instruct(t, instruction, this.steerTaken(id, instruction));
     if (!r.ok) return r;
     this.d.log.append({
       kind: "steer",
@@ -282,17 +284,35 @@ export class Tasks {
     };
   }
 
-  /** What became of a card of the task that no call waits for any more, such as the owner's answer; a task that is over has no use for it. */
-  answered(id: string, text: string): void {
+  /**
+   * What became of a card of the task that no call waits for any more, such as the owner's answer; a task that is over has no use for it.
+   * `taken` is called once a turn starts with the text, or at once when none ever will.
+   */
+  answered(id: string, text: string, taken?: () => void): void {
     const t = this.d.log.getTask(id);
-    if (t?.status === "running" || t?.status === "interrupted") this.instruct(t, text);
+    if (t?.status === "running" || t?.status === "interrupted") this.instruct(t, text, taken);
+    else taken?.();
   }
 
-  private instruct(t: LoopTask, text: string): TaskAnswer {
+  private steerTaken(taskId: string, text: string): () => void {
+    return () => this.d.log.append({ kind: "steer", taskId, at: this.now(), state: "taken", text });
+  }
+
+  /** The front's instructions that no turn of the task started with, oldest first: a restart or a stop cut them off. */
+  private unconsumed(taskId: string): string[] {
+    const steers = this.d.log.events("steer", taskId);
+    const taken = steers.filter((e) => e.state === "taken").length;
+    return steers
+      .filter((e) => e.state === "sent")
+      .slice(taken)
+      .map((e) => e.text);
+  }
+
+  private instruct(t: LoopTask, text: string, taken?: () => void): TaskAnswer {
     if (this.closed) return refused("This chat was closed.");
     const run = this.runs.get(t.taskId);
     if (run) {
-      run.steers.push(text);
+      run.steers.push({ text, taken });
       run.wake?.();
     } else {
       // An interrupted task still holds its slot.
@@ -300,17 +320,21 @@ export class Tasks {
         return refused(
           `All ${MAX_PARALLEL} slots are taken, so ${t.taskId} cannot go on now. Queue a new task instead.`,
         );
-      const prompt = this.resumePrompt(t, text);
+      const left = this.unconsumed(t.taskId);
+      const prompt = this.resumePrompt(t, text, left);
       const again: LoopTask = { ...t, status: "running", endedAt: undefined };
       this.d.log.putTask(again, this.now());
       this.emitTask(t.taskId);
-      this.run(again, prompt, "Resuming");
+      this.run(again, prompt, "Resuming", [
+        ...left.map((l) => this.steerTaken(t.taskId, l)),
+        ...(taken ? [taken] : []),
+      ]);
     }
     return { ok: true, text: "" };
   }
 
   /** Says everything a session that lost its history needs: the harness may have dropped it, and an older build's task has none. */
-  private resumePrompt(t: LoopTask, instruction: string): string {
+  private resumePrompt(t: LoopTask, instruction: string, left: readonly string[]): string {
     const report = this.d.log.events("report", t.taskId).at(-1)?.text;
     const findings = findingsOf(this.d.log, t.taskId);
     return [
@@ -320,6 +344,7 @@ export class Tasks {
         ? [`What you had found:\n${findings.map((f) => `- ${f}`).join("\n")}`]
         : []),
       ...(report === undefined ? [] : [`Your last report on it:\n${report}`]),
+      ...(left.length ? [`Instructions you were sent and had not got:\n${left.join("\n\n")}`] : []),
       `Go on with it. The instruction now:\n${instruction}`,
     ].join("\n\n");
   }
@@ -381,9 +406,9 @@ export class Tasks {
   }
 
   /** Runs a task that the log already has as running. */
-  private run(t: LoopTask, prompt: string, status: string): void {
+  private run(t: LoopTask, prompt: string, status: string, taking: (() => void)[] = []): void {
     this.setStatus(t.taskId, status);
-    const run: Run = { steers: [], over: false, started: false, said: "", cards: 0 };
+    const run: Run = { steers: [], taking, over: false, started: false, said: "", cards: 0 };
     this.runs.set(t.taskId, run);
     this.d.changed();
     this.work(t, run, prompt).catch((e: Error) => {
@@ -424,9 +449,10 @@ export class Tasks {
       });
     const send = (text: string) => {
       run.thread ??= open(t.nativeId);
+      for (const taken of run.taking.splice(0)) taken();
       return run.thread.send(text, (e) => this.observe(t.taskId, run, e));
     };
-    for (let text = prompt; ; text = run.steers.splice(0).join("\n\n")) {
+    for (let text = prompt; ; text = this.nextSteers(run)) {
       const { text: said } = await send(text).catch((e: Error) => {
         // The harness may have dropped the session it is to resume; the prompt says all that a new one needs.
         if (run.over || run.started || t.nativeId === undefined) throw e;
@@ -449,6 +475,13 @@ export class Tasks {
           said.trim() || "(The task finished without a report.)",
         );
     }
+  }
+
+  /** All it was told meanwhile, as the message of its next turn. */
+  private nextSteers(run: Run): string {
+    const steers = run.steers.splice(0);
+    run.taking.push(...steers.flatMap((s) => s.taken ?? []));
+    return steers.map((s) => s.text).join("\n\n");
   }
 
   private finish(id: string, run: Run, status: "done" | "failed", report: string) {

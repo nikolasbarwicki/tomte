@@ -798,6 +798,25 @@ ALTER TABLE loop_tasks ADD COLUMN brief TEXT;
 ALTER TABLE loop_tasks ADD COLUMN native_id TEXT;
 `;
 
+/**
+ * From here on a closed wait of no run has `delivered_at` only once its outcome was taken, and one without it is sent again at start
+ * (ADR-0009). What closed before was sent when it closed, so none of it is sent again. A task's steer is likewise listed as unconsumed until
+ * its `taken` row exists, so the earlier ones get theirs.
+ */
+const SCHEMA_V36 = (db: Database) => {
+  const tables = tableNames(db);
+  if (tables.has("human_waits"))
+    db.run(
+      "UPDATE human_waits SET delivered_at = resolved_at WHERE run_id IS NULL AND state <> 'open' AND delivered_at IS NULL",
+    );
+  if (tables.has("loop_events"))
+    db.run(
+      `INSERT INTO loop_events (bot_id, session_id, task_id, at, kind, data)
+       SELECT bot_id, session_id, task_id, at, kind, json_set(data, '$.state', 'taken') FROM loop_events
+       WHERE kind = 'steer' AND json_extract(data, '$.state') = 'sent' ORDER BY id`,
+    );
+};
+
 const MIGRATIONS = [
   SCHEMA_V1,
   SCHEMA_V2,
@@ -834,6 +853,7 @@ const MIGRATIONS = [
   SCHEMA_V33,
   SCHEMA_V34,
   SCHEMA_V35,
+  SCHEMA_V36,
 ];
 
 /** The schema version this binary writes and the newest database it can open. */

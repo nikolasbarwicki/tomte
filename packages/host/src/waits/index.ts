@@ -71,9 +71,10 @@ export interface WaitsOptions {
   emit(botId: string, e: ServerEvent): void;
   /**
    * Sends a host message into the bot's session through the normal send path: queued while the bot is busy, reopening a closed session.
-   * `taskId` is the background task whose card it answers, which is told instead.
+   * `taskId` is the background task whose card it answers, which is told instead. The receiver calls `taken` once a turn starts with the
+   * message, or nothing will ever take it; until then the message is sent again at the next host start.
    */
-  deliver(botId: string, text: string, taskId?: string): void;
+  deliver(botId: string, text: string, taskId: string | undefined, taken: () => void): void;
   /**
    * Hands a closed wait to the tool call still waiting for it in this process, with the text the bot would have been sent.
    * True when one took it, so the bot gets no message. Without it every closed wait is delivered as a message.
@@ -147,9 +148,11 @@ export interface Waits {
   resultText(waits: Wait[]): string;
   /** Records that the run has given the bot the outcome of these waits. */
   delivered(waits: Wait[]): void;
+  /** The bot's closed waits of no run whose outcome nothing has taken yet, oldest answer first. */
+  unsent(botId: string): Wait[];
   /** Deletes a bot's waits, open or closed. */
   removeBot(botId: string): void;
-  /** Cancels what a restart left unanswerable, expires what is overdue and keeps sweeping. Call once every kind has its handler. */
+  /** Sends the outcomes an earlier host never got taken, cancels what a restart left unanswerable, expires what is overdue and keeps sweeping. Call once every kind has its handler. */
   start(): void;
   close(): void;
 }
@@ -330,6 +333,13 @@ export function createWaits(o: WaitsOptions): Waits {
   const block = (w: Wait) =>
     `<human-wait-result id="${w.id}">\n${textFor(w, handlerOf(w.kind))}\n</human-wait-result>`;
 
+  /** Gives a closed wait's outcome to its task or bot as a message; a silent one has none, so there is nothing to take. */
+  function send(w: Wait) {
+    const taken = () => store.markDelivered([w.id], now());
+    if (handlerOf(w.kind).silent?.(w)) taken();
+    else o.deliver(w.botId, block(w), taskOf(w), taken);
+  }
+
   function finish(
     id: string,
     state: "answered" | "expired" | "cancelled",
@@ -350,7 +360,8 @@ export function createWaits(o: WaitsOptions): Waits {
       if (claimed) {
         const once = w.kind === "tool_approval" || w.kind === "google_confirmation";
         if (once && isApproved(w.outcome)) store.markConsumed(w.id, now());
-      } else if (!h.silent?.(w)) o.deliver(w.botId, block(w), taskOf(w));
+        store.markDelivered([w.id], now());
+      } else send(w);
     }
     tell({ type: "closed", wait: store.get(id)! });
     return true;
@@ -413,6 +424,7 @@ export function createWaits(o: WaitsOptions): Waits {
       return open.length;
     },
     ofRun: (runId) => store.ofRun(runId),
+    unsent: (botId) => store.unsent(botId),
     resultText: (waits) => waits.map(block).join("\n\n"),
     delivered: (waits) =>
       store.markDelivered(
@@ -455,6 +467,8 @@ export function createWaits(o: WaitsOptions): Waits {
     restoreConfirmation: (id) => store.restoreConfirmation(id),
     removeBot: (botId) => store.removeBot(botId),
     start() {
+      // Before anything below closes a wait, which sends its own message.
+      for (const w of store.unsent()) send(w);
       for (const w of store.open()) {
         if (w.kind === "takeover")
           finish(

@@ -224,9 +224,9 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
   const waits = createWaits({
     db,
     emit: (botId, e) => chats.emitTo(botId, e),
-    deliver: (botId, text, taskId) =>
+    deliver: (botId, text, taskId, taken) =>
       void chats
-        .deliver(botId, text, taskId)
+        .deliver(botId, text, taskId, taken)
         .catch((e) =>
           console.error(`[waits] delivery to ${botId} failed: ${(e as Error).message}`),
         ),

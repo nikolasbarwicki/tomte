@@ -27,6 +27,7 @@ import {
   tasksHeard,
   tasksOf,
 } from "../testing/background-tasks.ts";
+import { defined } from "../testing/defined.ts";
 import { startFakeReleaseFeed, type FakeReleaseFeed } from "../testing/fake-release-feed.ts";
 import { fakeTelegram, type FakeTelegram } from "../testing/fake-telegram.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
@@ -417,4 +418,48 @@ test("an earlier version that cannot open the database is not offered without it
   expect(w.hostStatus()?.rollbackTo).toBeUndefined();
   expect(w.hostStatus()?.restoreTo).toBeUndefined();
   expect((await run({ op: "rollback", when: "now", restoreSnapshot: true })).status).toBe(409);
+});
+
+/** Lets `start`'s turn end, leaves a card that no call waits for any more, and holds a turn again so that an update drains. */
+async function drainingWithCard(card: (h: HandoffHost, busy: string) => Promise<void>) {
+  const started = await start();
+  const { h, bot, update, run } = started;
+  h.release();
+  await h.until(() => !h.server.isWorking(bot));
+  await card(h, bot);
+  const open = () =>
+    h.db.query<{ id: string }, []>("SELECT id FROM human_waits WHERE state = 'open'").get();
+  await h.until(() => open() !== null);
+  const id = defined(open() ?? undefined).id;
+  h.stopAsking();
+  watcher?.stop();
+  await h.restart();
+  watcher = await watchEvents(h);
+  const w = watcher;
+  await h.until(() => w.hostStatus()?.update?.status === "available");
+  h.hold();
+  expect((await h.ui("/api/open", { botId: bot })).status).toBe(200);
+  const before = h.messagesOf(bot).length;
+  await say(h, "work again");
+  await h.until(() => h.messagesOf(bot).length === before + 1);
+  await run({ op: "apply", when: "idle" });
+  await h.until(() => w.hostStatus()?.update?.status === "draining");
+  expect(update()).toBeDefined();
+  return { ...started, id };
+}
+
+test("a card answered while an update drains reaches the bot after the update replaced the host", async () => {
+  const { h, bot, id } = await drainingWithCard(async (h) => {
+    h.askOnMessage("Which branch?");
+    await say(h, "ship it");
+  });
+  const outcomes = () =>
+    h.messagesOf(bot).filter((t) => t.includes(`<human-wait-result id="${id}">`));
+  expect((await h.ui("/api/answer", { id, value: "release" })).status).toBe(200);
+  expect(outcomes()).toEqual([]);
+
+  await h.restart();
+  h.release();
+  await h.until(() => outcomes().length === 1);
+  expect(outcomes()[0]).toContain('"Which branch?": release');
 });

@@ -78,7 +78,10 @@ export interface ChatsDeps extends ThreadEnv {
   transcript: (bot: Bot) => Promise<Transcript>;
   /** The human waits: their cards are replayed into a rebuilt chat, and questions, approvals and Google confirmations of the bot's sessions are opened and answered through them. */
   waits: ParkingWaits &
-    Pick<Waits, "cards" | "list" | "find" | "answer" | "park" | "resolve" | "restoreConfirmation">;
+    Pick<
+      Waits,
+      "cards" | "list" | "unsent" | "find" | "answer" | "park" | "resolve" | "restoreConfirmation"
+    >;
   /** The name of the routine a run belongs to, for the sidebar's Needs-you sources. */
   routineName(runId: string): string | undefined;
   routinesEvent(botId: string): RoutinesEvent;
@@ -137,8 +140,8 @@ const shownRefs = ({ mentions, attachments }: MessageRefs) => ({
 export interface Chats {
   /** Runs a routine turn in its bot's chat once the bot is free, or headless when the bot has no chat. */
   execute: Executor;
-  /** Sends a host message into a bot's session: queued while the bot is busy, and the session reopens if it is closed. A background-tasks bot's front answers it after what the user said; the answer to a card of its task `taskId` goes to that task alone. */
-  deliver(botId: string, text: string, taskId?: string): Promise<void>;
+  /** Sends a host message into a bot's session: queued while the bot is busy, and the session reopens if it is closed. A background-tasks bot's front answers it after what the user said; the answer to a card of its task `taskId` goes to that task alone. `taken` is called once a turn starts with the message, or nothing will ever take it. */
+  deliver(botId: string, text: string, taskId?: string, taken?: () => void): Promise<void>;
   /** Delivers what `deliver` held while the gate was closed (an update draining or applying); called when the gate reopens. */
   releaseHeld(): void;
   /**
@@ -204,7 +207,7 @@ type UserEntry = {
   eventId?: string;
   said?: string;
 };
-type InboxEntry = { source: "host"; text: string } | UserEntry;
+type InboxEntry = { source: "host"; text: string; taken?: (() => void) | undefined } | UserEntry;
 
 /** A bot's conversation with a live thread; it exists while the bot is open or still running a turn in the background. */
 type Chat = {
@@ -234,6 +237,8 @@ export function createChats(deps: ChatsDeps): Chats {
   const chats = new Map<string, Chat>();
   /** The chat shown in the UI. */
   let current: Chat | undefined;
+  /** The host is shutting down: a turn that ends now starts nothing, and what waits is not lost for that (`Waits.start`). */
+  let closed = false;
   /** Counts switches so an earlier switch still loading its transcript does not override a later one. */
   let switches = 0;
   /** Pushes the open bot's file list to the page whenever its folder changes. */
@@ -361,6 +366,7 @@ export function createChats(deps: ChatsDeps): Chats {
 
   /** Starts every routine turn whose bot is free, then delivers queued inbox entries. */
   async function drain() {
+    if (closed) return;
     routineTurns.startReady(
       (botId) => chats.get(botId),
       (chat, job) => {
@@ -379,7 +385,10 @@ export function createChats(deps: ChatsDeps): Chats {
           emit(chat, { type: "dequeued", id: e.id });
           userSaid(chat, e.shown, e.refs);
           if (e.eventId) deps.items.acted(chat.bot.id, e.eventId, e.said ?? e.shown);
-        } else showDelivered(chat, e.text);
+        } else {
+          showDelivered(chat, e.text);
+          e.taken?.();
+        }
       }
       void turn(chat, entries.map((e) => e.text).join("\n\n"));
     }
@@ -398,32 +407,38 @@ export function createChats(deps: ChatsDeps): Chats {
   /**
    * Host messages that arrived while the gate was closed. They start no turn: a turn begun after the drain ended would be cut off
    * by the helper's restart. They wait here, in memory, until the gate reopens (`releaseHeld`); a process that is replaced first
-   * loses them, which is why what matters survives elsewhere (events stay open items, handoffs are redelivered at start).
+   * loses them, which is why what matters survives elsewhere (events stay open items, handoffs and the outcomes of human waits are
+   * sent again at start).
    */
-  const held: { botId: string; text: string; taskId: string | undefined }[] = [];
+  const held: Parameters<Chats["deliver"]>[] = [];
 
-  async function deliver(botId: string, text: string, taskId?: string) {
+  async function deliver(botId: string, text: string, taskId?: string, taken?: () => void) {
     let chat = chats.get(botId);
     // A task that already runs goes on with it, as the gate opens only once it is over.
     if (deps.gate.closed() && !(taskId !== undefined && chat?.front?.tasks.isRunning(taskId))) {
-      held.push({ botId, text, taskId });
+      held.push([botId, text, taskId, taken]);
       return;
     }
     const bot = getBot(dataRoot, botId);
     if (!bot) return;
     if (!chat) {
       const t = await deps.transcript(bot);
+      if (closed) return;
       chat = chats.get(botId) ?? createChat(bot, t);
     }
     // Meant for the task alone: the front, or a conversation that came after it, did not ask.
-    if (taskId !== undefined) return chat.front?.tasks.answered(taskId, text);
+    if (taskId !== undefined) {
+      if (chat.front) chat.front.tasks.answered(taskId, text, taken);
+      else taken?.();
+      return;
+    }
     if (chat.front) {
       showDelivered(chat, text);
       deps.handoffs.startDelivered(text);
-      toFront(chat, (front) => front.tell(text));
+      toFront(chat, (front) => front.tell(text, taken));
       return;
     }
-    chat.inbox.push({ source: "host", text });
+    chat.inbox.push({ source: "host", text, taken });
     await drain();
   }
 
@@ -686,7 +701,13 @@ export function createChats(deps: ChatsDeps): Chats {
       changed: () => tasksChanged(chat()),
       asking(taskId) {
         dropAwaiting(chat(), (id) => id === taskId);
-        return cardsOf(bot, taskId).length > 0;
+        // An answer a restart left on its way counts too: the task goes on with it, so the front is not told to resume it.
+        return (
+          cardsOf(bot, taskId).length > 0 ||
+          deps.waits
+            .unsent(bot.id)
+            .some((w) => "taskId" in w.payload && w.payload.taskId === taskId)
+        );
       },
       dropCards(taskId) {
         for (const w of cardsOf(bot, taskId))
@@ -963,8 +984,8 @@ export function createChats(deps: ChatsDeps): Chats {
     deliver,
     releaseHeld() {
       for (const h of held.splice(0))
-        deliver(h.botId, h.text, h.taskId).catch((e: Error) =>
-          console.error(`[chats] held delivery to ${h.botId} failed: ${e.message}`),
+        deliver(...h).catch((e: Error) =>
+          console.error(`[chats] held delivery to ${h[0]} failed: ${e.message}`),
         );
     },
     send,
@@ -1044,6 +1065,7 @@ export function createChats(deps: ChatsDeps): Chats {
         ? [deps.routinesEvent(current.bot.id), deps.workEvent(current.bot.id), chatEvent(current)]
         : [],
     close() {
+      closed = true;
       for (const chat of chats.values()) closeSessions(chat, "shutdown");
       filesWatcher?.close();
     },
