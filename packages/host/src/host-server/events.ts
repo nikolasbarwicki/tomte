@@ -1,12 +1,16 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { HostEvent } from "@tomte/contract/events";
+import type { SentHostStatus } from "@tomte/contract/host-status";
+
+/** A `HostEvent` as the host writes it: the status goes in the shape an older desktop app can also read. */
+export type SentEvent = HostEvent | { type: "host-status"; status: SentHostStatus };
 
 /** The page's server-sent event stream: every connected page gets every event. */
 export interface EventStream {
-  broadcast: (e: HostEvent) => void;
+  broadcast: (e: SentEvent) => void;
   /** Opens a stream that starts with `snapshot`, then follows every broadcast until the page disconnects. */
-  subscribe(req: IncomingMessage, res: ServerResponse, snapshot: HostEvent[]): void;
+  subscribe(req: IncomingMessage, res: ServerResponse, snapshot: SentEvent[]): void;
 }
 
 export function createEventStream(): EventStream {

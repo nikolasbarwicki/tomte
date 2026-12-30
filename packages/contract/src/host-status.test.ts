@@ -114,15 +114,23 @@ describe("harnessReady", () => {
   });
 });
 
-test("a status from an older host still reads: no `harnesses`, and a problem of a kind unknown here is left out", () => {
+test("a status from an older host still reads: no `harnesses`, its `claude-signed-out` counted once, an unknown problem left out", () => {
   const parsed = HostStatus.parse({
     version: "0.1.0",
     mode: "remote",
     claude: { state: "signed-out", ignoredEnv: [], checkedAt: 1 },
     update: { status: "bundled" },
     autoUpdate: false,
-    problems: [{ kind: "claude-signed-out" }, { kind: "update-failed", version: "0.4.2" }],
+    problems: [
+      { kind: "claude-signed-out" },
+      { kind: "of-a-later-host" },
+      { kind: "update-failed", version: "0.4.2" },
+    ],
   });
   expect(parsed.harnesses.claude).toEqual({ name: "Claude", state: "unknown" });
-  expect(parsed.problems).toEqual([{ kind: "update-failed", version: "0.4.2" }]);
+  expect(parsed.problems).toEqual([
+    { kind: "harness-signed-out", harness: "claude", name: "Claude" },
+    { kind: "update-failed", version: "0.4.2" },
+  ]);
+  expect(needsYou([], parsed)).toBe(2);
 });

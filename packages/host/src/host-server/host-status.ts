@@ -1,9 +1,10 @@
 import { HarnessId } from "@tomte/contract/events";
 import {
   problemsOf,
+  sentHostStatus,
   type HarnessStatus,
   type HostStatus,
-  type HostStatusEvent,
+  type SentHostStatus,
 } from "@tomte/contract/host-status";
 
 import { HARNESSES, VERSION, type ClaudeAccess, type HarnessDirectory } from "../harness/index.ts";
@@ -20,8 +21,8 @@ export function createHostStatus(o: {
   upkeep: Upkeep;
 }): {
   current(): HostStatus;
-  /** The status as the page's stream carries it. */
-  event(): HostStatusEvent;
+  /** A status, by default the current one, as the page's stream carries it. */
+  event(status?: HostStatus): { type: "host-status"; status: SentHostStatus };
 } {
   const claudeStatus = (): HarnessStatus => {
     const { state, ...rest } = o.claude.status();
@@ -52,5 +53,11 @@ export function createHostStatus(o: {
       }),
     };
   };
-  return { current, event: () => ({ type: "host-status", status: current() }) };
+  return {
+    current,
+    event: (status = current()) => ({
+      type: "host-status",
+      status: sentHostStatus(status, o.claude.status()),
+    }),
+  };
 }

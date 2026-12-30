@@ -1,5 +1,5 @@
 import type { Routine } from "@tomte/contract/events";
-import type { HostStatus } from "@tomte/contract/host-status";
+import { HostStatus } from "@tomte/contract/host-status";
 
 import type { HandoffHost } from "./test-host.ts";
 
@@ -94,9 +94,11 @@ export async function watchEvents(
         | undefined;
       return event?.routines;
     },
-    hostStatus: () =>
-      (seen.filter((e) => e.type === "host-status").at(-1) as { status: HostStatus } | undefined)
-        ?.status,
+    // Read as the page reads it.
+    hostStatus: () => {
+      const event = seen.filter((e) => e.type === "host-status").at(-1);
+      return event && HostStatus.parse(event.status);
+    },
   };
 }
 

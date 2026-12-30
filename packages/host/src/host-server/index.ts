@@ -428,9 +428,9 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
   });
   /** Tells the page and the owner's channels the host's status as it is now. */
   const statusChanged = () => {
-    const event = hostStatus.event();
-    broadcast(event);
-    hostAlerts.sync(event.status);
+    const status = hostStatus.current();
+    broadcast(hostStatus.event(status));
+    hostAlerts.sync(status);
   };
   /** Set once the host listens: no harness is probed before that, so a slow CLI never delays the start. */
   let probing = false;

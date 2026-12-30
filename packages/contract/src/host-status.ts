@@ -167,7 +167,7 @@ export function problemsOf(
   return problems;
 }
 
-export const HostStatus = z.object({
+const HostStatusFacts = z.object({
   version: z.string(),
   mode: z.enum(["local", "remote"]),
   harnesses: HarnessStatuses.prefault({}),
@@ -185,6 +185,47 @@ export const HostStatus = z.object({
    */
   restoreTo: z.object({ version: z.string(), snapshotAt: z.number() }).exactOptional(),
 });
+/**
+ * A status as it is sent, for the release in which a desktop app may be older than its host: that app requires `claude` and
+ * rejects the whole status over a problem of a kind it does not know. So `problems` holds only the kinds it knows, with
+ * Claude's sign-out under its old name, and `harnessProblems` the rest. Remove with the release after.
+ */
+export type SentHostStatus = Omit<HostStatus, "problems"> & {
+  claude: ClaudeStatus;
+  problems: (
+    | { kind: "claude-signed-out"; reason?: "token-rejected" }
+    | Extract<HostProblem, { kind: "update-failed" }>
+  )[];
+  harnessProblems: HostProblem[];
+};
+
+export function sentHostStatus(status: HostStatus, claude: ClaudeStatus): SentHostStatus {
+  const sent: SentHostStatus = { ...status, claude, problems: [], harnessProblems: [] };
+  for (const p of status.problems)
+    if (p.kind === "update-failed") sent.problems.push(p);
+    else if (p.kind === "harness-signed-out" && p.harness === "claude")
+      sent.problems.push({
+        kind: "claude-signed-out",
+        ...(p.reason !== undefined && { reason: p.reason }),
+      });
+    else sent.harnessProblems.push(p);
+  return sent;
+}
+
+/** `sentHostStatus` read back, which an older host's `claude-signed-out` goes through too. Claude's problems come first. */
+function received(status: unknown): unknown {
+  const { problems, harnessProblems = [] } = (status ?? {}) as Record<string, unknown>;
+  if (!Array.isArray(problems) || !Array.isArray(harnessProblems)) return status;
+  const claude: unknown[] = [];
+  const rest: unknown[] = [];
+  for (const p of problems as ({ kind?: unknown } | null)[])
+    if (p?.kind === "claude-signed-out")
+      claude.push({ ...p, kind: "harness-signed-out", harness: "claude", name: "Claude" });
+    else rest.push(p);
+  return { ...(status as object), problems: [...claude, ...harnessProblems, ...rest] };
+}
+
+export const HostStatus = z.preprocess(received, HostStatusFacts);
 export type HostStatus = z.infer<typeof HostStatus>;
 
 /** Whether a new bot could run on some harness; undefined while a first answer that could make it so is still awaited. */
