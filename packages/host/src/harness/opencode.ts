@@ -49,7 +49,8 @@ const elsewhere = (path: string) => /^[^/\\]{2,}:/.test(path);
 /**
  * OpenCode's tool calls under the names the host decides on, with the path as the model wrote it: `locations` has it wrong for `~`.
  * A search counts as a read of the folder it searches, unless its pattern leaves that folder. A command that runs in another folder or
- * in the background says so. Anything else, a change to several files among it, keeps OpenCode's name and is asked about.
+ * in the background says so. Anything else keeps OpenCode's name and is asked about, except a `patch`: the rules judge it as one `Write`
+ * of each file it names (`createToolRules`), and ask about one whose files cannot be told.
  */
 export function opencodeTool(call: AcpToolCall, cwd: string): ToolCall {
   const input = ToolInput.parse(call.rawInput);
