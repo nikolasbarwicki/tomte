@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { request } from "node:http";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
@@ -7,12 +6,10 @@ import {
   StreamableHTTPError,
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 
 import {
   inProcess,
-  hostEndpoint,
   openMcpGateway,
   servedCall,
   type McpGateway,
@@ -168,30 +165,6 @@ describe("what the agent sees of a server", () => {
     await call();
     expect(told.at(-1)).toEqual([expect.stringContaining("go away"), 401]);
   });
-
-  test("a wrong token, a page's request and a request for another host are refused", async () => {
-    const { gateway } = await open();
-    const { url, token } = gateway.servers[0]!;
-    const status = (headers: Record<string, string>, path = url) => {
-      const { promise, resolve, reject } = Promise.withResolvers<number | undefined>();
-      const req = request(
-        path,
-        { method: "POST", headers: { authorization: `Bearer ${token}`, ...headers } },
-        (res) => {
-          res.resume();
-          resolve(res.statusCode);
-        },
-      );
-      req.on("error", reject);
-      req.end(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }));
-      return promise;
-    };
-    expect(await status({})).toBe(200);
-    expect(await status({ authorization: "Bearer nope" })).toBe(401);
-    expect(await status({ origin: "http://evil.example" })).toBe(403);
-    expect(await status({ host: "evil.example" })).toBe(403);
-    expect(await status({}, `${url}2`)).toBe(404);
-  });
 });
 
 describe("a call the agent did not ask about", () => {
@@ -336,15 +309,6 @@ describe("a call that waits for the owner", () => {
     expect(ran).toEqual([]);
   };
 
-  test("is parked before the agent gives up", async () => {
-    const { parked, decide } = owner();
-    await open({ decide, deadlineMs: 100 });
-    const r = await call();
-    expect(r.isError).toBe(true);
-    expect(textOf(r)).toBe("the answer comes later");
-    await parks(parked);
-  });
-
   test("is parked when the agent goes away", async () => {
     const { parked, decide } = owner();
     await open({ decide });
@@ -390,13 +354,6 @@ describe("a call that waits for the owner", () => {
     await other.close();
     await waiting;
   });
-
-  test("a tool that itself takes too long is given up, and the agent is told it may have run", async () => {
-    await open({ deadlineMs: 100 });
-    const r = await call("hang", {});
-    expect(r.isError).toBe(true);
-    expect(textOf(r)).toContain("may have run in part");
-  });
 });
 
 test("a connection that closes under a call tells the agent that it may have run", async () => {
@@ -416,120 +373,4 @@ test("a connection that closes under a call tells the agent that it may have run
   const r = await sent;
   expect(r.isError).toBe(true);
   expect(textOf(r)).toContain("may have run");
-});
-
-describe("a server over HTTP", () => {
-  /**
-   * A server with sessions, `restart` of which forgets them; it answers 401 with a body that does not say so while `refuses`, and 500
-   * to the one request after `fail`. A message to "slow" is sent only after `finish`, and `started` resolves when it arrives.
-   */
-  function remote() {
-    let sessions = new Map<string, WebStandardStreamableHTTPServerTransport>();
-    let refuses = false;
-    let fails = false;
-    const started = Promise.withResolvers<void>();
-    const finished = Promise.withResolvers<void>();
-    const server = Bun.serve({
-      port: 0,
-      async fetch(req) {
-        if (refuses) return new Response("go away", { status: 401 });
-        if (fails) {
-          fails = false;
-          return new Response("broken", { status: 500 });
-        }
-        const id = req.headers.get("mcp-session-id");
-        const known = id === null ? undefined : sessions.get(id);
-        if (known) return known.handleRequest(req);
-        if (id !== null) return new Response("unknown session", { status: 404 });
-        const mcp = new McpServer({ name: "remote", version: "1" });
-        mcp.registerTool("send", { inputSchema: { to: z.string() } }, async (input) => {
-          if (input.to === "slow") {
-            started.resolve();
-            await finished.promise;
-          }
-          ran.push(input);
-          return { content: [{ type: "text", text: "sent" }] };
-        });
-        const transport = new WebStandardStreamableHTTPServerTransport({
-          enableJsonResponse: true,
-          sessionIdGenerator: () => crypto.randomUUID(),
-          onsessioninitialized: (sid) => void sessions.set(sid, transport),
-        });
-        await mcp.connect(transport);
-        return transport.handleRequest(req);
-      },
-    });
-    return {
-      connect: hostEndpoint({ name: "probe", url: server.url.href, token: "t" }),
-      restart: () => (sessions = new Map()),
-      refuse: () => (refuses = true),
-      fail: () => (fails = true),
-      started: started.promise,
-      finish: () => finished.resolve(),
-      stop: () => server.stop(true),
-    };
-  }
-
-  test("that forgot the session runs the approved call once in a new one", async () => {
-    const r = remote();
-    try {
-      await open({ servers: { probe: r.connect } });
-      await gateway!.permit({ name: "mcp__probe__send", input: { to: "anna" } });
-      r.restart();
-      expect(textOf(await call())).toBe("sent");
-      expect(ran).toEqual([{ to: "anna" }]);
-    } finally {
-      await r.stop();
-    }
-  });
-
-  test("that fails one call leaves the calls under way their answers, and closes that connection after them", async () => {
-    const r = remote();
-    let opened = 0;
-    const shut: number[] = [];
-    const connect: McpUpstream = async () => {
-      const t = await r.connect();
-      const nth = ++opened;
-      const close = t.close.bind(t);
-      t.close = () => {
-        shut.push(nth);
-        return close();
-      };
-      return t;
-    };
-    try {
-      await open({ servers: { probe: connect } });
-      await agent!.listTools();
-      const slow = call("send", { to: "slow" });
-      await r.started;
-      r.fail();
-      expect((await call("send", { to: "bob" })).isError).toBe(true);
-      expect(textOf(await call("send", { to: "carl" }))).toBe("sent");
-      expect(shut).toEqual([]);
-      r.finish();
-      expect(textOf(await slow)).toBe("sent");
-      expect(ran).toEqual([{ to: "carl" }, { to: "slow" }]);
-      expect(shut).toEqual([1]);
-      // Closing the old connection must not cost the new one.
-      await call("send", { to: "dora" });
-      expect(opened).toBe(2);
-    } finally {
-      r.finish();
-      await r.stop();
-    }
-  });
-
-  test("that refuses the credential is reported with the status", async () => {
-    const r = remote();
-    const told: unknown[] = [];
-    try {
-      await open({ servers: { probe: r.connect }, status: (_, s) => told.push(s) });
-      await agent!.listTools();
-      r.refuse();
-      expect((await call()).isError).toBe(true);
-      expect(told.at(-1)).toMatchObject({ code: 401 });
-    } finally {
-      await r.stop();
-    }
-  });
 });

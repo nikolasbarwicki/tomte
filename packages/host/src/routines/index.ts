@@ -36,8 +36,6 @@ import type { RoutineRecord } from "./store.ts";
 export { parkingDelegate, type ParkingWaits };
 export {
   ROUTINES_ENDPOINT_PATH,
-  ROUTINES_INSTRUCTIONS,
-  ROUTINES_SERVER_NAME,
   createRoutinesEndpoint,
   type RoutinesEndpoint,
 } from "./endpoint.ts";

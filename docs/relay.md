@@ -72,4 +72,4 @@ A remote host relays only to adapters that list `allowAgents`; a configuration w
 
 ## Checks
 
-`bun test packages/host/src/events/relay*.test.ts` runs the relay against a fake program that records its argument list. `bun run smoke:answers` runs the whole round trip (the real sender, the real UI in headless Chrome, a fake `herdr`) including a failed relay, Retry, duplicates and injection-safe arguments; see [docs/smoke.md](smoke.md). It is not part of `bun run check`.
+`bun test packages/host/src/events/relay-config.test.ts packages/host/src/journeys/relay.test.ts` runs the relay against an in-memory program that records its argument list. `bun run smoke:answers` runs the whole round trip (the real sender, the real UI in headless Chrome, a fake `herdr`) including a failed relay, Retry, duplicates and injection-safe arguments; see [docs/smoke.md](smoke.md). It is not part of `bun run check`.

@@ -10,7 +10,7 @@ import { GoogleService } from "@tomte/contract/events";
 
 import { fakeGoogleMcp, isFakeMcpPath, type FakeMcp } from "./fake-google-mcp.ts";
 
-export interface FakeRequest {
+interface FakeRequest {
   /** `unknown` is a path the fake does not serve; it answers 404. */
   kind: "authorize" | "token" | "mcp" | "unknown";
   method: string;

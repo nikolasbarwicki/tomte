@@ -4,7 +4,7 @@
 // The token it accepts is `123:fake-token` unless a test names another; every other token is refused with 401 (404 when it is not even shaped like one).
 // `HostServerOptions.telegram.baseUrl` points the adapter at `url`; nothing here ever reaches api.telegram.org.
 
-export interface TelegramUser {
+interface TelegramUser {
   id: number;
   first_name?: string;
   last_name?: string;

@@ -2,7 +2,7 @@
 // background tasks for the background-tasks bot, a reply for the hero animation and the routine runs. A message takes the first unused script
 // whose `match` it contains, so the matches are distinctive and each script runs once.
 // What the fake CLI does per message: the replies, the background tasks and the routine runs.
-import { calls, startsTask, taskDoes } from "../packages/host/src/testing/background-tasks.ts";
+import { calls, startsTask, taskDoes } from "./background-tasks.ts";
 
 /** The front answers the message that holds `match` and starts a researcher. */
 const starts = (match: string, goal: string, text: string) => {

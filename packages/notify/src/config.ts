@@ -2,8 +2,8 @@ import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 
 /** The two variables that name a bot's events route; the environment of a bot's harness and a config file use the same names. */
-export const URL_VAR = "TOMTE_EVENTS_URL";
-export const TOKEN_VAR = "TOMTE_EVENTS_TOKEN";
+const URL_VAR = "TOMTE_EVENTS_URL";
+const TOKEN_VAR = "TOMTE_EVENTS_TOKEN";
 
 /** A problem with the configuration. The message names a file, a variable or a line number, never a value. */
 export class ConfigError extends Error {}
@@ -124,7 +124,7 @@ export async function select(s: Surroundings): Promise<Selection> {
  * unescaped and nothing runs. Keys other than the two this sender reads are ignored. A bad line is an error that
  * names its number and nothing of its content.
  */
-export function parseEnvFile(text: string, path: string): Map<string, string> {
+function parseEnvFile(text: string, path: string): Map<string, string> {
   const values = new Map<string, string>();
   for (const [i, raw] of text.split(/\r?\n/).entries()) {
     const line = raw.trim();

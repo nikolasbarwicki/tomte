@@ -50,7 +50,7 @@ const ENV_KEYS = ["AGENT_BROWSER_PATH", "AGENT_BROWSER_EXECUTABLE_PATH"] as cons
 const LINUX: HostSystem = { platform: "linux", home: tmpdir() };
 
 export type ToolResult = { isError: boolean; text: string };
-export type BotCaller = (name: string, args?: Record<string, unknown>) => Promise<ToolResult>;
+type BotCaller = (name: string, args?: Record<string, unknown>) => Promise<ToolResult>;
 
 /** An MCP call the fake Antigravity CLI makes; with `asks: false` it asks for no permission first. */
 type AcpMcpCall = { server: string; tool: string; args?: Record<string, unknown>; asks?: false };
@@ -79,23 +79,8 @@ export interface HandoffHost {
    * task has one of its own.
    */
   turns(botId: string): { sessionId: string; text: string; task: boolean }[];
-  /** CLI launches the fake CLI recorded: the directory it ran in, the system prompt addition, the MCP servers it was given, the whole environment it started with, the credential it read from a descriptor, and its command line. */
-  launches(): {
-    pid: number;
-    cwd: string;
-    appendSystemPrompt?: string;
-    mcpServers: Record<string, { url: string; headers: { Authorization: string } }>;
-    env: Record<string, string>;
-    /** What the fake CLI read from the descriptor the host named in the environment; absent when none was named. */
-    credential?: { variable: string; token?: string; error?: string };
-    argv: string[];
-  }[];
   /** The `set_model` and `apply_flag_settings` control requests the fake CLI received, oldest first. */
   controls(): { subtype: string; model?: string; settings?: { effortLevel?: string } }[];
-  /** The browser engine invocations the fake engine recorded, oldest first. */
-  engineCalls(): { argv: string[] }[];
-  /** From now on, every message the fake CLI receives makes it call the host's `remember` tool with this line. */
-  rememberOnMessage(scope: "user" | "bot", line: string): void;
   /**
    * From now on, every message the fake CLI receives makes it call the host's `ask_user` tool with these arguments.
    * `claim.eventId` is the `event_id` it passes, `claim.delivered` makes it pass the external event wrapped in the message that triggered the call (as a bot following the host's instructions would), `claim.afterHold` makes the call wait until `release()`, and `claim.crash` makes the CLI exit with the question unanswered.
@@ -107,19 +92,6 @@ export interface HandoffHost {
   ): void;
   /** From now on, messages the fake CLI receives no longer make it call `ask_user`. */
   stopAsking(): void;
-  /**
-   * From now on, every message the fake CLI receives makes it call `tool` with `args` on the HTTP MCP server `server` of its own MCP config (`routines`, `bots`, `browser`), with the URL and bearer token that config holds, and record the result text in `toolResults()`.
-   * Unlike `actAs`, this goes through what the host wrote for the CLI, so a passing call proves the lease carries the server and its token.
-   */
-  callOnMessage(server: string, tool: string, args?: Record<string, unknown>): void;
-  /** From now on, messages the fake CLI receives no longer make it call an HTTP MCP server. */
-  stopCalling(): void;
-  /** An MCP client for server `server` of the launch-th CLI launch's own MCP config: the token that session was given. Closed on `restart()` and `stop()`. */
-  asLaunched(launch: number, server: string): Promise<BotCaller>;
-  /** From now on, every message the fake CLI receives makes it ask the host for permission to run `tool` with `input`, and record the host's answer (see `permissionResults`). */
-  approveOnMessage(tool: string, input?: Record<string, unknown>): void;
-  /** From now on, messages the fake CLI receives no longer ask for a tool permission. */
-  stopApproving(): void;
   /** The text of each `ask_user`, `remember` or `callOnMessage` result the fake CLI got back from the host, oldest first. */
   toolResults(): string[];
   /**
@@ -141,17 +113,7 @@ export interface HandoffHost {
   }[];
   /** Makes the Claude CLI findable on a host started with `clis.claude: "missing"`, as installing it or putting it on PATH would. */
   installClaude(): void;
-  /** The executable the host runs as its Claude CLI, and what its `auth status` reports from now on. */
-  readonly cliPath: string;
   setSignedIn(signedIn: boolean): void;
-  /** The one long-lived token the fake CLI's pretend API refuses from now on (its turns fail `401 Invalid bearer token`, `auth status` still says signed in); undefined accepts every token again. */
-  setInvalidToken(token: string | undefined): void;
-  /** The exit code the fake's `auth login` returns from now on. */
-  setLoginExit(code: number): void;
-  /** Completes a waiting `auth login` the way the real CLI's local callback does, without a pasted code. */
-  completeLoginCallback(): void;
-  /** Whether the host finds the shell sandbox usable from now on; it starts out usable. */
-  setSandboxAvailable(available: boolean): void;
   /** While held, a message the fake CLI receives keeps its turn running. */
   hold(): void;
   release(): void;
@@ -167,8 +129,6 @@ export interface HandoffHost {
     cacheCreation?: number;
     error?: string;
   }): void;
-  /** What the fake CLI answers to the experimental `get_usage` request from now on: the SDK's own answer shape, or `{ error }` to fail it. */
-  setPlanUsage(answer: Record<string, unknown>): void;
   /** The client listener's URL: the web UI and `/api/*`. Follows `restart()`. */
   readonly clientUrl: string;
   /** The agent listener's URL: the browser and bots endpoints. Follows `restart()`. */
@@ -183,10 +143,6 @@ export interface HandoffHost {
   until(check: () => boolean, ms?: number): Promise<void>;
   /** Moves the clock that pairing codes expire by forward; nothing sleeps. It survives `restart()`. */
   advanceClock(ms: number): void;
-  /** What the fake Antigravity CLI recorded, oldest first: launches, requests, permission outcomes and MCP tool results, by `type`. */
-  acpCalls(): { type: string; [k: string]: unknown }[];
-  /** What a harness's fake recorded, like `acpCalls`. */
-  harnessCalls(id: AdapterId): { type: string; [k: string]: unknown }[];
   /** Lets a harness's fake go on from a script's `waitFor`. */
   harnessAllow(id: AdapterId, name: string): void;
   /** Scripts what the fake Antigravity CLI does per prompt (see the header of `fake-acp.ts`); `undefined` goes back to echoing. */
@@ -203,8 +159,6 @@ export interface HandoffHost {
     /** Runs for one prompt only. */
     once?: boolean;
   }): void;
-  /** Deletes the sessions the fake Antigravity CLI saved, as clearing `agy`'s history would. */
-  acpForget(): void;
   /** Scripts the fake of an adapter's harness (see the header of its file); `undefined` goes back to echoing. */
   harnessScript(id: AdapterId, script?: object): void;
   /** Whether the host finds that adapter's CLI from now on. */
@@ -311,7 +265,6 @@ export async function startHandoffHost(
     ? await openDb(config.dataRoot, secrets)
     : migrate(new Database(":memory:"));
   let clock = Date.now();
-  let sandboxAvailable = true;
   let claudeInstalled = clis.claude !== "missing";
   if (clis.signedOut) writeFileSync(join(claudeDir, "signed-out"), "");
   const startServer = () =>
@@ -323,10 +276,7 @@ export async function startHandoffHost(
       db,
       secrets,
       browser: { env: { FAKE_AGENT_BROWSER_DIR: fakeDir } },
-      sandbox: () =>
-        sandboxAvailable
-          ? { status: "available" }
-          : { status: "unavailable", reason: "no sandbox in this test" },
+      sandbox: () => ({ status: "available" }),
       ...(reveal !== undefined && { reveal }),
       ...timing,
       now: () => clock,
@@ -386,13 +336,6 @@ export async function startHandoffHost(
       const call = await connect(s.url, `Bearer ${s.token}`);
       return { call, token: s.token, url: s.url, revoke: lease.release };
     },
-    async asLaunched(launch, name) {
-      const entry = defined(
-        defined(host.launches()[launch], "launch").mcpServers[name],
-        `${name} server`,
-      );
-      return connect(entry.url, entry.headers.Authorization);
-    },
     messagesOf: (botId) =>
       lines(join(claudeDir, "messages.jsonl"))
         .filter((m: { sessionId: string }) => m.sessionId === botId)
@@ -403,20 +346,15 @@ export async function startHandoffHost(
         text: m.text,
         task: m.sessionId !== botId,
       })),
-    launches: () => lines(join(claudeDir, "launches.jsonl")),
     controls: () => lines(join(claudeDir, "controls.jsonl")),
-    engineCalls: () => lines(join(fakeDir, "calls.jsonl")),
-    acpCalls: () => lines(join(acpDir, "calls.jsonl")),
     acpScript: (script) =>
       script === undefined
         ? rmSync(join(acpDir, "script.json"), { force: true })
         : writeFileSync(join(acpDir, "script.json"), JSON.stringify(script)),
-    acpForget: () => rmSync(join(acpDir, "sessions"), { recursive: true, force: true }),
     harnessScript: (id, script) =>
       script === undefined
         ? rmSync(state(id, "script.json"), { force: true })
         : writeFileSync(state(id, "script.json"), JSON.stringify(script)),
-    harnessCalls: (id) => lines(state(id, "calls.jsonl")),
     harnessAllow: (id, name) => writeFileSync(state(id, name), ""),
     setHarnessInstalled,
     setHarnessSignedIn(id, signedIn) {
@@ -429,8 +367,6 @@ export async function startHandoffHost(
     },
     setHarnessVersion: (id, version) =>
       writeFileSync(state(id, "version"), `${version ?? HARNESSES[id].cli.version}\n`),
-    rememberOnMessage: (scope, line) =>
-      writeFileSync(join(claudeDir, "remember.json"), JSON.stringify({ scope, line })),
     askOnMessage: (question, options, claim) =>
       writeFileSync(
         join(claudeDir, "ask.json"),
@@ -444,12 +380,6 @@ export async function startHandoffHost(
         }),
       ),
     stopAsking: () => rmSync(join(claudeDir, "ask.json"), { force: true }),
-    callOnMessage: (server, tool, args = {}) =>
-      writeFileSync(join(claudeDir, "call.json"), JSON.stringify({ server, tool, args })),
-    stopCalling: () => rmSync(join(claudeDir, "call.json"), { force: true }),
-    approveOnMessage: (tool, input = {}) =>
-      writeFileSync(join(claudeDir, "approve.json"), JSON.stringify({ tool, input })),
-    stopApproving: () => rmSync(join(claudeDir, "approve.json"), { force: true }),
     toolResults: () =>
       lines(join(claudeDir, "tool-results.jsonl")).map(
         (m: { result: { content: { text: string }[] } }) => m.result.content[0]?.text ?? "",
@@ -462,20 +392,10 @@ export async function startHandoffHost(
     installClaude: () => {
       claudeInstalled = true;
     },
-    cliPath,
     setSignedIn: (signedIn) =>
       signedIn
         ? rmSync(join(claudeDir, "signed-out"), { force: true })
         : writeFileSync(join(claudeDir, "signed-out"), ""),
-    setLoginExit: (code) => writeFileSync(join(claudeDir, "login-exit"), String(code)),
-    setInvalidToken: (token) =>
-      token === undefined
-        ? rmSync(join(claudeDir, "invalid-token"), { force: true })
-        : writeFileSync(join(claudeDir, "invalid-token"), token),
-    completeLoginCallback: () => writeFileSync(join(claudeDir, "login-callback"), ""),
-    setSandboxAvailable: (available) => {
-      sandboxAvailable = available;
-    },
     hold: () => writeFileSync(join(claudeDir, "hold"), ""),
     setUsage: (usage) =>
       writeFileSync(
@@ -494,8 +414,6 @@ export async function startHandoffHost(
           ...(usage.error !== undefined && { error: usage.error }),
         }),
       ),
-    setPlanUsage: (answer) =>
-      writeFileSync(join(claudeDir, "plan-usage.json"), JSON.stringify(answer)),
     release: () => rmSync(join(claudeDir, "hold"), { force: true }),
     advanceClock: (ms) => {
       clock += ms;

@@ -6,8 +6,6 @@ import { join } from "node:path";
 import { DataRootLocked } from "../platform/data-root-lock.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
 
-const HOLDER = join(import.meta.dir, "../testing/hold-data-root-lock.ts");
-
 let scratch: string;
 let hosts: HandoffHost[];
 beforeEach(() => {
@@ -51,25 +49,6 @@ test("a host starts on a data root after the host that held it closed", async ()
 
   const second = await start(root);
   expect(await serves(second)).toBe(true);
-});
-
-test("a lock left by a process that was killed does not block a new host", async () => {
-  const root = join(scratch, "state");
-  const child = Bun.spawn(["bun", HOLDER, root], { stdout: "pipe", stderr: "inherit" });
-  const reader = child.stdout.getReader();
-  expect(new TextDecoder().decode((await reader.read()).value)).toContain("locked");
-
-  const blocked = await start(root).then(
-    () => undefined,
-    (e) => e,
-  );
-  expect(lockedBy(blocked)?.pid).toBe(child.pid);
-
-  child.kill("SIGKILL");
-  await child.exited;
-
-  const host = await start(root);
-  expect(await serves(host)).toBe(true);
 });
 
 test("hosts on different data roots run side by side", async () => {

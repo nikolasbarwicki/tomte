@@ -7,16 +7,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { formatChecksums, sha256, SIGNATURE_FILE, signChecksums } from "./release-kit.ts";
-import { generateTestKey, type TestKey } from "./release-test-kit.ts";
+import { formatChecksums, sha256, SIGNATURE_FILE, signChecksums } from "../release-kit.ts";
+import { generateTestKey, type TestKey } from "../release-test-kit.ts";
 
-const INSTALLER = join(import.meta.dir, "../deploy/install.sh");
+const INSTALLER = join(import.meta.dir, "../../deploy/install.sh");
 const BINARY = "tomte-host-linux-x64";
 const ASSETS = [BINARY, "tomte.service"];
 const VERSION = "0.2.0";
-
-const hasOpenssl3 =
-  Bun.spawnSync(["bash", "-c", `source "${INSTALLER}"; openssl_has_ed25519`]).exitCode === 0;
 
 let root: string;
 let release: string;
@@ -87,7 +84,7 @@ async function download(scriptPath = script) {
   };
 }
 
-describe.skipIf(!hasOpenssl3)("download_verified_release", () => {
+describe("download_verified_release", () => {
   test("a valid signed release downloads, verifies and reports its version", async () => {
     await writeRelease();
     const result = await download();

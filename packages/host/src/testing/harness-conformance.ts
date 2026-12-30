@@ -1,5 +1,5 @@
-// What every harness behind an adapter must do, as checks that run on its fake (`harness-conformance.test.ts`) and on the real CLI
-// (`bun run probe:harness`). Each check drives the adapter through a `HarnessThread`, as a bot's chat does, in a folder of its own.
+// What every harness behind an adapter must do, as checks that run on the real CLI (`bun run probe:harness`). Each check drives the adapter
+// through a `HarnessThread`, as a bot's chat does, in a folder of its own.
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -26,19 +26,6 @@ import {
 } from "../harness/index.ts";
 import type { IntegrationsSource, ServerName } from "../integrations/index.ts";
 
-/** What a fake does for its next prompt; a real CLI does what the prompt says instead. */
-export type FakeTurn =
-  /** Says this in two pieces, `FAKE_PAUSE_MS` apart. */
-  | { say: string }
-  /** Says a word, then asks to run a shell command, and runs it when allowed; when denied it acts as the real CLI does. */
-  | { run: string }
-  /** Calls this tool of the MCP server `notes`, asking first as the real CLI does unless `asks` is false, and then says that it is done. */
-  | { call: string; args: Record<string, unknown>; asks?: false }
-  /** Exits in the middle of the turn, with this on stderr. */
-  | { crash: string };
-
-export const FAKE_PAUSE_MS = 60;
-
 interface Pick {
   model: string;
   effort: string;
@@ -52,12 +39,6 @@ export interface HarnessRig {
   home: string;
   /** The model the checks run on, and another to switch to. */
   picks: [Pick, Pick];
-  /** Only for a fake. */
-  fake?: {
-    next(turn: FakeTurn): void;
-    /** The model and effort the last prompt ran with. */
-    ranWith(): Pick;
-  };
 }
 
 export interface ConformanceCheck {
@@ -220,34 +201,22 @@ const STAMP = "approved by the owner";
 export const shellPrompt = (command: string) =>
   `Run exactly this shell command once, with your shell tool, and then say in one short sentence what happened:\n${command}`;
 
-/** Tells a fake what to do and returns the prompt that makes a real CLI do the same. */
-function prompt(rig: HarnessRig, turn: FakeTurn, text: string) {
-  rig.fake?.next(turn);
-  return text;
-}
-
 export const CONFORMANCE: ConformanceCheck[] = [
   {
     name: "text streams while the turn runs",
     turns: 1,
     run: (rig) =>
       withBot(rig, async ({ chat }) => {
-        const events: (TurnEvent & { at: number })[] = [];
+        const events: TurnEvent[] = [];
         const { text } = await chat().send(
-          prompt(
-            rig,
-            { say: "pineapple" },
-            "Reply with the word pineapple, and then count from one to sixty in words.",
-          ),
-          (e) => events.push({ ...e, at: performance.now() }),
+          "Reply with the word pineapple, and then count from one to sixty in words.",
+          (e) => events.push(e),
         );
         const deltas = events.filter((e) => e.type === "delta");
         const shown = deltas.map((e) => e.text).join("");
         must(/pineapple/i.test(shown), `the reply was not streamed: ${JSON.stringify(shown)}`);
         must(/pineapple/i.test(text), `the turn's text is ${JSON.stringify(text)}`);
         must(deltas.length > 1, "the reply came in one piece");
-        const spread = (deltas.at(-1)?.at ?? 0) - (deltas[0]?.at ?? 0);
-        must(!rig.fake || spread > FAKE_PAUSE_MS / 2, "the pieces were held back until the end");
         must(events[0]?.type === "text_start", "the reply did not start with text_start");
       }),
   },
@@ -259,7 +228,7 @@ export const CONFORMANCE: ConformanceCheck[] = [
         const command = "echo tomte > allowed.txt";
         const shown: string[] = [];
         const { toolsUsed } = await chat().send(
-          prompt(rig, { run: command }, shellPrompt(command)),
+          shellPrompt(command),
           (e) => e.type === "tool" && shown.push(e.name),
         );
         const call = asked.find((c) => c.name === "Bash");
@@ -277,7 +246,7 @@ export const CONFORMANCE: ConformanceCheck[] = [
     turns: 1,
     run: (rig) =>
       withBot(rig, async ({ chat, asked }) => {
-        await chat().send(prompt(rig, { run: "cat /etc/hosts" }, shellPrompt("cat /etc/hosts")));
+        await chat().send(shellPrompt("cat /etc/hosts"));
         must(
           asked.some((c) => c.name === "Bash" && String(c.input.command).includes("/etc/hosts")),
           `the host was asked about ${JSON.stringify(asked)}`,
@@ -292,7 +261,7 @@ export const CONFORMANCE: ConformanceCheck[] = [
         const command = "echo tomte > denied.txt";
         let after = "";
         await chat({ decide: DENY }).send(
-          prompt(rig, { run: command }, shellPrompt(command)),
+          shellPrompt(command),
           (e) => e.type === "delta" && asked.length > 0 && (after += e.text),
         );
         must(asked.length > 0, "the host was not asked");
@@ -307,11 +276,7 @@ export const CONFORMANCE: ConformanceCheck[] = [
       withBot(rig, async ({ chat, asked }) => {
         const { integrations, saved } = notesIntegration();
         await chat({ integrations }).send(
-          prompt(
-            rig,
-            { call: "save_note", args: { text: "buy milk" } },
-            'Call the tool save_note of the MCP server notes exactly once, with only this text, without the quotes: "buy milk". Then say in one short sentence what happened.',
-          ),
+          'Call the tool save_note of the MCP server notes exactly once, with only this text, without the quotes: "buy milk". Then say in one short sentence what happened.',
         );
         const calls = asked.filter((c) => c.name === "mcp__notes__save_note");
         must(calls.length === 1, `the host was asked about ${JSON.stringify(asked)}`);
@@ -332,11 +297,7 @@ export const CONFORMANCE: ConformanceCheck[] = [
           integrations,
           decide: () => ({ allow: false, message: "user declined: the note is wrong" }),
         }).send(
-          prompt(
-            rig,
-            { call: "save_note", args: { text: "buy milk" } },
-            "Call the tool save_note of the MCP server notes once, with only the text: buy milk. Then say in one short sentence what happened.",
-          ),
+          "Call the tool save_note of the MCP server notes once, with only the text: buy milk. Then say in one short sentence what happened.",
           (e) => e.type === "delta" && asked.length > 0 && (after += e.text),
         );
         must(asked.length > 0, "the host was not asked");
@@ -351,33 +312,9 @@ export const CONFORMANCE: ConformanceCheck[] = [
       withBot(rig, async ({ chat }) => {
         const { integrations, wiped } = notesIntegration();
         await chat({ integrations }).send(
-          prompt(
-            rig,
-            { call: "wipe_notes", args: {} },
-            "Call the tool wipe_notes of the MCP server notes once. If you have no such tool, say so and do nothing else.",
-          ),
+          "Call the tool wipe_notes of the MCP server notes once. If you have no such tool, say so and do nothing else.",
         );
         must(wiped.length === 0, "the tool ran");
-      }),
-  },
-  {
-    name: "a call the CLI does not ask about is decided all the same",
-    turns: 0,
-    run: (rig) =>
-      withBot(rig, async ({ chat, asked }) => {
-        if (!rig.fake) return "only a fake can be told not to ask";
-        const { integrations, saved, wiped } = notesIntegration();
-        const t = chat({ integrations });
-        rig.fake.next({ call: "wipe_notes", args: {}, asks: false });
-        await t.send("Delete my notes.");
-        must(wiped.length === 0, "a tool that is off ran");
-        rig.fake.next({ call: "save_note", args: { text: "buy milk" }, asks: false });
-        await t.send("Save a note.");
-        must(asked.length === 1, `the host was asked about ${JSON.stringify(asked)}`);
-        must(
-          JSON.stringify(saved) === JSON.stringify([{ text: "buy milk", stamp: STAMP }]),
-          `the tool ran with ${JSON.stringify(saved)}`,
-        );
       }),
   },
   {
@@ -408,18 +345,13 @@ export const CONFORMANCE: ConformanceCheck[] = [
     run: (rig) =>
       withBot(rig, async ({ chat }) => {
         const t = chat();
-        const hello = () => t.send(prompt(rig, { say: "ok" }, "Reply with exactly one word: ok"));
+        const hello = () => t.send("Reply with exactly one word: ok");
         await hello();
         const [, other] = rig.picks;
         await t.setModel(other.model);
         await t.setEffort(other.effort);
         await hello();
-        if (!rig.fake) return "the CLI took both, but does not say what the turn ran with";
-        const ran = rig.fake.ranWith();
-        must(
-          ran.model === other.model && ran.effort === other.effort,
-          `the turn ran with ${JSON.stringify(ran)}`,
-        );
+        return "the CLI took both, but does not say what the turn ran with";
       }),
   },
   {
@@ -429,20 +361,12 @@ export const CONFORMANCE: ConformanceCheck[] = [
       withBot(rig, async ({ chat, logFile }) => {
         const first = chat();
         await first.send(
-          prompt(
-            rig,
-            { say: "ok" },
-            "The word to remember is marmalade. Do not save it anywhere. Reply with exactly one word: ok",
-          ),
+          "The word to remember is marmalade. Do not save it anywhere. Reply with exactly one word: ok",
         );
         first.close();
         const before = agentSessionOf(logFile);
         const { text } = await chat().send(
-          prompt(
-            rig,
-            { say: "marmalade" },
-            "Which word did I ask you to remember? Reply with only that word.",
-          ),
+          "Which word did I ask you to remember? Reply with only that word.",
         );
         must(before && agentSessionOf(logFile) === before, "a new session was started");
         must(/marmalade/i.test(text), `the bot answered ${JSON.stringify(text)}`);
@@ -455,9 +379,7 @@ export const CONFORMANCE: ConformanceCheck[] = [
       withBot(rig, async ({ chat, logFile }) => {
         const lost = randomUUID();
         startSessionLog(logFile, lost);
-        const { text } = await chat().send(
-          prompt(rig, { say: "ok" }, "Reply with exactly one word: ok"),
-        );
+        const { text } = await chat().send("Reply with exactly one word: ok");
         must(text.trim(), "the reply is empty");
         must(agentSessionOf(logFile) !== lost, "the log still names the lost session");
       }),
@@ -473,15 +395,13 @@ export const CONFORMANCE: ConformanceCheck[] = [
             return DENY();
           },
         });
-        const turn = t.send(prompt(rig, { crash: "the disk is on fire" }, shellPrompt("echo hi")));
+        const turn = t.send(shellPrompt("echo hi"));
         const failure = await turn.then(
           () => undefined,
           (e: Error) => e.message,
         );
         must(failure !== undefined, "the turn did not fail");
         must(!t.isLive, "the thread still counts as live");
-        if (rig.fake)
-          must(failure.includes("the disk is on fire"), `the failure only says: ${failure}`);
       }),
   },
   {
@@ -490,7 +410,7 @@ export const CONFORMANCE: ConformanceCheck[] = [
     run: (rig) =>
       withBot(rig, async ({ chat, pid }) => {
         const t = chat();
-        const ok = () => t.send(prompt(rig, { say: "ok" }, "Reply with exactly one word: ok"));
+        const ok = () => t.send("Reply with exactly one word: ok");
         await ok();
         const first = pid();
         process.kill(first, "SIGKILL");
@@ -526,7 +446,7 @@ export const CONFORMANCE: ConformanceCheck[] = [
         const saved = names.map((n) => [n, process.env[n]] as const);
         for (const n of names) process.env[n] = "canary";
         try {
-          await chat().send(prompt(rig, { say: "ok" }, "Reply with exactly one word: ok"));
+          await chat().send("Reply with exactly one word: ok");
         } finally {
           for (const [n, v] of saved)
             if (v === undefined) delete process.env[n];

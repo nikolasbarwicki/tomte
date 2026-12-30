@@ -7,13 +7,14 @@ Definition of done: `bun run check` passes, plus relevant smokes when touching U
 - Install (also installs lefthook git hooks): `bun install`
 - Dev server (host + Vite UI on `127.0.0.1:5173`): `bun run dev`
 - Full gate (runs in order, stops on first failure): `bun run check`
-- Individual gates: `bun run fmt:check` (`bun run fmt` fixes), `bun run lint`, `bun run knip`, `bun run typecheck`, `bun run depcheck`, `bun run test`, `bun run test:journeys`
-- Single test file: `bun run test:file ./path/to/file.test.ts` (no coverage table or per-file threshold)
+- Individual gates: `bun run fmt:check` (`bun run fmt` fixes), `bun run lint`, `bun run knip`, `bun run typecheck`, `bun run depcheck`, `bun run test`
+- Single test file: `bun test ./path/to/file.test.ts`
+- Installer signature checks and database restore, with real programs (needs OpenSSL 3; the release workflow runs it): `bun run test:release`
 - Browser smokes (needs Chrome; outside `check`): `bun run smoke:ui`
 
 ## Non-standard rules and gotchas
 
-- **Coverage floors never drop.** `bun test` always runs with coverage. Never lower `coverageThreshold` in `bunfig.toml` (Bun reads plural keys `lines`/`functions` only; singular keys are silently ignored) or `BASELINE` in `scripts/check-coverage.ts`. Add tests when coverage drops; raise the floors when coverage rises.
+- **Tests run in memory.** `bunfig.toml` preloads `packages/host/src/testing/hermetic.ts`: a test that starts a process, opens a connection or waits for time fails. There is no coverage gate.
 - **The repo is public.** Report an unfixed security hole to the owner directly, and keep it out of PRs, issues and commit messages.
 - **Never pass `--no-verify`.** On GitHub only `check` is required to merge into `master`, and admins can bypass it; the smokes do not run there. Pre-commit runs `oxfmt`, `oxlint`, and `gitleaks` (requires `brew install gitleaks` on macOS); `commit-msg` enforces Conventional Commits (`commitlint`, body lines ≤ 100 characters); pre-push runs `bun run check` unless it already passed on the files of every pushed commit.
 - **Stale docs.** When documentation and code disagree, follow the code and report or update every mismatch.

@@ -1,4 +1,0 @@
-# `bun run test:journeys`: the journeys need this preload, and the older tests start real processes and fail under it, so the root
-# bunfig.toml leaves the journeys out.
-[test]
-preload = ["./packages/host/src/testing/hermetic.ts"]

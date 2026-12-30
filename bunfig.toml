@@ -1,9 +1,5 @@
 [test]
-coverage = true
-coverageSkipTestFiles = true
-coverageReporter = ["text", "lcov"]
-# Pi's gate is a string in `pi-gate.ts` that its tests write to a temp folder and load.
-coveragePathIgnorePatterns = ["**/tomte-gate.ts"]
-# The journeys run on their own preload: `bun run test:journeys`.
-pathIgnorePatterns = ["**/journeys/**"]
-coverageThreshold = { lines = 0.03, functions = 0 }
+# No test can start a process, open a connection or wait for time.
+preload = ["./packages/host/src/testing/hermetic.ts"]
+# Those that need real programs: `bun run test:release`.
+pathIgnorePatterns = ["scripts/release-checks/**"]

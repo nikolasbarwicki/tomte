@@ -25,10 +25,10 @@ export interface Turn {
   say(text: string): void;
   /** Asks to run a shell command, as this CLI asks; when allowed it goes to `CliWorld.ran`. */
   run(command: string): Promise<boolean>;
-  /** Asks to call an MCP tool, and calls it with the input the host allowed. Claude Code only. */
+  /** Calls an MCP tool. Claude Code asks first; Antigravity and OpenCode call at once, as a CLI does that never asks. The others cannot. */
   use(server: string, tool: string, args: Record<string, unknown>): Promise<ToolOutcome>;
 }
-export type Script = (turn: Turn) => Promise<void> | void;
+type Script = (turn: Turn) => Promise<void> | void;
 
 /** What the CLIs of one test share. */
 export interface CliWorld {
@@ -41,12 +41,16 @@ export interface CliWorld {
   ran: string[];
   /** The Codex threads that were resumed. */
   resumed: string[];
+  /** The MCP servers each Antigravity or OpenCode session was given. */
+  servers: unknown[];
+  /** When Codex says it asks; the adapter wants "untrusted". */
+  codexPolicy: string;
 }
 
 /** Where the adapter tells the gate extension to find its configuration. */
 const PI_GATE_ENV = "TOMTE_PI_GATE";
 
-const noTools = () => Promise.reject(new Error("only the scripted Claude Code calls MCP tools"));
+const noTools = () => Promise.reject(new Error("this scripted CLI calls no MCP tools"));
 
 /** Requests a CLI sent and waits for the answer of, by id. */
 class Asked<T> {
@@ -76,7 +80,37 @@ type Permission = {
   updatedInput?: Record<string, unknown>;
   message?: string;
 };
-type McpAnswer = { result?: { content: { text?: string }[] }; error?: { message: string } };
+type McpAnswer = {
+  result?: { content: { text?: string }[]; isError?: boolean };
+  error?: { message: string };
+};
+
+/** One JSON-RPC message to an MCP server over HTTP. */
+async function post(
+  url: string,
+  headers: Record<string, string>,
+  message: object,
+): Promise<McpAnswer> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...headers,
+    },
+    body: JSON.stringify(message),
+  });
+  const text = await res.text();
+  return JSON.parse(text.startsWith("{") ? text : (/^data: (.*)$/m.exec(text)?.[1] ?? "{}"));
+}
+const toolCall = (name: string, args: Record<string, unknown>) => ({
+  jsonrpc: "2.0",
+  id: randomUUID(),
+  method: "tools/call",
+  params: { name, arguments: args },
+});
+const textOf = ({ result, error }: McpAnswer) =>
+  error?.message ?? result?.content.map((c) => c.text ?? "").join("\n") ?? "";
 type ClaudeMessage =
   | { type: "control_request"; request_id: string }
   | { type: "control_response"; response: { request_id: string; response: unknown } }
@@ -119,17 +153,7 @@ const claude =
         });
         return answer.mcp_response;
       }
-      const res = await fetch(entry.url, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          ...entry.headers,
-        },
-        body: JSON.stringify(body),
-      });
-      const text = await res.text();
-      return JSON.parse(text.startsWith("{") ? text : (/^data: (.*)$/m.exec(text)?.[1] ?? "{}"));
+      return post(entry.url, entry.headers, body);
     }
 
     const initialized = new Set<string>();
@@ -144,12 +168,7 @@ const claude =
         await mcp(server, { id: randomUUID(), method: "initialize", params });
         await mcp(server, { method: "notifications/initialized" });
       }
-      const { result, error } = await mcp(server, {
-        id: randomUUID(),
-        method: "tools/call",
-        params: { name: tool, arguments: args },
-      });
-      return error?.message ?? result?.content.map((c) => c.text ?? "").join("\n") ?? "";
+      return textOf(await mcp(server, toolCall(tool, args)));
     }
 
     const emit = (message: object) =>
@@ -245,7 +264,7 @@ const codex =
     let turns = 0;
     const thread = (id: string) => ({
       thread: { id },
-      approvalPolicy: "untrusted",
+      approvalPolicy: world.codexPolicy,
       approvalsReviewer: "user",
       instructionSources: [],
     });
@@ -322,6 +341,12 @@ const acp =
   (p) => {
     const isOpenCode = id === "opencode";
     const asked = new Asked<{ outcome: { optionId?: string } }>();
+    type Entry = { name: string; url: string; headers: { name: string; value: string }[] };
+    let servers: Entry[] = [];
+    const given = (mcpServers: unknown) => {
+      servers = mcpServers as Entry[];
+      world.servers.push(servers);
+    };
     // A new session of the owner's account may stand in a mode that does not ask.
     let mode = isOpenCode ? "plan" : "auto";
     const options = () => ({
@@ -348,7 +373,14 @@ const acp =
         agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, close: {} } },
         agentInfo: { name: id, version: HARNESSES[id].cli.version },
       }),
-      "session/new": () => ({ sessionId: randomUUID(), ...options() }),
+      "session/new": ({ mcpServers }) => {
+        given(mcpServers);
+        return { sessionId: randomUUID(), ...options() };
+      },
+      "session/resume": ({ mcpServers }) => {
+        given(mcpServers);
+        return options();
+      },
       "session/set_config_option": ({ configId, value }) => {
         if (configId === "mode") mode = String(value);
         return options();
@@ -360,7 +392,21 @@ const acp =
         await world.script({
           text,
           session: sessionId,
-          use: noTools,
+          async use(server, tool, args) {
+            const { url, headers } = defined(
+              servers.find((s) => s.name === server),
+              server,
+            );
+            const answer = await post(
+              url,
+              Object.fromEntries(headers.map((h) => [h.name, h.value])),
+              toolCall(tool, args),
+            );
+            return {
+              allowed: !answer.error && answer.result?.isError !== true,
+              text: textOf(answer),
+            };
+          },
           say: (words) =>
             update(sessionId, {
               sessionUpdate: "agent_message_chunk",

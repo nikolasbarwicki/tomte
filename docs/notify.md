@@ -81,4 +81,4 @@ A bot's sandboxed shell cannot reach the loopback route. The reporter (a coordin
 
 ## Checks
 
-Unit and host-seam tests run with `bun test` (`packages/notify/src/*.test.ts`, and `packages/host/src/events/notify-sender.test.ts`, which runs the real program against a test host). `bun run smoke:blocked-ui` drives headless Chrome against a temporary host and web build, sending reports with the real program; it is not part of `bun run check`.
+Unit tests run with `bun test` (`packages/notify/src/*.test.ts`). `bun run smoke:blocked-ui` drives headless Chrome against a temporary host and web build, sending reports with the real program; it is not part of `bun run check`.

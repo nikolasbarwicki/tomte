@@ -12,10 +12,10 @@ import { registerListRoutines } from "./tools/list-routines.ts";
 import { registerUpdateRoutine } from "./tools/update-routine.ts";
 
 export const ROUTINES_ENDPOINT_PATH = "/mcp/routines";
-export const ROUTINES_SERVER_NAME = "routines";
+const ROUTINES_SERVER_NAME = "routines";
 
 /** Delivered as the MCP server's instructions and appended to the bot's system prompt. */
-export const ROUTINES_INSTRUCTIONS = [
+const ROUTINES_INSTRUCTIONS = [
   "## Routines",
   "You can set up scheduled routines for yourself with the routines tools (mcp__routines__*). Use them when the owner asks for something to happen on a schedule.",
   "- A routine runs later with nobody watching, and it sees only its instruction. Write a self-contained instruction: the goal, where to look, what to produce, and how to end (a summary of at most 5 lines).",

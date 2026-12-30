@@ -5,10 +5,10 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { parseUpdateConf } from "../packages/host/src/platform/update-conf.ts";
-import { generateTestKey } from "./release-test-kit.ts";
+import { parseUpdateConf } from "../../packages/host/src/platform/update-conf.ts";
+import { generateTestKey } from "../release-test-kit.ts";
 
-const INSTALLER = join(import.meta.dir, "../deploy/install.sh");
+const INSTALLER = join(import.meta.dir, "../../deploy/install.sh");
 
 let root: string;
 let script: string;

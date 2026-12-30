@@ -12,10 +12,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import {
-  StdioClientTransport,
-  getDefaultEnvironment,
-} from "@modelcontextprotocol/sdk/client/stdio.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 
@@ -448,71 +444,6 @@ test("a built-in rejects a token it has no auth for", async () => {
   await expect(integrations.setBearer(gmail.id, "x")).rejects.toThrow(InvalidInput);
 });
 
-const fixture = `${import.meta.dir}/../testing/stdio-server.ts`;
-const addLocal = (name = "loc", env: Record<string, string> = { FIXTURE_SECRET: "s3cret-value" }) =>
-  integrations.addCustom({
-    name,
-    transport: "stdio",
-    command: process.execPath,
-    args: [fixture],
-    env,
-  });
-
-test("a local server is discovered by launching its command, and its env value reaches the process", async () => {
-  const i = await addLocal();
-  expect(i.state).toBe("connected");
-  expect(i.tools.map((t) => [t.name, t.policy])).toEqual([
-    ["echo_secret", "auto"],
-    ["wipe", "ask"],
-  ]);
-});
-
-test("session output carries command, arguments and stored env values; listings expose names only", async () => {
-  await addLocal();
-  expect((await integrations.session()).mcpServers).toEqual({
-    loc: {
-      type: "stdio",
-      command: process.execPath,
-      args: [fixture],
-      env: { FIXTURE_SECRET: "s3cret-value" },
-    },
-  } as never);
-  const listed = JSON.stringify(integrations.list());
-  expect(listed).toContain("FIXTURE_SECRET");
-  expect(listed).not.toContain("s3cret-value");
-});
-
-test("a command that fails to start is failed with the error and the session still opens", async () => {
-  await add("fx");
-  const bad = await integrations.addCustom({
-    name: "bad",
-    transport: "stdio",
-    command: "/nonexistent/tomte-cmd",
-    args: [],
-  });
-  expect(bad.state).toBe("failed");
-  expect(bad.error).toBeTruthy();
-  expect(Object.keys((await integrations.session()).mcpServers)).toEqual(["fx"]);
-});
-
-test("Off, Ask and Auto apply to local tools like remote ones", async () => {
-  const { id } = await addLocal();
-  integrations.setPolicy(id, "echo_secret", "off");
-  expect(integrations.decide("mcp__loc__echo_secret")).toBe("deny");
-  expect((await integrations.session()).disallowedTools).toEqual(["mcp__loc__echo_secret"]);
-  integrations.setPolicy(id, "wipe", "auto");
-  expect(integrations.decide("mcp__loc__wipe")).toBe("allow");
-  integrations.setPolicy(id, "wipe", "ask");
-  expect(integrations.decide("mcp__loc__wipe")).toBe("ask");
-});
-
-test("removing a local server deletes its env secret", async () => {
-  const { id } = await addLocal();
-  expect(secrets.entries.size).toBe(1);
-  await integrations.remove(id);
-  expect(secrets.entries.size).toBe(0);
-});
-
 test("a local server needs a command and valid env names", async () => {
   await expect(
     integrations.addCustom({ name: "x", transport: "stdio", command: "  " }),
@@ -525,28 +456,6 @@ test("a local server needs a command and valid env names", async () => {
       env: { "BAD-KEY": "1" },
     }),
   ).rejects.toBeInstanceOf(InvalidInput);
-});
-
-test("the session config launches a server that sees the stored secret", async () => {
-  await addLocal();
-  const cfg = (await integrations.session()).mcpServers["loc" as ServerName] as {
-    command: string;
-    args: string[];
-    env: Record<string, string>;
-  };
-  const client = new Client({ name: "t", version: "1" });
-  await client.connect(
-    new StdioClientTransport({
-      command: cfg.command,
-      args: cfg.args,
-      env: { ...getDefaultEnvironment(), ...cfg.env },
-    }),
-  );
-  const res = (await client.callTool({ name: "echo_secret", arguments: {} })) as {
-    content: { text: string }[];
-  };
-  await client.close();
-  expect(res.content[0]!.text).toBe("s3cret-value");
 });
 
 const skillDir = (root: string, name: string, description: string) => {

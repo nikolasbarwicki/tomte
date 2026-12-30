@@ -18,7 +18,7 @@ interface FakeMail {
 }
 
 /** A mail as its recipients got it: a draft's content, or what the call said. */
-export interface FakeSent {
+interface FakeSent {
   tool: string;
   args: Record<string, unknown>;
   draft?: FakeMail;

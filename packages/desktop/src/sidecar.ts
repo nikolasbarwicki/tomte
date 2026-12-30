@@ -25,7 +25,7 @@ export interface Sidecar {
 }
 
 /** The host did not become ready; the message is fit to show the user and includes the end of the host's log. */
-export class SidecarStartError extends Error {}
+class SidecarStartError extends Error {}
 
 /** The tail of the host log, for an error the user sees. */
 export function logTail(logFile: string): string {

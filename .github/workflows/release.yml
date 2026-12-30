@@ -2,7 +2,7 @@ name: Release
 
 # Pushing a v* tag publishes a GitHub Release. Cut one as docs/release/releasing.md describes.
 #
-# verify   the tag is vMAJOR.MINOR.PATCH[-prerelease] and names the host's VERSION (scripts/release.ts tag)
+# verify   `bun run test:release` passes; the tag is vMAJOR.MINOR.PATCH[-prerelease] and names the host's VERSION (scripts/release.ts tag)
 # host     per target, on a native runner: build the host binary, smoke-run it, upload it as `release-host-<target>`
 # publish  merges every `release-*` artifact into one folder, writes release.json and SHA256SUMS over it, signs SHA256SUMS
 #          with the RELEASE_SIGNING_KEY secret, checks the folder, creates the Release
@@ -53,6 +53,9 @@ jobs:
           bun-version-file: .bun-version
 
       - run: bun install --frozen-lockfile
+
+      # The installer refuses a tampered release, and a rollback restores the database: with real programs, so not in `check`.
+      - run: bun run test:release
 
       # Fails the whole release when the tag and VERSION disagree. The tag goes through an env var, never interpolated.
       - id: tag

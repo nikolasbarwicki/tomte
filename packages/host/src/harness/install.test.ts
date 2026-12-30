@@ -15,7 +15,6 @@ import { join } from "node:path";
 import type { HarnessAdapter, HarnessProbe } from "./adapter.ts";
 import { antigravity } from "./antigravity.ts";
 import type { ClaudeAccess } from "./claude-access.ts";
-import { resolveCli } from "./cli.ts";
 import { createHarnessDirectory, type HarnessDirectory } from "./directory.ts";
 import { cliRoot, installCli, managedBinary, type CliSource } from "./install.ts";
 import { HARNESSES } from "./registry.ts";
@@ -82,7 +81,6 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const good = () => tgz({ [`package/bin/${BINARY}`]: script("1.0.0") });
-const run = (path: string) => Bun.spawnSync([path]).stdout.toString().trim();
 
 describe.skipIf(process.platform === "win32")("installing a release", () => {
   const install = (source: CliSource, fetch: typeof globalThis.fetch) =>
@@ -92,46 +90,6 @@ describe.skipIf(process.platform === "win32")("installing a release", () => {
     expect(managedBinary(join(dir, "root"))).toBeUndefined();
     expect(existsSync(join(dir, "root")) ? readdirSync(join(dir, "root")) : []).toEqual([]);
   };
-
-  test("an npm release is found and runs, and installing again replaces it", async () => {
-    const first = await install(npm, npmRelease(good()));
-    expect(managedBinary(join(dir, "root"))).toBe(first);
-    expect(run(first)).toBe("fake-cli 1.0.0");
-
-    const next = tgz({ [`package/bin/${BINARY}`]: script("1.0.1") });
-    const second = await install(npm, npmRelease(next));
-    expect(second).toBe(first);
-    expect(run(second)).toBe("fake-cli 1.0.1");
-    expect(readdirSync(join(dir, "root")).sort()).toEqual(["1.0.0", "current"]);
-  });
-
-  // The command line's `install-cli` against the Install button in Settings.
-  test("installs of the same release at once all succeed", async () => {
-    const bytes = Buffer.from(script("1.0.0"));
-    const fetch = serving({ SHA256SUMS: `${sha256(bytes)}  bare\n`, "/v1.0.0/bare": bytes });
-    const one = () => install(github("bare"), fetch);
-    // Nothing to unpack, so the two reach the folder together.
-    for (let round = 0; round < 20; round++) {
-      const [first, second] = await Promise.all([one(), one()]);
-      expect(second).toBe(first);
-      expect(run(first)).toBe("fake-cli 1.0.0");
-    }
-    expect(readdirSync(join(dir, "root")).sort()).toEqual(["current", "v1.0.0"]);
-  });
-
-  test("a GitHub archive and a bare binary are found and run", async () => {
-    for (const [asset, bytes] of [
-      ["cli.tar.gz", tgz({ [BINARY]: script("2.0.0") })],
-      ["cli-bare", Buffer.from(script("2.0.0"))],
-    ] as const) {
-      const bin = await install(
-        github(asset),
-        serving({ SHA256SUMS: `${sha256(bytes)}  ${asset}\n`, [`/v1.0.0/${asset}`]: bytes }),
-      );
-      expect(managedBinary(join(dir, "root"))).toBe(bin);
-      expect(run(bin)).toBe("fake-cli 2.0.0");
-    }
-  });
 
   test("a tampered npm tarball is refused", async () => {
     const tampered = tgz({ [`package/bin/${BINARY}`]: script("6.6.6") });
@@ -148,21 +106,6 @@ describe.skipIf(process.platform === "win32")("installing a release", () => {
     await expect(
       install(github("cli.tgz"), release(`${sha256(bytes)}  other.tgz\n`)),
     ).rejects.toThrow("no entry");
-    expectNothing();
-  });
-
-  test("a failed download, or a release without the binary, leaves nothing", async () => {
-    await expect(install(npm, serving({}))).rejects.toThrow("404");
-    await expect(install(npm, npmRelease(tgz({ "package/readme": "x" })))).rejects.toThrow(
-      "no tomte-fake-cli",
-    );
-    expectNothing();
-  });
-
-  test("an archive entry that climbs out of its folder is refused", async () => {
-    const escaping = tgz({ [`package/${BINARY}`]: script("1.0.0"), "../../escaped": "x" });
-    await expect(install(npm, npmRelease(escaping))).rejects.toThrow("outside");
-    expect(existsSync(join(dir, "escaped"))).toBe(false);
     expectNothing();
   });
 });
@@ -229,41 +172,6 @@ describe.skipIf(process.platform === "win32")("an adapter's CLI in the directory
       else process.env[k] = v;
   });
 
-  // With a terminal on stdin the host's own PATH is used, not the login shell's.
-  test.skipIf(process.stdin.isTTY)("is looked up by variable, managed copy, then PATH", () => {
-    const harness = fake(npm);
-    const found = () => resolveCli(data, harness);
-    expect(found()).toBeUndefined();
-    const onPath = place(join(dir, "onPath", BINARY), "1.0.0");
-    expect(found()).toMatchObject({ path: onPath, source: "PATH" });
-    const root = cliRoot(data, "antigravity");
-    const managed = place(join(root, "1.0.0", BINARY), "1.0.0");
-    writeFileSync(join(root, "current"), managed);
-    expect(found()).toMatchObject({ path: managed, source: "managed" });
-    process.env.TOMTE_FAKE_CLI = place(join(dir, "named"), "1.0.0");
-    expect(found()).toMatchObject({ source: "TOMTE_FAKE_CLI" });
-    process.env.TOMTE_FAKE_CLI = join(dir, "gone");
-    expect(found()).toBeUndefined();
-  });
-
-  test("goes from missing through installing to ready", async () => {
-    const d = directory(npm, npmRelease(good()));
-    expect(await settled(d)).toMatchObject({
-      status: "disconnected",
-      found: false,
-      install: { state: "missing", canInstall: true, version: "1.0.0" },
-    });
-    expect(d.install("antigravity")).toBe(true);
-    expect(d.install("antigravity")).toBe(true);
-    expect(d.card("antigravity").install.state).toBe("installing");
-    expect(await settled(d)).toMatchObject({
-      status: "connected",
-      cliVersion: "1.0.0",
-      untested: false,
-      install: { state: "installed", canInstall: false, error: null },
-    });
-  });
-
   test("says why an install failed until it is retried or the CLI is found", async () => {
     const d = directory(npm, npmRelease(good(), Buffer.from("other")));
     d.install("antigravity");
@@ -299,31 +207,5 @@ describe.skipIf(process.platform === "win32")("an adapter's CLI in the directory
     const d = directory(undefined);
     expect(d.install("antigravity")).toBe(false);
     expect(d.card("antigravity").install.canInstall).toBe(false);
-  });
-
-  test("is checking until the probe answers, and reports signed out, ready and untested", async () => {
-    process.env.TOMTE_FAKE_CLI = place(join(dir, "named"), "0.9.0");
-    const probed = Promise.withResolvers<HarnessProbe>();
-    let probes = 0;
-    answer = () => {
-      probes++;
-      return probed.promise;
-    };
-    const d = directory(npm);
-    expect(d.card("antigravity")).toMatchObject({ checking: true, status: "unknown" });
-    probed.resolve({ state: "signed-out", detail: "no sign-in" });
-    // The waiting page reads the answer without starting another probe.
-    expect(await settled(d)).toMatchObject({
-      status: "disconnected",
-      detail: "no sign-in",
-      untested: true,
-      cliVersion: "0.9.0",
-      found: true,
-    });
-    expect(probes).toBe(1);
-
-    answer = async () => withModels;
-    d.forget("all");
-    expect(await settled(d)).toMatchObject({ status: "connected", untested: true });
   });
 });

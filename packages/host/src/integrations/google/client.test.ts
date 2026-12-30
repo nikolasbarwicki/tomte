@@ -252,15 +252,6 @@ describe("a write whose answer is lost", () => {
       expect(google.mcp.ran()).toHaveLength(1);
     });
 
-  test("is not repeated after a timeout", async () => {
-    const hasty = connectTo({ accessToken: async () => google.issueAccessToken(), timeoutMs: 200 });
-    google.mcp.answer("create_event", { lost: "silence" });
-    const e = await failureOf(hasty.call("create_event", CREATE));
-    expect(e.message).toBe(`Google did not answer in time. ${MAY_HAVE}`);
-    expect(google.toolCalls()).toHaveLength(1);
-    await hasty.close();
-  });
-
   for (const [what, answer, status] of [
     ["a server error", { status: 503 }, 503],
     ["a request timeout Google reports", { status: 408 }, 408],

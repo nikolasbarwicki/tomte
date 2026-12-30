@@ -24,8 +24,8 @@ async function run(
     ...(opts.timeoutMs === undefined ? {} : { timeout: opts.timeoutMs }),
   });
   const [stdout, stderr, code] = await Promise.all([
-    proc.stdout.text(),
-    proc.stderr.text(),
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
     proc.exited,
   ]);
   return { code, stdout, stderr };
@@ -39,7 +39,7 @@ async function mustRun(argv: readonly string[], opts?: Parameters<typeof run>[1]
 }
 
 /** The service's `systemctl` verbs. */
-export function systemd(service: string, systemctl = "systemctl"): Systemd {
+function systemd(service: string, systemctl = "systemctl"): Systemd {
   const unit = `${service}.service`;
   const ctl = (verb: string) => () => mustRun([systemctl, verb, unit]).then(() => undefined);
   return {
@@ -84,7 +84,7 @@ export function serviceUser(prefix: readonly string[]): ServiceUser {
 const HOST_INFO_VERSION = z.object({ version: z.string() });
 
 /** Where the release comes from (`fetch`, https only through redirects when the URL is https) into `dest`. */
-export async function download(url: string, dest: string): Promise<void> {
+async function download(url: string, dest: string): Promise<void> {
   const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(10 * 60_000) });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   if (url.startsWith("https:") && !res.url.startsWith("https:"))

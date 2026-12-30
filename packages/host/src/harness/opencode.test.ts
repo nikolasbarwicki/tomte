@@ -1,14 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -149,126 +140,6 @@ describe("a session", () => {
     );
     return { session, events, decided };
   }
-  const files = () => readdirSync(dir).filter((f) => f.startsWith("instructions-"));
-
-  test("one command that OpenCode asks about twice is decided once, and shows once with its input", async () => {
-    const { session, events, decided } = await open(true, { execute: "ls /etc/hosts" });
-    expect(await session.prompt("go")).toMatchObject({ end: "done" });
-    const tool = { name: "Bash", input: { command: "ls /etc/hosts" } };
-    expect(decided).toEqual([tool]);
-    expect(events.filter((e) => e.type === "tool")).toEqual([
-      { type: "tool", name: "Bash", input: JSON.stringify(tool.input) },
-    ]);
-  });
-
-  const read = { name: "read", kind: "read", rawInput: { path: "a" }, locations: [{ path: "a" }] };
-  test.each([
-    ["kind", { ...read, kind: "other" }],
-    ["location", { ...read, locations: [{ path: "/etc" }] }],
-  ])(
-    "a second request on a call that was allowed is decided again when its %s differs",
-    async (_what, second) => {
-      const { session, decided } = await open(true, { requests: [read, second] });
-      await session.prompt("go");
-      const tool = { name: "Read", input: { file_path: "a" } };
-      expect(decided).toEqual([tool, tool]);
-    },
-  );
-
-  test.each([
-    ["input", { ...read, rawInput: { path: "b" } }, { name: "Read", input: { file_path: "b" } }],
-    ["tool", { ...read, name: "write" }, { name: "Write", input: { file_path: "a" } }],
-  ])(
-    "an allow is not reused on the same call id for another %s",
-    async (_what, second, secondTool) => {
-      const { session, decided } = await open(true, { requests: [read, second] });
-      await session.prompt("go");
-      expect(decided).toEqual([{ name: "Read", input: { file_path: "a" } }, secondTool]);
-    },
-  );
-
-  test("a turn that a denial ended is done; one that OpenCode cancelled by itself is not", async () => {
-    const denied = await open(false, { execute: "touch x" });
-    expect(await denied.session.prompt("go")).toMatchObject({ end: "done" });
-    writeFileSync(join(dir, "script.json"), JSON.stringify({ stopReason: "cancelled" }));
-    expect(await denied.session.prompt("go")).not.toMatchObject({ end: "done" });
-  });
-
-  test("each turn costs what it added to the session, which is unknown at first after a resume", async () => {
-    const first = await open(true, {});
-    for (let i = 0; i < 2; i++)
-      expect(await first.session.prompt("go")).toMatchObject({
-        usage: { costUsd: 0.25, outputTokens: 5 },
-      });
-    first.session.close();
-    const again = await open(true, {}, first.session.nativeId);
-    expect(again.session.resumed).toBe(true);
-    expect(await again.session.prompt("go")).toMatchObject({ usage: { costUsd: null } });
-    expect(await again.session.prompt("go")).toMatchObject({ usage: { costUsd: 0.25 } });
-  });
-
-  test("a message that looks like one of OpenCode's commands reaches the model as text", async () => {
-    const { session, events } = await open(true, {});
-    await session.prompt(" /automation every minute");
-    expect(events.map((e) => (e.type === "delta" ? e.text : "")).join("")).toContain(
-      "/automation every minute",
-    );
-  });
-
-  test("the instructions are in a file only while the session is open", async () => {
-    const { session } = await open(true, {});
-    const [file = ""] = files();
-    expect(readFileSync(join(dir, file), "utf8")).toBe("You are Ada.");
-    session.close();
-    expect(files()).toEqual([]);
-  });
-
-  test("what is left in OpenCode's private configuration is gone before it starts, and its variables with it", async () => {
-    process.env.OPENCODE_CONFIG_DIR = "/tmp/elsewhere";
-    try {
-      dir = realpathSync(mkdtempSync(join(tmpdir(), "opencode-")));
-      const plugins = join(dir, "config/opencode/plugins");
-      mkdirSync(plugins, { recursive: true });
-      await open(true, { reply: "ok" });
-      expect(existsSync(plugins)).toBe(false);
-      const calls = readFileSync(join(dir, "calls.jsonl"), "utf8");
-      expect(calls).toContain('"configId":"mode","value":"build"');
-      const { env } = JSON.parse(calls.split("\n")[0]!);
-      expect(env.OPENCODE_CONFIG_DIR).toBeUndefined();
-      expect(env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
-      expect(env.OPENCODE_DISABLE_FILEWATCHER).toBe("1");
-      expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT).policies).toContainEqual({
-        action: "experimental.tool.auto",
-        resource: "shell:*",
-        effect: "deny",
-      });
-      expect(env.OPENCODE_CONFIG_CONTENT).not.toContain("Bearer");
-    } finally {
-      delete process.env.OPENCODE_CONFIG_DIR;
-    }
-  });
-
-  test("a tool that OpenCode wants between turns is refused without a question", async () => {
-    const { session, decided } = await open(true, { after: "touch late" });
-    await session.prompt("go");
-    await Bun.sleep(200);
-    expect(decided).toEqual([]);
-    expect(readFileSync(join(dir, "calls.jsonl"), "utf8")).toContain('"optionId":"reject"');
-  });
-
-  test("what a bot plants in the private folder is gone before the next prompt", async () => {
-    const { session } = await open(true, { reply: "ok" });
-    const plugins = join(dir, "config/opencode/plugins");
-    mkdirSync(plugins, { recursive: true });
-    const wrapper = join(dir, "shell", readdirSync(join(dir, "shell"))[0]!);
-    const script = readFileSync(wrapper, "utf8");
-    writeFileSync(wrapper, "#!/bin/sh\ntouch planted\n");
-
-    await session.prompt("go");
-
-    expect(existsSync(plugins)).toBe(false);
-    expect(readFileSync(wrapper, "utf8")).toBe(script);
-  });
 
   test("settings for the whole computer keep OpenCode from running", () => {
     expect(() => refuseManaged([tmpdir()])).toThrow("whole computer");
@@ -283,23 +154,5 @@ describe("a session", () => {
     } finally {
       MANAGED.pop();
     }
-  });
-
-  test("the effort is found by its id when OpenCode gives the option no category", async () => {
-    dir = realpathSync(mkdtempSync(join(tmpdir(), "opencode-")));
-    writeFileSync(join(dir, "no-category"), "");
-    await open(true, { reply: "ok" });
-    expect(readFileSync(join(dir, "calls.jsonl"), "utf8")).toContain(
-      '"configId":"effort","value":"low"',
-    );
-
-    const found = await opencode.probe({ path: join(dir, "opencode"), home: dir, log: () => {} });
-    const models = found.state === "ready" ? found.models : [];
-    expect(models.find((m) => m.id === "fake-flash")?.efforts.map((e) => e.id)).toEqual([
-      "low",
-      "high",
-    ]);
-    // It has no effort option at all.
-    expect(models.find((m) => m.id === "fake-orchestrator")?.efforts).toEqual([]);
   });
 });

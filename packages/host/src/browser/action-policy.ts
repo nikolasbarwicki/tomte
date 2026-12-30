@@ -50,7 +50,7 @@ const DENIED_ACTIONS = [
   "storage_clear",
 ] as const;
 
-export const ACTION_POLICY = { default: "deny", allow: ALLOWED_ACTIONS, deny: DENIED_ACTIONS };
+const ACTION_POLICY = { default: "deny", allow: ALLOWED_ACTIONS, deny: DENIED_ACTIONS };
 
 /** Writes the policy where the engine can read it; the caller owns the returned directory. */
 export function writeActionPolicy(): { dir: string; file: string } {

@@ -11,8 +11,8 @@
         "src/main.ts",
         "src/host.ts",
         "src/server.ts",
-        // Spawned as subprocesses by tests via path strings (fake Claude, MCP stdio server, lock holder, fake agent-browser).
-        "src/testing/*.ts",
+        // Run as programs by their path.
+        "src/testing/fake-{acp,agent-browser,claude,codex,pi}.ts",
       ],
       "project": ["src/**/*.ts"],
     },

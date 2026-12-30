@@ -12,8 +12,8 @@
 // while the front still answers, and the worker going on once it is allowed; the rate-limit indicator beside the context meter.
 // Exits non-zero on the first failed check.
 import { currentSession, getBot } from "../packages/host/src/bots/index.ts";
-import { calls, taskDoes } from "../packages/host/src/testing/background-tasks.ts";
 import { writeSession, type SessionLine } from "../packages/host/src/testing/session-file.ts";
+import { calls, taskDoes } from "./background-tasks.ts";
 import { recordRequests, startSmoke } from "./smoke-kit.ts";
 
 const smoke = await startSmoke("loop-ui", { env: { TOMTE_ASK_APPROVAL: "1" } });

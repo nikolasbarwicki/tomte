@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,20 +9,13 @@ import {
   InvalidUpdateConf,
   parseUpdateConf,
 } from "../platform/update-conf.ts";
-import { download, serviceUser, systemd, systemDeps } from "./system.ts";
+import { serviceUser, systemDeps } from "./system.ts";
 
 let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "update-system-"));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-const script = (name: string, body: string) => {
-  const path = join(dir, name);
-  writeFileSync(path, `#!/bin/sh\n${body}\n`);
-  chmodSync(path, 0o755);
-  return path;
-};
 
 const CONF = [
   "# written by install.sh",
@@ -80,78 +73,14 @@ describe("hostInfoUrl", () => {
   });
 });
 
-describe("systemd", () => {
-  test("runs each verb on the unit and reads is-active from the exit code", async () => {
-    const log = join(dir, "calls");
-    const ctl = script(
-      "systemctl",
-      `echo "$@" >> ${log}\nif [ "$1" = is-active ]; then [ -e ${join(dir, "active")} ]; fi`,
-    );
-    const s = systemd("tomte", ctl);
-    await s.stop();
-    await s.start();
-    await s.restart();
-    expect(await s.isActive()).toBe(false);
-    writeFileSync(join(dir, "active"), "");
-    expect(await s.isActive()).toBe(true);
-    expect(readFileSync(log, "utf8")).toBe(
-      "stop tomte.service\nstart tomte.service\nrestart tomte.service\nis-active --quiet tomte.service\nis-active --quiet tomte.service\n",
-    );
-  });
-
-  test("a failing verb throws with systemctl's own message", async () => {
-    const s = systemd("tomte", script("systemctl", "echo 'Unit not found' >&2; exit 5"));
-    await expect(s.restart()).rejects.toThrow("failed (exit 5): Unit not found");
-  });
-});
-
 describe("the service user's files", () => {
   const user = serviceUser([]);
-
-  test("writeFile replaces the file whole", async () => {
-    const path = join(dir, "result.json");
-    await user.writeFile(path, '{"a":1}');
-    await user.writeFile(path, '{"b":2}');
-    expect(readFileSync(path, "utf8")).toBe('{"b":2}');
-    expect(existsSync(`${path}.tmp`)).toBe(false);
-  });
-
-  test("restoreDatabase replaces the database and removes the write-ahead files", async () => {
-    const db = join(dir, "tomte.db");
-    writeFileSync(db, "new");
-    writeFileSync(`${db}-wal`, "wal");
-    writeFileSync(join(dir, "snap.db"), "old");
-    await user.restoreDatabase(join(dir, "snap.db"), [db, `${db}-wal`, `${db}-shm`]);
-    expect(readFileSync(db, "utf8")).toBe("old");
-    expect(existsSync(`${db}-wal`)).toBe(false);
-    expect(existsSync(`${db}.restore`)).toBe(false);
-  });
 
   test("a missing snapshot leaves the database alone", async () => {
     const db = join(dir, "tomte.db");
     writeFileSync(db, "new");
     await expect(user.restoreDatabase(join(dir, "none.db"), [db])).rejects.toThrow();
     expect(readFileSync(db, "utf8")).toBe("new");
-  });
-});
-
-describe("download", () => {
-  test("writes the body to the file and throws the status on a failure", async () => {
-    const server = Bun.serve({
-      port: 0,
-      fetch: (req) =>
-        new URL(req.url).pathname === "/file"
-          ? new Response("bytes")
-          : new Response("no", { status: 404 }),
-    });
-    try {
-      const dest = join(dir, "got");
-      await download(`${server.url.href}file`, dest);
-      expect(readFileSync(dest, "utf8")).toBe("bytes");
-      await expect(download(`${server.url.href}other`, dest)).rejects.toThrow("404");
-    } finally {
-      await server.stop(true);
-    }
   });
 });
 
@@ -162,14 +91,6 @@ describe("systemDeps", () => {
     expect(systemDeps(conf(), "linux-arm64").asset).toBe("tomte-host-linux-arm64");
     expect(systemDeps(conf(), "linux-x64").asset).toBe("tomte-host-linux-x64");
     expect(() => systemDeps(conf(), "darwin-arm64")).toThrow("no release binary for darwin-arm64");
-  });
-
-  test("versionOf parses what `version` prints and rejects anything else", async () => {
-    const deps = systemDeps(conf(), "linux-x64");
-    const good = script("good", `echo '{"version":"1.2.3","schemaVersion":9}'`);
-    expect(await deps.versionOf(good)).toEqual({ version: "1.2.3", schemaVersion: 9 });
-    await expect(deps.versionOf(script("bad", "echo nope"))).rejects.toThrow();
-    await expect(deps.versionOf(script("fails", "exit 3"))).rejects.toThrow("exit 3");
   });
 
   test("hostVersion reads the version host-info reports on the configured address", async () => {

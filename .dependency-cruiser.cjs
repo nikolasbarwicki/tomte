@@ -41,8 +41,8 @@ module.exports = {
           "\\.d\\.ts$",
           // Tests are run by the test runner, never imported.
           "\\.test\\.tsx?$",
-          // A bun --preload script for subprocess tests, loaded by path.
-          `${HOST}testing/pretend-linux\\.ts$`,
+          // Preloaded by bunfig.toml.
+          `${HOST}testing/hermetic\\.ts$`,
           // The desktop app's main process: bundled by scripts/build-desktop.ts and run by Electron, never imported.
           `${DESKTOP}src/main\\.ts$`,
           // The notify sender's entry: run as the `tomte-notify` bin, never imported.

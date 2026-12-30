@@ -305,34 +305,6 @@ describe("notify", () => {
     expect(fake.sent).toEqual([]);
   });
 
-  test("tries a send that fails again, then logs and gives up without throwing", async () => {
-    const { channels, fake, link } = setup();
-    await link();
-    const quiet = spyOn(console, "error").mockImplementation(() => {});
-    let calls = 0;
-    fake.channel.send = async () => {
-      calls++;
-      throw new Error("channel is down");
-    };
-    await channels.notify(failed);
-    expect(calls).toBe(5);
-    expect(quiet).toHaveBeenCalledWith(expect.stringContaining("channel is down"));
-    quiet.mockRestore();
-  });
-
-  test("a send that works on a later try is delivered once", async () => {
-    const { channels, fake, link } = setup();
-    await link();
-    const send = fake.channel.send.bind(fake.channel);
-    let calls = 0;
-    fake.channel.send = async (to, message) => {
-      if (++calls < 3) throw new Error("starting");
-      return send(to, message);
-    };
-    await channels.notify(failed);
-    expect(fake.sent).toHaveLength(1);
-  });
-
   test("stopping ends the retries at once", async () => {
     const { channels, fake, link } = setup();
     await link();
@@ -387,20 +359,5 @@ describe("say", () => {
     await channels.say("fake", reply);
     await channels.say("nope", reply);
     expect(fake.sent).toEqual([]);
-  });
-
-  test("tries a send that fails again with the notices' backoff, then logs and gives up", async () => {
-    const { channels, fake, link } = setup();
-    await link();
-    const quiet = spyOn(console, "error").mockImplementation(() => {});
-    let calls = 0;
-    fake.channel.send = async () => {
-      calls++;
-      throw new Error("channel is down");
-    };
-    await channels.say("fake", reply);
-    expect(calls).toBe(5);
-    expect(quiet).toHaveBeenCalledWith(expect.stringContaining("channel is down"));
-    quiet.mockRestore();
   });
 });

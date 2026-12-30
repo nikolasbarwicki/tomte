@@ -73,7 +73,7 @@ export function readLocalInputs(env: Env): LocalInputs {
  * What stops a run on the inputs alone: names, not values. The password comes from exactly one of its two variables, and
  * notarization from exactly one backend: the `asc` profile, or the API key file, key id and issuer together.
  */
-export function inputProblems(inputs: LocalInputs): string[] {
+function inputProblems(inputs: LocalInputs): string[] {
   const apiKey = [
     [LOCAL_ENV.apiKeyFile, inputs.apiKeyFile],
     [LOCAL_ENV.apiKeyId, inputs.apiKeyId],

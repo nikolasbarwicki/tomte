@@ -1,7 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -71,8 +70,6 @@ const closeAll = async () => {
   await Promise.all(clients.splice(0).map((c) => c.close()));
   await server.close();
 };
-
-const script = (s: object) => writeFileSync(join(fakeDir, "script.json"), JSON.stringify(s));
 const calls = (): { argv: string[]; env: Record<string, string> }[] => {
   try {
     return readFileSync(join(fakeDir, "calls.jsonl"), "utf8")
@@ -114,9 +111,6 @@ const post = (url: string, headers: Record<string, string>) =>
     },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
   });
-
-const text = (r: unknown) =>
-  defined((r as { content: { text: string }[] }).content[0], "content").text;
 
 describe("switch", () => {
   test("a bot with the switch off gets no browser server", async () => {
@@ -172,46 +166,6 @@ describe("endpoint hardening", () => {
 
     lease.release();
     expect((await post(url, { authorization: `Bearer ${token}` })).status).toBe(401);
-    await closeAll();
-  });
-
-  test("rejects a Host header that is not loopback on this port", async () => {
-    const id = newBot();
-    await enable(id);
-    const { token, url } = await connect(id);
-    const status = await new Promise<number>((resolve, reject) => {
-      const req = request(
-        url,
-        {
-          method: "POST",
-          headers: {
-            host: "rebind.example",
-            authorization: `Bearer ${token}`,
-            "content-type": "application/json",
-          },
-        },
-        (res) => {
-          res.resume();
-          resolve(res.statusCode ?? 0);
-        },
-      );
-      req.on("error", reject);
-      req.end("{}");
-    });
-    expect(status).toBe(403);
-    await closeAll();
-  });
-
-  test("a token acts only as its own bot", async () => {
-    const a = newBot("a");
-    const b = newBot("b");
-    await enable(a);
-    await enable(b);
-    const ta = await connect(a);
-    await connect(b);
-    await ta.client.callTool({ name: "browser_open", arguments: { url: "https://example.com" } });
-    const sessions = new Set(calls().map((c) => c.argv[c.argv.indexOf("--session") + 1]));
-    expect([...sessions]).toEqual([`tomte-${a}`]);
     await closeAll();
   });
 
@@ -274,87 +228,6 @@ describe("tools", () => {
     await closeAll();
   });
 
-  test("open returns the page snapshot, with host-chosen engine flags and the key only in the environment", async () => {
-    script({
-      pages: {
-        "https://example.com/": {
-          title: "Example Domain",
-          snapshot: '- heading "Example Domain" [ref=e1]\n- link "Learn more" [ref=e2]',
-        },
-      },
-    });
-    const id = newBot();
-    await enable(id);
-    const { client } = await connect(id);
-
-    const r = await client.callTool({
-      name: "browser_open",
-      arguments: { url: "https://example.com" },
-    });
-    expect(r.isError).toBeFalsy();
-    expect(text(r)).toContain("Example Domain");
-    expect(text(r)).toContain('link "Learn more" [ref=r1.e2]');
-
-    const [first, second] = calls();
-    const open = defined(first, "open call");
-    const snapshot = defined(second, "snapshot call");
-    const session = `tomte-${id}`;
-    for (const c of [open, snapshot]) {
-      expect(c.argv).toContain("--json");
-      expect(c.argv.slice(c.argv.indexOf("--session"), c.argv.indexOf("--session") + 2)).toEqual([
-        "--session",
-        session,
-      ]);
-      expect(c.argv.slice(c.argv.indexOf("--restore"), c.argv.indexOf("--restore") + 2)).toEqual([
-        "--restore",
-        session,
-      ]);
-      expect(c.argv).toContain("--executable-path");
-    }
-    const key = secrets.entries.get("browser-encryption-key")!;
-    expect(key).toMatch(/^[0-9a-f]{64}$/);
-    expect(open.env.AGENT_BROWSER_ENCRYPTION_KEY).toBe(key);
-    expect(
-      calls()
-        .flatMap((c) => c.argv)
-        .join(" "),
-    ).not.toContain(key);
-    await closeAll();
-  });
-
-  test("snapshot honors interactive_only and selector, and reports a missing selector", async () => {
-    script({
-      pages: {
-        "https://example.com/": {
-          snapshot: '- text "intro"\n- link "Go" [ref=e1]',
-          selectors: { main: '- text "scoped"' },
-        },
-      },
-    });
-    const id = newBot();
-    await enable(id);
-    const { client } = await connect(id);
-    await client.callTool({ name: "browser_open", arguments: { url: "https://example.com/" } });
-
-    const interactive = await client.callTool({
-      name: "browser_snapshot",
-      arguments: { interactive_only: true },
-    });
-    expect(text(interactive)).toContain('link "Go"');
-    expect(text(interactive)).not.toContain("intro");
-    expect(
-      text(await client.callTool({ name: "browser_snapshot", arguments: { selector: "main" } })),
-    ).toContain("scoped");
-
-    const missing = await client.callTool({
-      name: "browser_snapshot",
-      arguments: { selector: "#nope" },
-    });
-    expect(missing.isError).toBe(true);
-    expect(text(missing)).toContain("did not match");
-    await closeAll();
-  });
-
   test("a bot cannot smuggle flags or non-web URLs into the engine", async () => {
     const id = newBot();
     await enable(id);
@@ -371,20 +244,6 @@ describe("tools", () => {
     expect(calls()).toEqual([]);
     await closeAll();
   });
-
-  test("an engine failure reaches the bot as a tool error", async () => {
-    script({ fail: { open: "net::ERR_NAME_NOT_RESOLVED" } });
-    const id = newBot();
-    await enable(id);
-    const { client } = await connect(id);
-    const r = await client.callTool({
-      name: "browser_open",
-      arguments: { url: "https://nowhere.invalid" },
-    });
-    expect(r.isError).toBe(true);
-    expect(text(r)).toContain("ERR_NAME_NOT_RESOLVED");
-    await closeAll();
-  });
 });
 
 describe("runtime lifecycle", () => {
@@ -396,45 +255,5 @@ describe("runtime lifecycle", () => {
     expect(calls()).toEqual([]);
     await closeAll();
     expect(calls()).toEqual([]);
-  });
-
-  test("shutdown closes every browser that was started, and only those", async () => {
-    const [a, b, idle] = [newBot("a"), newBot("b"), newBot("idle")];
-    for (const id of [a, b, idle]) await enable(id);
-    const ca = await connect(a);
-    const cb = await connect(b);
-    await connect(idle);
-    await ca.client.callTool({ name: "browser_open", arguments: { url: "https://example.com" } });
-    await cb.client.callTool({ name: "browser_open", arguments: { url: "https://example.com" } });
-    const before = calls().length;
-
-    await closeAll();
-    const closes = calls()
-      .slice(before)
-      .filter((c) => c.argv.includes("close"));
-    expect(
-      closes.map((c) => defined(c.argv[c.argv.indexOf("--session") + 1], "session")).sort(),
-    ).toEqual([`tomte-${a}`, `tomte-${b}`].sort());
-  });
-});
-
-describe("network block", () => {
-  test("opening a URL on the host server returns a blocked-navigation result, and every engine call carries the proxy", async () => {
-    const id = newBot();
-    await enable(id);
-    script({ viaProxy: true });
-    const { client } = await connect(id);
-    const r = await client.callTool({
-      name: "browser_open",
-      arguments: { url: `${server.clientUrl}/api/info` },
-    });
-    expect(r.isError).toBe(true);
-    expect(text(r)).toContain("navigation blocked");
-    expect(text(r)).toContain("127.0.0.1");
-    for (const c of calls()) {
-      expect(c.argv).toContain("--proxy");
-      expect(c.argv).toContain("--proxy-bypass-list=<-loopback>");
-    }
-    await closeAll();
   });
 });

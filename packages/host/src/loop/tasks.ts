@@ -48,7 +48,7 @@ export function taskEvent(
 }
 
 /** What the work state knows about a running task beyond the task row. */
-export interface TaskDetail {
+interface TaskDetail {
   line?: string | undefined;
   findings?: readonly string[] | undefined;
   steers?: number | undefined;
@@ -59,7 +59,7 @@ export interface TaskDetail {
  * running or interrupted (a restart cut it off; an instruction can still continue it), a queued one waits, and an ended one is final;
  * `ended` is oldest end first. `detail` adds the status line and findings of the tasks that hold a slot.
  */
-export function foldTasks(
+function foldTasks(
   tasks: readonly LoopTask[],
   detail: (t: LoopTask) => TaskDetail = () => ({}),
 ): TaskView {
@@ -99,7 +99,7 @@ export interface TaskRequest {
 export type TaskAnswer = { ok: true; text: string } | { ok: false; error: string };
 
 /** What a task's session is opened with. */
-export interface TaskSession {
+interface TaskSession {
   model: string;
   effort: string;
   agentType: string | undefined;

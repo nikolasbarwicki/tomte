@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
-import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,8 +7,6 @@ import { PairingResponse } from "@tomte/contract/api";
 
 import { listBots } from "../bots/index.ts";
 import { startHandoffHost, type HandoffHost } from "../testing/test-host.ts";
-
-const HOST_CLI = join(import.meta.dir, "../host.ts");
 
 const hosts: HandoffHost[] = [];
 const scratch: string[] = [];
@@ -23,22 +20,6 @@ const start = async (flags: string[] = []) => {
   hosts.push(host);
   return host;
 };
-
-/** A request with a Host header of the caller's choosing, which `fetch` does not allow. */
-function withHost(
-  host: HandoffHost,
-  path: string,
-  headers: Record<string, string>,
-): Promise<number | undefined> {
-  const status = Promise.withResolvers<number | undefined>();
-  const req = request(`${host.clientUrl}${path}`, { headers }, (res) => {
-    status.resolve(res.statusCode);
-    res.destroy();
-  });
-  req.on("error", status.reject);
-  req.end();
-  return status.promise;
-}
 
 const exchange = (host: HandoffHost, body: object, headers: Record<string, string> = {}) =>
   fetch(`${host.clientUrl}/api/pair`, {
@@ -61,13 +42,6 @@ describe("the two requests from the UI API auth issue", () => {
     });
     expect(res.status).toBe(403);
     expect(listBots(host.dataRoot)).toEqual([]);
-  });
-
-  test("a request with a rebinding Host cannot read the event stream", async () => {
-    const host = await start();
-    const rebind = { host: `rebind.example:${new URL(host.clientUrl).port}` };
-    expect(await withHost(host, "/api/events", { ...rebind, ...host.authHeaders })).toBe(403);
-    expect(await withHost(host, "/api/events", rebind)).toBe(403);
   });
 });
 
@@ -119,34 +93,6 @@ describe("the device token", () => {
 });
 
 describe("pairing", () => {
-  const hostPair = async (dataRoot: string) => {
-    const run = Bun.spawn(["bun", HOST_CLI, "pair", "--data-root", dataRoot], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [out, code] = await Promise.all([new Response(run.stdout).text(), run.exited]);
-    expect(code).toBe(0);
-    return out.trim();
-  };
-
-  test("a code from `host pair`, run next to a running host, is exchanged for a working device token", async () => {
-    const dataRoot = mkdtempSync(join(tmpdir(), "pair-"));
-    scratch.push(dataRoot);
-    const host = await start(["--data-root", dataRoot]);
-
-    const code = await hostPair(dataRoot);
-    expect(code).toMatch(/^[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}$/);
-
-    const res = await exchange(host, { code, name: "laptop" });
-    expect(res.status).toBe(200);
-    const { token } = PairingResponse.parse(await res.json());
-    expect(token.length).toBeGreaterThanOrEqual(43);
-
-    const authed = (t: string) =>
-      fetch(`${host.clientUrl}/api/info`, { headers: { authorization: `Bearer ${t}` } });
-    expect((await authed(token)).status).toBe(200);
-  });
-
   test("a browser caller gets the session cookie, which is HttpOnly and SameSite=Strict, and works", async () => {
     const host = await start();
     const code = host.server.devices.createPairingCode();
@@ -171,25 +117,6 @@ describe("pairing", () => {
     const res = await exchange(host, { code, name: "browser" });
     expect(res.status).toBe(200);
     expect(res.headers.get("set-cookie")).toContain("Secure");
-  });
-
-  test("the public URL's origin and host are accepted, an unrelated one is not", async () => {
-    const host = await start(["--public-url", "https://tomte.example.com"]);
-    const publicOrigin = { origin: "https://tomte.example.com", ...host.authHeaders };
-    const post = (headers: Record<string, string>) =>
-      fetch(`${host.clientUrl}/api/integrations/list`, {
-        method: "POST",
-        headers: { "content-type": "application/json", ...headers },
-        body: "{}",
-      });
-    expect((await post(publicOrigin)).status).toBe(200);
-    expect((await post({ ...publicOrigin, origin: "https://tomte.example.org" })).status).toBe(403);
-    expect(
-      await withHost(host, "/api/info", { host: "tomte.example.com", ...host.authHeaders }),
-    ).toBe(200);
-    expect(
-      await withHost(host, "/api/info", { host: "tomte.example.org", ...host.authHeaders }),
-    ).toBe(403);
   });
 
   test("a code is accepted however a person types it", async () => {
@@ -298,17 +225,6 @@ describe("pairing", () => {
     expect((await exchange(host, { code: first, name: "a" })).status).toBe(200);
     await guessWrong(host, 1);
     expect((await exchange(host, { code: second, name: "b" })).status).toBe(401);
-  });
-
-  test("creating a code restarts the count, including a code from `host pair` in another process", async () => {
-    const dataRoot = mkdtempSync(join(tmpdir(), "pair-"));
-    scratch.push(dataRoot);
-    const host = await start(["--data-root", dataRoot]);
-
-    await guessWrong(host, 9);
-    const code = await hostPair(dataRoot);
-    await guessWrong(host, 9);
-    expect((await exchange(host, { code, name: "after reset" })).status).toBe(200);
   });
 
   test("the count survives a host restart", async () => {

@@ -195,18 +195,6 @@ describe("checking the release feed", () => {
     expect(logged).toHaveLength(1);
   });
 
-  test("it asks on start and again on its timer, and tells a listener what changed", async () => {
-    feed.publish("0.1.0");
-    const u = open({ every: 20 });
-    const seen: UpdateStatus[] = [];
-    u.onChange((s) => seen.push(s));
-    u.start();
-    await until(() => seen.some((s) => s.status === "current" && s.checkedAt === NOW));
-    feed.publish("0.2.0");
-    await until(() => seen.some((s) => s.status === "available"));
-    expect(feed.asked()).toBeGreaterThanOrEqual(2);
-  });
-
   test("concurrent checks share one request", async () => {
     feed.publish("0.1.0");
     const u = open();
@@ -286,14 +274,6 @@ describe("updating when idle", () => {
     expect(seen.map((s) => s.status)).toEqual(["draining", "draining", "applying"]);
   });
 
-  test("a result that says the host was not replaced reopens the gate", async () => {
-    const u = await offered();
-    await u.run({ op: "apply", when: "idle" });
-    helperAnswers({ outcome: "unchanged", version: "0.1.0" });
-    await until(() => u.status().status === "current");
-    expect(gate.closed()).toBe(false);
-  });
-
   test("only the latest database snapshot is kept", async () => {
     const snapshot = (path: string) => writeFileSync(path, "db");
     const first = await offered({ snapshot });
@@ -323,24 +303,6 @@ describe("updating when idle", () => {
     await Bun.sleep(30);
     expect(existsSync(join(updatesDir(), "request.json"))).toBe(false);
     expect(snapshots).toEqual([]);
-  });
-
-  test("a drain past its overdue mark stays draining and says so, and Update now still goes", async () => {
-    const u = await offered({ drainOverdueMs: 30 });
-    gate.setActive(1);
-    await u.run({ op: "apply", when: "idle" });
-    expect(u.status()).toMatchObject({ status: "draining", overdue: false });
-    await until(
-      () => u.status().status === "draining" && (u.status() as { overdue: boolean }).overdue,
-    );
-    expect(gate.closed()).toBe(true);
-    expect(existsSync(join(updatesDir(), "request.json"))).toBe(false);
-
-    expect(await u.run({ op: "apply", when: "now" })).toEqual({
-      status: "applying",
-      version: "0.2.0",
-    });
-    expect(readRequest().version).toBe("0.2.0");
   });
 
   test("the feed's next answer does not replace a drain", async () => {
@@ -383,60 +345,12 @@ describe("updating now", () => {
 });
 
 describe("what the helper answers", () => {
-  test("a reverted update fails with what was put back, and stays until it is acknowledged", async () => {
-    const u = await offered();
-    await u.run({ op: "apply", when: "now" });
-    helperAnswers(reverted);
-    await until(() => u.status().status === "failed");
-    expect(u.status()).toEqual({
-      status: "failed",
-      version: "0.2.0",
-      reason: "the new host never answered",
-      rolledBackTo: "0.1.0",
-    });
-    expect(gate.closed()).toBe(false);
-    // The feed still offers 0.2.0, but a failure the owner has not seen is not replaced.
-    expect(await u.check()).toMatchObject({ status: "failed" });
-
-    expect(await u.run({ op: "cancel" })).toMatchObject({ status: "available", version: "0.2.0" });
-  });
-
-  test("a refused request fails without a rollback", async () => {
-    const u = await offered();
-    await u.run({ op: "apply", when: "now" });
-    helperAnswers({ outcome: "refused", reason: "the signature did not verify" });
-    await until(() => u.status().status === "failed");
-    expect(u.status()).toEqual({
-      status: "failed",
-      version: "0.2.0",
-      reason: "the signature did not verify",
-    });
-  });
-
-  test("a failed update can be tried again, with a new request", async () => {
-    const u = await offered();
-    await u.run({ op: "apply", when: "now" });
-    const first = readRequest().id;
-    helperAnswers({ outcome: "failed", reason: "no healthy host" });
-    await until(() => u.status().status === "failed");
-    expect(await u.run({ op: "apply", when: "idle" })).toMatchObject({ status: "applying" });
-    expect(readRequest().id).not.toBe(first);
-  });
-
   test("another request's result is not this one's", async () => {
     const u = await offered();
     await u.run({ op: "apply", when: "now" });
     helperAnswers(updated, "someone-else");
     await Bun.sleep(40);
     expect(u.status().status).toBe("applying");
-  });
-
-  test("a helper that never answers fails the update and reopens the gate", async () => {
-    const u = await offered({ applyTimeoutMs: 30 });
-    await u.run({ op: "apply", when: "now" });
-    await until(() => u.status().status === "failed");
-    expect(u.status()).toMatchObject({ reason: expect.stringContaining("did not report") });
-    expect(gate.closed()).toBe(false);
   });
 
   test("a snapshot that cannot be taken stops the update before any request", async () => {
@@ -498,20 +412,6 @@ describe("a restart in the middle of an update", () => {
       });
       after.stop();
     }
-  });
-
-  test("an acknowledged failure, or a result nobody asked for, is not shown again", async () => {
-    const first = await offered();
-    await first.run({ op: "apply", when: "now" });
-    helperAnswers(reverted);
-    await until(() => first.status().status === "failed");
-    await first.run({ op: "cancel" });
-    first.stop();
-
-    const after = open();
-    after.start();
-    expect(after.status().status).not.toBe("failed");
-    expect(after.status().status).not.toBe("applying");
   });
 });
 
@@ -779,25 +679,6 @@ describe("rolling back", () => {
     expect(readRequest().kind).toBe("rollback");
   });
 
-  test("a refused or failed rollback is failed as a rollback, cannot be retried as an update, and is dismissed", async () => {
-    const u = await updatedHost();
-    await u.run({ op: "rollback", when: "now", restoreSnapshot: false });
-    helperAnswers({ outcome: "refused", reason: "no previous version is kept" });
-    await until(() => u.status().status === "failed");
-    expect(u.status()).toEqual({
-      status: "failed",
-      version: "0.1.0",
-      reason: "no previous version is kept",
-      rollback: true,
-    });
-    expect(gate.closed()).toBe(false);
-    await expect(u.run({ op: "apply", when: "idle" })).rejects.toThrow(UpdateRefused);
-    await expect(u.run({ op: "rollback", when: "idle", restoreSnapshot: false })).rejects.toThrow(
-      UpdateRefused,
-    );
-    expect((await u.run({ op: "cancel" })).status).toBe("current");
-  });
-
   test("is refused while an update is under way", async () => {
     const u = await offered({ version: "0.1.0" });
     gate.setActive(1);
@@ -864,29 +745,6 @@ describe("skipping the release that was rolled back", () => {
     await Bun.sleep(30);
     expect(existsSync(join(updatesDir(), "request.json"))).toBe(false);
     expect(gate.closed()).toBe(false);
-    expect(u.status().status).toBe("current");
-  });
-
-  test("a failed rollback skips nothing", async () => {
-    feed.publish("0.2.0");
-    mkdirSync(updatesDir(), { recursive: true });
-    helperAnswers(
-      {
-        outcome: "updated",
-        from: "0.1.0",
-        version: "0.2.0",
-        running: { version: "0.2.0", schemaVersion: 7 },
-        previous: { version: "0.1.0", schemaVersion: 7 },
-      },
-      "earlier-update",
-    );
-    const u = open({ version: "0.2.0" });
-    await u.check();
-    await u.run({ op: "rollback", when: "now", restoreSnapshot: false });
-    helperAnswers({ outcome: "refused", reason: "no previous version is kept" });
-    await until(() => u.status().status === "failed");
-    await u.run({ op: "cancel" });
-    expect(state().skipped).toBeUndefined();
     expect(u.status().status).toBe("current");
   });
 

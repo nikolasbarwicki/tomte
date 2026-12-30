@@ -43,7 +43,7 @@ The owner's public key is pinned in `deploy/install.sh` (steps 1 and 3 below, do
 
 `install.sh` has one verified-download routine, `download_verified_release <release url> <dest dir> <asset>...`. It downloads `SHA256SUMS` and `SHA256SUMS.sig`, verifies the signature against `RELEASE_PUBLIC_KEY` (`openssl pkeyutl -verify -rawin`, so OpenSSL 3 or newer), then downloads `release.json` and each asset and checks every one against the signed sums. It sets `$release_version` from `release.json` and dies on any mismatch, leaving the caller with nothing it may trust. `install.sh --version X` also refuses when `release.json` names another version. The routine is the only place `install.sh` obtains release bytes.
 
-`source install.sh` defines the routine and runs nothing else, so the root update helper (ticket 12) reuses it as is, and `scripts/install-verify.test.ts` calls it that way. The helper, being TypeScript inside the host binary, can instead implement the same format with WebCrypto: `crypto.subtle.importKey("raw", publicKey, "Ed25519", …)` then `verify("Ed25519", key, signature, sums)`, using the same pinned value.
+`source install.sh` defines the routine and runs nothing else, so the root update helper (ticket 12) reuses it as is, and `scripts/release-checks/install-verify.test.ts` calls it that way. The helper, being TypeScript inside the host binary, can instead implement the same format with WebCrypto: `crypto.subtle.importKey("raw", publicKey, "Ed25519", …)` then `verify("Ed25519", key, signature, sums)`, using the same pinned value.
 
 `--url` and `--sha256` stay what they were: a file you vouch for yourself, with no signature involved.
 

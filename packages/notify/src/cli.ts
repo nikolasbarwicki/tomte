@@ -5,7 +5,7 @@ import { buildEvent, checkIdentifier, isReportKind, REPORT_KINDS, type Report } 
 import { postEvent } from "./send.ts";
 
 /** Exit statuses, those of `notify-grok`: 2 for usage, 1 for configuration, 3 for a failed request. */
-export const EXIT = { ok: 0, config: 1, usage: 2, request: 3 } as const;
+const EXIT = { ok: 0, config: 1, usage: 2, request: 3 } as const;
 
 const USAGE = `usage: tomte-notify [--salt <text>] [--reply <kind>:<agent> [--reply-session <session>]] <${REPORT_KINDS.join("|")}> <task_id> <session_id> <message> [question_id]
    or: tomte-notify --which   (print the config file in use, or "environment")`;

@@ -16,7 +16,7 @@ const REPO = "owner/tomte";
 const ASSET = "tomte-host-linux-x64";
 
 /** How a fake binary behaves once the service runs it. */
-export type Behaviour = "healthy" | "crashes" | "reports-old-version";
+type Behaviour = "healthy" | "crashes" | "reports-old-version";
 
 interface FakeBinary extends BinaryVersion {
   behaviour: Behaviour;

@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import type { ReleaseManifest } from "@tomte/contract/api";
 
-export const FEED_REPO = "owner/tomte";
+const FEED_REPO = "owner/tomte";
 
 export interface FakeReleaseFeed {
   /** The base URL an `update.conf` names as `RELEASE_BASE_URL`. */

@@ -32,7 +32,7 @@ export type FakeMcpAnswer =
   /** An `input_required` result as given, for forms Google does not send. */
   | { inputRequired: object };
 
-export interface FakeMcpCall {
+interface FakeMcpCall {
   tool: string;
   args: Record<string, unknown>;
 }

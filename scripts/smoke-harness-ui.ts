@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import type { Locator } from "playwright-core";
 
-import { frontCalls } from "../packages/host/src/testing/background-tasks.ts";
+import { frontCalls } from "./background-tasks.ts";
 import { sendWithEnter, startSmoke } from "./smoke-kit.ts";
 
 const OUT = process.env.SMOKE_SHOTS_DIR;

@@ -1,0 +1,3 @@
+# `bun run test:release`: these start real programs (bash, OpenSSL 3, tar), so they run without the preload of the root bunfig.toml, before
+# a release is built and not on every push.
+[test]

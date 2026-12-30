@@ -1,5 +1,4 @@
-// A journey drives the real host through its HTTP API, on the in-memory world of `hermetic.ts` with the scripted CLIs. It must run with that
-// file preloaded: `bun run test:journeys`.
+// A journey drives the real host through its HTTP API, on the in-memory world of `hermetic.ts` with the scripted CLIs.
 import { Database } from "bun:sqlite";
 import { test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -48,7 +47,15 @@ async function startHost({ flags = [], options = {} }: StartOptions, stops: (() 
     if (process.env.CLAUDE_CONFIG_DIR === claudeConfig) delete process.env.CLAUDE_CONFIG_DIR;
   });
 
-  const world: CliWorld = { script: () => {}, starts: [], heard: [], ran: [], resumed: [] };
+  const world: CliWorld = {
+    script: () => {},
+    starts: [],
+    heard: [],
+    ran: [],
+    resumed: [],
+    servers: [],
+    codexPolicy: "untrusted",
+  };
   const bin = join(root, "bin");
   mkdirSync(bin);
   const { paths, installed } = installClis(bin, world);

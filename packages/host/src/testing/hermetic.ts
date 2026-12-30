@@ -1,4 +1,4 @@
-// Preloaded before every journey (`scripts/bunfig.hermetic.toml`), so that no test can depend on a process, a socket or how fast the machine is:
+// Preloaded before every test (`bunfig.toml`), so that none can depend on a process, a socket or how fast the machine is:
 // - HTTP servers of this process, from `node:http` or `Bun.serve`, are reached through `fetch` in memory. Any other address is refused.
 // - `spawn`, `execFile` and `Bun.spawn` start a program the test put in `programs`, in memory. Any other path is "not found".
 // - A timer with a delay never fires, and `Bun.sleep` lets other work run once. A test waits for what happened, never for time.
@@ -194,7 +194,10 @@ Object.assign(prototype, {
   },
 });
 
-const memoryFetch = async (input: string | URL | Request, init?: RequestInit) => {
+const memoryFetch = async (
+  input: string | URL | Request,
+  init?: RequestInit,
+): Promise<Response> => {
   const r = new Request(input as Request, init);
   const { hostname, port, origin } = new URL(r.url);
   const answer = ["127.0.0.1", "localhost"].includes(hostname) ? listening.get(port) : undefined;
@@ -202,7 +205,12 @@ const memoryFetch = async (input: string | URL | Request, init?: RequestInit) =>
   r.signal.throwIfAborted();
   const aborted = Promise.withResolvers<never>();
   r.signal.addEventListener("abort", () => aborted.reject(r.signal.reason));
-  return Promise.race([answer(r, new Headers(init?.headers)), aborted.promise]);
+  const res = await Promise.race([answer(r, new Headers(init?.headers)), aborted.promise]);
+  const location = res.headers.get("location");
+  if (r.redirect === "manual" || location === null || res.status < 300 || res.status > 399)
+    return res;
+  if (r.redirect === "error") throw new TypeError(`${r.url} redirects`);
+  return memoryFetch(new URL(location, r.url), { signal: r.signal });
 };
 globalThis.fetch = memoryFetch as typeof fetch;
 
