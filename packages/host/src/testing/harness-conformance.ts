@@ -120,14 +120,17 @@ export async function withBot<T>(
     [
       "#!/bin/sh",
       `echo $$ >> ${quote(join(dir, "pids"))}`,
-      ...names.map((n) => `[ -n "\${${n}+x}" ] && echo ${n} >> ${quote(join(dir, "billing"))}`),
+      // By `env`, since a name such as `302AI_API_KEY` is not one the shell can expand.
+      `env | cut -d= -f1 | grep -Fx ${names.map((n) => `-e ${n}`).join(" ")} >> ${quote(join(dir, "billing"))}`,
       `exec ${quote(rig.path)} "$@"`,
       "",
     ].join("\n"),
   );
   chmodSync(path, 0o755);
   const lines = (file: string) =>
-    existsSync(join(dir, file)) ? readFileSync(join(dir, file), "utf8").trim().split("\n") : [];
+    existsSync(join(dir, file))
+      ? readFileSync(join(dir, file), "utf8").split("\n").filter(Boolean)
+      : [];
   const asked: ToolCall[] = [];
   const sessionId = randomUUID();
   const logFile = join(dir, "sessions", `${sessionId}.jsonl`);

@@ -436,7 +436,7 @@ describe("an approval card", () => {
     expect((await t.host.ui("/api/answer", { id, value: "deny" })).status).toBe(200);
     expect(await t.edited(c)).toEndWith("Answered: Deny");
     expect(await t.pressData(c, data)).toBe("already handled");
-    expect(t.host.permissionResults()).toHaveLength(1);
+    await t.host.until(() => t.host.permissionResults().length === 1);
   });
 
   test("two presses answer once", async () => {
