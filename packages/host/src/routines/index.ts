@@ -73,11 +73,8 @@ export type Executor = (job: RoutineJob) => {
   stop: (reason: string) => void;
 };
 
-/**
- * A run that reached a terminal status, as the row now stands. `expired` holds the titles of the waits whose 24 hours ran out
- * when that is why it failed ("approval expired"), so the cause is not read back from the error text; it is empty otherwise.
- */
-export type RunEnd = { run: RoutineRun; routine: RoutineRecord; expired: string[] };
+/** A run that reached a terminal status, as the row now stands. */
+export type RunEnd = { run: RoutineRun; routine: RoutineRecord };
 
 /** A run in progress; `removed` marks one stopped by `remove()`, whose row the cascade already owns. */
 type LiveRun = {
@@ -100,6 +97,8 @@ const MAX_TIMEOUT_MS = 2_147_000_000;
 const FAILURES_TO_PAUSE = 5;
 /** The key of a routine's pause notice, which `<routine id>:<failed run id>` follows: a second pause of the routine is a new notice. */
 const PAUSE_NOTICE = "routine-paused:";
+/** The key of the one notice of a routine whose run did not succeed, which `<routine id>:<run id>` follows, so that a dismissed one does not keep the next failure quiet. */
+const FAILED_NOTICE = "routine-failed:";
 
 /** Runs a routine turn without the UI, for a bot that is not open, or whose run has a session of its own. `delegate` answers what the bot asks during the turn. */
 export function runHeadless(
@@ -181,7 +180,7 @@ export function createRoutines(deps: {
    * for a run stopped by `remove()` or by shutdown (the next start reports it as interrupted). A throw is logged and changes nothing.
    */
   onRunEnded(end: RunEnd): void;
-  /** The host's own needs-you items: a paused routine tells its owner through one, and resuming it closes it. */
+  /** The host's own needs-you items: a run that did not succeed and a paused routine tell the owner through one. */
   events: Pick<Events, "notice" | "resolveNotices">;
   /** While it is closed (the host is draining for an update) no scheduled run starts and a manual run is refused; open by default. `catchUp()` follows when it reopens. */
   gate?: { closed(): boolean };
@@ -274,12 +273,31 @@ export function createRoutines(deps: {
     }
   }
 
+  /**
+   * A failed or interrupted run is one needs-you item of its routine: a later failure takes the place of the earlier one, and the notice of
+   * a pause takes the place of both. A later success leaves it, because the failed run still did not happen. `expired` holds the titles of
+   * the waits whose 24 hours ran out, when that is why the run failed.
+   */
+  function tellFailed(row: RoutineRun, r: RoutineRecord, expired: string[]) {
+    if ((row.status !== "failed" && row.status !== "interrupted") || !getBot(dataRoot, r.botId))
+      return;
+    deps.events.resolveNotices(r.botId, `${FAILED_NOTICE}${r.id}:`);
+    if (r.pausedReason === "failures") return;
+    const body = expired[0] ? `${expired[0]} expired` : row.error;
+    deps.events.notice(r.botId, {
+      key: `${FAILED_NOTICE}${r.id}:${row.id}`,
+      title: `${r.name} ${row.status === "failed" ? "failed" : "was interrupted"}`,
+      ...(body !== null && { body }),
+    });
+  }
+
   /** Reports a run that just reached a terminal status; nothing when its routine is gone. */
   function ended(row: RoutineRun, expired: string[] = []) {
     const routine = store.getRoutine(db, row.routineId);
     if (!routine) return;
+    tellFailed(row, routine, expired);
     try {
-      deps.onRunEnded({ run: row, routine, expired });
+      deps.onRunEnded({ run: row, routine });
     } catch (e) {
       console.error(`[routines] reporting run ${row.id} failed: ${(e as Error).message}`);
     }
@@ -415,7 +433,7 @@ export function createRoutines(deps: {
     }
   }
 
-  /** Fails a run that has not ended and cancels what it still waits for, telling nobody (but `onRunEnded`); false when the run had ended. */
+  /** Fails a run that has not ended and cancels what it still waits for; the bot is not told. False when the run had ended. */
   function endRun(runId: string, error: string, expired: string[] = []): boolean {
     if (!store.finishRun(db, runId, "failed", { error, finishedAt: now() })) return false;
     pauseAfterFailures(runId);
@@ -447,6 +465,8 @@ export function createRoutines(deps: {
     if (last.length < FAILURES_TO_PAUSE || last.some((o) => o.status !== "failed")) return;
     if (!store.pauseRoutine(db, r.id, "failures", now())) return;
     disarm(r.id);
+    // The pause takes the place of the earlier failure, first, so that the owner's count does not rise for a moment.
+    deps.events.resolveNotices(r.botId, `${FAILED_NOTICE}${r.id}:`);
     deps.events.notice(r.botId, {
       key: `${PAUSE_NOTICE}${r.id}:${runId}`,
       title: `${r.name} paused after ${FAILURES_TO_PAUSE} failed runs`,
@@ -506,8 +526,8 @@ export function createRoutines(deps: {
   /**
    * A wait of the run went unanswered for 24 hours: the run fails with "approval expired", whatever started it. A standard bot
    * is told that nothing was approved, in a message of its own session; its reply is a chat message, not the run's output. A
-   * background-tasks bot's run has a session of its own that nothing continues, and its front is never told: the Routines panel
-   * shows the failure. The single place a run leaves `waiting` for `failed` by time.
+   * background-tasks bot's run has a session of its own that nothing continues, and its front is never told: the needs-you notice and the
+   * Routines panel show the failure. The single place a run leaves `waiting` for `failed` by time.
    */
   function expire(runId: string) {
     const row = store.getRun(db, runId, now());
@@ -587,6 +607,7 @@ export function createRoutines(deps: {
     store.deleteRoutine(db, id);
     for (const runId of unfinished) waits.cancelRun(runId, "the routine was deleted");
     deps.events.resolveNotices(r.botId, `${PAUSE_NOTICE}${id}:`);
+    deps.events.resolveNotices(r.botId, `${FAILED_NOTICE}${id}:`);
     onChange(r.botId);
   }
 

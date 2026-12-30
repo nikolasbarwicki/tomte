@@ -132,7 +132,7 @@ export interface HostServerOptions {
   telegram?: TelegramOptions;
   /** Timing of the cards sent to channels; tests set it so a send that failed is tried again soon. */
   cards?: { retryMs?: number };
-  /** Timing of the notices sent to channels (failed runs, expired parks); tests set it so a send that failed is tried again soon. */
+  /** Timing of the messages sent to channels beside the cards (results of runs, host problems); tests set it so a send that failed is tried again soon. */
   notices?: { retryMs?: number };
   /** The clock device auth reads for pairing code expiry and human waits read for their 24-hour expiry, in epoch milliseconds; the system clock when omitted. */
   now?: () => number;
@@ -494,7 +494,7 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
     broadcast,
     botSaid: (botId, text) => botSaid(botId, text),
   });
-  // Before the routines, adapters included: a run that ends while the host starts (a park that expired during downtime) is reported through it.
+  // Before the routines: a run that ends while the host starts can send its result through them.
   const channels = createChannels({
     db,
     // Any update from the linked account (a message, a button, free text no card takes) is the owner being here. A failed write never fails the update.
@@ -722,13 +722,14 @@ export async function createHostServer(o: HostServerOptions): Promise<HostServer
       claude.close();
       upkeep.stop();
       gate.stop();
+      // Before the chats: closing one ends its turn, which must not count as a failed run.
+      routines.stop();
       chats.close();
       waits.close();
       clearInterval(absenceTimer);
       await cards.stop();
       await channels.stop();
       await externalEvents.stop();
-      routines.stop();
       await browser.close();
       await vite?.close();
       await Promise.all([clientListener.stop(), agentListener.stop()]);

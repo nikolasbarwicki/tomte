@@ -275,23 +275,22 @@ describe("the registry", () => {
 });
 
 describe("notify", () => {
-  const failed = {
-    kind: "run_failed",
+  const result = {
+    kind: "routine_result",
     botId: "b1",
     routine: "Digest",
-    error: "boom",
-    interrupted: false,
+    output: "3 new items",
   } as const;
 
   test("sends one plain message with a link to the routines panel to the linked account", async () => {
     const { channels, fake, link } = setup();
     await link();
-    await channels.notify(failed);
+    await channels.notify(result);
     expect(fake.sent).toMatchObject([
       {
         to: owner,
         message: {
-          text: "Routine Digest failed: boom",
+          text: "Digest: 3 new items",
           link: { url: "https://tomte.example/bots/b1?panel=routines" },
         },
       },
@@ -301,7 +300,7 @@ describe("notify", () => {
 
   test("with no linked account sends nothing and does not throw", async () => {
     const { channels, fake } = setup();
-    await channels.notify(failed);
+    await channels.notify(result);
     expect(fake.sent).toEqual([]);
   });
 
@@ -312,7 +311,7 @@ describe("notify", () => {
     fake.channel.send = async () => {
       throw new Error("down");
     };
-    const pending = channels.notify(failed);
+    const pending = channels.notify(result);
     await channels.stop();
     await pending;
     quiet.mockRestore();
