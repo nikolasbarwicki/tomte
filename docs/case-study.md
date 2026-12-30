@@ -26,7 +26,7 @@ Bots run on the agent CLI's own sign-in, such as Claude Pro or Max or a ChatGPT 
 
 ### An unattended run that needs you waits for you
 
-A routine that meets a tool set to `ask` neither guesses nor fails. It **parks**: the approval becomes a durable row, the run ends its turn, and the owner gets a card in the web UI and on Telegram. The answer resumes the same session hours later, with its context intact. A park expires after 24 hours, not 30 minutes, because a park made at night must survive until the owner wakes up ([ADR-0009](adr/0009-unattended-runs-park-on-durable-human-waits.md), [ADR-0010](adr/0010-channels-deliver-needs-you-items.md)).
+A routine that meets a tool set to `ask` neither guesses nor fails. It **parks**: the approval becomes a durable row, the run ends its turn, and the owner gets a card in the web UI and the desktop app. The answer resumes the same session hours later, with its context intact. A park expires after 24 hours, not 30 minutes, because a park made at night must survive until the owner wakes up ([ADR-0009](adr/0009-unattended-runs-park-on-durable-human-waits.md)).
 
 The rule that shaped the rest: **the code does not guess which tools are dangerous.** Each tool has an `off`, `ask` or `auto` policy that the owner sets. A new tool starts on `auto` only when its server marks it read-only. For Google's services a table in the host says what each tool does, and a tool that is not in the table does not exist for a bot. Two exceptions are fixed in code. Creating a bot always asks, even when everything else is approved. Sending mail through Gmail always asks, and an approval runs only the exact message the card showed ([ADR-0017](adr/0017-google-services-run-through-googles-mcp-servers.md)).
 
@@ -40,15 +40,12 @@ A standard chat is turn-based: while a bot researches for four minutes, you wait
 
 Routines run at night on a machine that is always on. A routine that loops can burn a plan's limits for days. Cost guards answer that: every run records its tokens and estimated cost, a run is cut after 30 minutes of work, a routine that fails five times in a row pauses itself, and an owner who has been away for a set number of days finds their routines paused instead of running for nobody ([docs/plans/cost-guards/spec.md](plans/cost-guards/spec.md)).
 
-### Reach the owner where they are
-
-Telegram is the first channel because it is free, its buttons edit a message in place, and it needs no app. It sits behind a transport-neutral interface, so Web Push or Slack would be an adapter, not a rewrite. An answer from the phone goes through the same function as an answer from the web UI, so a stale card is refused the same way in both places ([ADR-0010](adr/0010-channels-deliver-needs-you-items.md)).
-
 ## Decisions that removed scope
 
 Some of the better decisions were subtractions:
 
 - **The credential vault was removed.** Bots could sign in to sites with stored passwords. It added a module, a settings screen, a wait kind and a secret type. A takeover, where the owner signs in once in the bot's browser, covers the same need with far less to protect. The vault and its data were deleted with a migration, with no shim left behind.
+- **The channels layer was removed.** Tomte no longer sends anything to a phone or a chat app: needs-you items are answered only in the web UI or the desktop app ([ADR-0020](adr/0020-the-channels-layer-is-removed.md)).
 - **Remote mode is Linux only.** On macOS the Claude CLI keeps its sign-in in the keychain, and the sandbox's rules allow a bot to ask the keychain for it. Rather than claim a protection nobody verified, a server install refuses to start on macOS and Windows ([ADR-0006](adr/0006-remote-mode-is-linux-only.md)).
 - **No dollar budget.** On a Claude plan the reported cost is an estimate at API prices, not money spent. The UI labels it "estimated" instead of pretending it is a bill.
 
@@ -67,8 +64,8 @@ What leaves the owner's machine, and when, is listed in [docs/privacy.md](privac
 
 `bun run check` is the gate on every push. It runs, in order: the formatter, a type-aware linter, a dead-code check (knip), the TypeScript compiler, dependency-cruiser (which enforces the layering of [ADR-0003](adr/0003-feature-modules-and-dependency-rules.md): no import cycles, no feature reaching into another's private files, the web and desktop packages importing only the shared contract) and the tests (`bun test` prints the count).
 
-- **Whole-host journeys in memory.** Each thing a user must be able to rely on, such as a command that runs only once it is allowed, is a test that starts a whole host, with its database and composition root, and talks to its HTTP API. HTTP, child processes and time are in memory: the five agent CLIs, Telegram and Google are fakes that speak the real protocols. A test that would start a process, open a connection or wait for time fails, so results do not depend on the machine.
-- **Browser smokes.** Nine smokes drive the real web UI in headless Chrome: answering from the UI, the background-tasks chat, scrolling, Telegram linking, file uploads, the five harnesses. Desktop smokes drive the packaged Electron app, including `kill -9` with nothing left running.
+- **Whole-host journeys in memory.** Each thing a user must be able to rely on, such as a command that runs only once it is allowed, is a test that starts a whole host, with its database and composition root, and talks to its HTTP API. HTTP, child processes and time are in memory: the five agent CLIs and Google are fakes that speak the real protocols. A test that would start a process, open a connection or wait for time fails, so results do not depend on the machine.
+- **Browser smokes.** Eight smokes drive the real web UI in headless Chrome: answering from the UI, the background-tasks chat, scrolling, file uploads, the five harnesses. Desktop smokes drive the packaged Electron app, including `kill -9` with nothing left running.
 - **Release integrity.** Releases ship an Ed25519-signed `SHA256SUMS`, and the installer and update helper verify it against a key pinned in the repository.
 - **Honest status.** [docs/features.md](features.md) marks each feature Stable, Beta or Planned, and keeps a list of claims that have never been run, such as the Windows installer.
 

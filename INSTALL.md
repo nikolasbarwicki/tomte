@@ -4,7 +4,7 @@ You are an AI coding assistant helping a person install Tomte, a host that runs 
 
 Rules:
 
-- Do not print, log or store any secret you are shown (a pairing code is fine to show to the person; a Claude sign-in code, Telegram token or device token is not).
+- Do not print, log or store any secret you are shown (a pairing code is fine to show to the person; a Claude sign-in code or device token is not).
 - Do not change files outside the folders named here. Do not use `sudo` except in the server path.
 - If a check fails, report the exact output and stop; do not work around it.
 
@@ -75,10 +75,6 @@ curl -fsS <url>/api/host-info
 ```
 
 Expect JSON with `version`, `shellApi` and `mode` (`local` for the desktop and source paths, `remote` for a server). Anything else is a failure: report it. Then confirm in the UI that Settings → Models lists the chosen agent under "Ready for your bots".
-
-## Optional: Telegram
-
-Only if the person wants their phone to receive questions and results. **ASK** them to create a bot with @BotFather and paste the token into Settings → Channels (do not ask them to paste it to you), then use the link code shown there.
 
 ## Finish
 

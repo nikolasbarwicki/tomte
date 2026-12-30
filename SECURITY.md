@@ -14,14 +14,13 @@ Tomte has one maintainer. Targets, not guarantees: an acknowledgement within 3 d
 
 ## Scope
 
-In scope: the host (`packages/host`), the web UI, the desktop app, channels (Telegram), the answer relay, the browser endpoint and the deploy kit (`deploy/`). The [threat model](docs/threat-model.md) lists what each part is meant to protect and the boundaries between them; a way across one of those boundaries is a vulnerability.
+In scope: the host (`packages/host`), the web UI, the desktop app, the answer relay, the browser endpoint and the deploy kit (`deploy/`). The [threat model](docs/threat-model.md) lists what each part is meant to protect and the boundaries between them; a way across one of those boundaries is a vulnerability.
 
 Examples that count:
 
 - a web page, a bot or another local process reaching the client API, a device token, a bot's event token or a secret without the credential;
 - a bot reading the Claude sign-in, the secrets store or another bot's folder through the sandbox;
-- a tool that is meant to ask (`ALWAYS_ASK_TOOLS`, an `ask` policy) running without the owner's answer;
-- a stranger's Telegram message reaching a bot, or a card's button answering for the wrong item.
+- a tool that is meant to ask (`ALWAYS_ASK_TOOLS`, an `ask` policy) running without the owner's answer.
 
 Out of scope:
 

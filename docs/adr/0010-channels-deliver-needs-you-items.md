@@ -1,6 +1,6 @@
 # 0010: Channels deliver needs-you items and route answers back
 
-Status: accepted. Builds on [ADR-0008](0008-answer-relay-hook.md) and `docs/plans/answer-path-and-relay.md`: a channel answers through the same answer path as the web UI. Needs [ADR-0009](0009-unattended-runs-park-on-durable-human-waits.md): a parked run waits for an answer that a channel can bring.
+Status: superseded by [ADR-0020](0020-the-channels-layer-is-removed.md): the channels layer is removed. Built on [ADR-0008](0008-answer-relay-hook.md) and `docs/plans/answer-path-and-relay.md`: a channel answers through the same answer path as the web UI. Needs [ADR-0009](0009-unattended-runs-park-on-durable-human-waits.md): a parked run waits for an answer that a channel can bring.
 
 ## Context
 

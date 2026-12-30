@@ -15,20 +15,19 @@ Status: written from the ADRs and the code on 2026-11-20, the parts about Google
 | Google's approval message                                          | **Untrusted** | It can quote mail and event text that other people wrote                           |
 | Another web page in the owner's browser                            | Untrusted     | Can make cross-origin requests to loopback                                         |
 | Another local process or user                                      | Untrusted     | Can connect to loopback ports                                                      |
-| A stranger on Telegram                                             | Untrusted     | Anyone can message a bot's username                                                |
 | Anyone who can reach a remote host's port                          | Untrusted     | Must pair before doing anything                                                    |
 
 ## Assets
 
-| Asset                                                                          | Where it lives                                                                                     | Guarded by                                                                                       |
-| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Claude sign-in                                                                 | The CLI's own store: a file under `<data root>/claude` in remote mode, the login keychain on macOS | Sandbox deny-reads (Linux); see "Known gaps" for macOS                                           |
-| Other harnesses' sign-ins                                                      | `<data root>/harness/<id>/home`, or the OS keyring for Antigravity                                 | Local mode only; those bots' shells are not sandboxed, so Tomte's approvals are the only control |
-| Secrets store (channel token, event tokens, gateway token, integration tokens) | OS keychain, or `secrets.enc` with a key file                                                      | Sandbox deny-reads; never in the event stream, logs or API responses                             |
-| Device tokens                                                                  | Only their SHA-256 digests in SQLite; the token is shown once                                      | Constant-time digest compare; revocation closes open streams                                     |
-| Bots' files, memory, chats                                                     | The data root                                                                                      | Each bot's sandbox sees only its own folder                                                      |
-| The owner's accounts behind integrations (Gmail, GitHub)                       | Integration tokens in the secrets store                                                            | Per-tool `off` / `ask` / `auto` policies; Gmail's send tools always ask                          |
-| The host's machine                                                             |                                                                                                    | Shell sandbox, browser egress proxy, approvals                                                   |
+| Asset                                                           | Where it lives                                                                                     | Guarded by                                                                                       |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Claude sign-in                                                  | The CLI's own store: a file under `<data root>/claude` in remote mode, the login keychain on macOS | Sandbox deny-reads (Linux); see "Known gaps" for macOS                                           |
+| Other harnesses' sign-ins                                       | `<data root>/harness/<id>/home`, or the OS keyring for Antigravity                                 | Local mode only; those bots' shells are not sandboxed, so Tomte's approvals are the only control |
+| Secrets store (event tokens, gateway token, integration tokens) | OS keychain, or `secrets.enc` with a key file                                                      | Sandbox deny-reads; never in the event stream, logs or API responses                             |
+| Device tokens                                                   | Only their SHA-256 digests in SQLite; the token is shown once                                      | Constant-time digest compare; revocation closes open streams                                     |
+| Bots' files, memory, chats                                      | The data root                                                                                      | Each bot's sandbox sees only its own folder                                                      |
+| The owner's accounts behind integrations (Gmail, GitHub)        | Integration tokens in the secrets store                                                            | Per-tool `off` / `ask` / `auto` policies; Gmail's send tools always ask                          |
+| The host's machine                                              |                                                                                                    | Shell sandbox, browser egress proxy, approvals                                                   |
 
 ## Trust boundaries
 
@@ -66,19 +65,15 @@ What it does not do: Tomte does not stop a bot from doing something you approved
 
 `POST /api/bots/<id>/events` is authorised by a per-bot **event token** that can post events to that bot and nothing else, and can be rotated. [ADR-0007](adr/0007-external-events-route-and-event-token.md). An answer reaches a sender only through an adapter the operator configured in a local file, run by the host with an argv array and no shell; an event fills only bounded slots and never supplies a command. [ADR-0008](adr/0008-answer-relay-hook.md).
 
-### 8. Telegram
-
-One account is linked per channel through a one-time code. A message from anyone else gets no reply and changes nothing; only a code-shaped text is treated as a link attempt, and ten failures kill the channel's codes. The bot token is a secret in the secrets store; no route, event or log returns it. Button data is `<prefix>:<id>:<arg>` and indexes into stored actions, never carries text to execute. [ADR-0010](adr/0010-channels-deliver-needs-you-items.md).
-
-### 9. The desktop app
+### 8. The desktop app
 
 The Electron main process runs no host code (enforced by `dependency-cruiser`); it spawns the host binary and passes a launch token on stdin. The window has context isolation and the sandbox on, no Node, no preload, and navigation pinned to the host's origin. Connection profiles keep their device token encrypted with `safeStorage` and refuse plaintext. [ADR-0005](adr/0005-agent-and-client-listeners-and-device-auth.md), [ADR-0003](adr/0003-feature-modules-and-dependency-rules.md).
 
-### 10. Supply chain
+### 9. Supply chain
 
 Releases are built in GitHub Actions from a tag that must match `VERSION`; assets carry `SHA256SUMS`. macOS and Windows signing is implemented but has never run against real certificates, so current builds are unsigned. SBOM and provenance attestations are not in place yet.
 
-### 11. Google's services and prompt injection
+### 10. Google's services and prompt injection
 
 Mail, calendar events and documents carry text that other people wrote, and any of it can contain instructions for the bot. Google [requires](https://developers.google.com/workspace/guides/configure-mcp-security) an app on its MCP servers to use its Model Armor service or a documented solution of its own. **Tomte does not use Model Armor, and it does not scan text for attacks.** It assumes that an injected instruction can reach the model, and it limits what the bot can then do. By connecting a Google service you accept that. [ADR-0017](adr/0017-google-services-run-through-googles-mcp-servers.md).
 
@@ -92,7 +87,7 @@ What Tomte does:
 - **It asks before a change.** Google tools that write start on `ask`, and Gmail's three send tools can never be set to `auto`.
 - **It shows what will happen.** The card for a draft holds the draft's whole content, and the host compares the draft again just before each request to Google. The card for a reply or a forward shows the message it is about, and for a forward also the text and HTML that are passed on. A reply or a forward has to name its recipients. The bot cannot use Google's reply-to-all option, or its signature option for a send, a reply or a forward, because the card could not show what they add. An approval covers one call with exactly the input shown.
 
-**Google's own approval message is untrusted text too.** Tomte removes hidden characters from it. The web card loads no image from it, shows HTML and comments as the characters they are, and asks before a link opens. The phone gets it as plain text, and a card that cannot show all of it offers only **Don't allow**. The bot never gets the message. Tomte's own card, which comes first for every send, does not depend on it.
+**Google's own approval message is untrusted text too.** Tomte removes hidden characters from it. The web card loads no image from it, shows HTML and comments as the characters they are, and asks before a link opens. The bot never gets the message. Tomte's own card, which comes first for every send, does not depend on it.
 
 **`requestState` is stored in the database** while Google's approval waits and after it is answered, because a parked run must survive a restart. It is Google's opaque value for one pending call. The host sends it back only after you choose **Allow once**, and only with the same tool and input. No API response, card or log line holds it. The bots' sandbox denies reading the database.
 
