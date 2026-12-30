@@ -40,4 +40,5 @@ Claude Code keeps its own path. The Agent SDK takes in-process servers, asks for
 - With approvals switched off (the default), a bot's shell runs freely, so it can still write such a file and have it take effect in the same turn; the next turn is refused.
 - Tools a CLI has of its own (shell, files) still depend on the CLI asking. The conformance suite checks that.
 - An MCP tool that takes longer than the CLI's limit is given up by the gateway, and the agent is told that it may have run in part.
+- A connection one call failed on takes no new calls and is closed after the calls already on it end. A call whose connection closes before the answer tells the agent that it may have run.
 - An integration that cannot be reached when a bot's session opens shows as failed on its card, as it does for Claude Code.

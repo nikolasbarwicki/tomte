@@ -372,21 +372,54 @@ describe("a call that waits for the owner", () => {
   });
 });
 
+test("a connection that closes under a call tells the agent that it may have run", async () => {
+  const started = Promise.withResolvers<void>();
+  const server = new McpServer({ name: "probe", version: "1.0.0" });
+  server.registerTool("send", {}, () => {
+    started.resolve();
+    return new Promise<never>(() => {});
+  });
+  let transport: Awaited<ReturnType<McpUpstream>> | undefined;
+  await open({
+    servers: { probe: async () => (transport = await inProcess(server)()) },
+  });
+  const sent = call("send", {});
+  await started.promise;
+  await transport!.close();
+  const r = await sent;
+  expect(r.isError).toBe(true);
+  expect(textOf(r)).toContain("may have run");
+});
+
 describe("a server over HTTP", () => {
-  /** A server with sessions, `restart` of which forgets them; it answers 401 with a body that does not say so while `refuses`. */
+  /**
+   * A server with sessions, `restart` of which forgets them; it answers 401 with a body that does not say so while `refuses`, and 500
+   * to the one request after `fail`. A message to "slow" is sent only after `finish`, and `started` resolves when it arrives.
+   */
   function remote() {
     let sessions = new Map<string, WebStandardStreamableHTTPServerTransport>();
     let refuses = false;
+    let fails = false;
+    const started = Promise.withResolvers<void>();
+    const finished = Promise.withResolvers<void>();
     const server = Bun.serve({
       port: 0,
       async fetch(req) {
         if (refuses) return new Response("go away", { status: 401 });
+        if (fails) {
+          fails = false;
+          return new Response("broken", { status: 500 });
+        }
         const id = req.headers.get("mcp-session-id");
         const known = id === null ? undefined : sessions.get(id);
         if (known) return known.handleRequest(req);
         if (id !== null) return new Response("unknown session", { status: 404 });
         const mcp = new McpServer({ name: "remote", version: "1" });
-        mcp.registerTool("send", { inputSchema: { to: z.string() } }, (input) => {
+        mcp.registerTool("send", { inputSchema: { to: z.string() } }, async (input) => {
+          if (input.to === "slow") {
+            started.resolve();
+            await finished.promise;
+          }
           ran.push(input);
           return { content: [{ type: "text", text: "sent" }] };
         });
@@ -403,6 +436,9 @@ describe("a server over HTTP", () => {
       connect: hostEndpoint({ name: "probe", url: server.url.href, token: "t" }),
       restart: () => (sessions = new Map()),
       refuse: () => (refuses = true),
+      fail: () => (fails = true),
+      started: started.promise,
+      finish: () => finished.resolve(),
       stop: () => server.stop(true),
     };
   }
@@ -416,6 +452,42 @@ describe("a server over HTTP", () => {
       expect(textOf(await call())).toBe("sent");
       expect(ran).toEqual([{ to: "anna" }]);
     } finally {
+      await r.stop();
+    }
+  });
+
+  test("that fails one call leaves the calls under way their answers, and closes that connection after them", async () => {
+    const r = remote();
+    let opened = 0;
+    const shut: number[] = [];
+    const connect: McpUpstream = async () => {
+      const t = await r.connect();
+      const nth = ++opened;
+      const close = t.close.bind(t);
+      t.close = () => {
+        shut.push(nth);
+        return close();
+      };
+      return t;
+    };
+    try {
+      await open({ servers: { probe: connect } });
+      await agent!.listTools();
+      const slow = call("send", { to: "slow" });
+      await r.started;
+      r.fail();
+      expect((await call("send", { to: "bob" })).isError).toBe(true);
+      expect(textOf(await call("send", { to: "carl" }))).toBe("sent");
+      expect(shut).toEqual([]);
+      r.finish();
+      expect(textOf(await slow)).toBe("sent");
+      expect(ran).toEqual([{ to: "carl" }, { to: "slow" }]);
+      expect(shut).toEqual([1]);
+      // Closing the old connection must not cost the new one.
+      await call("send", { to: "dora" });
+      expect(opened).toBe(2);
+    } finally {
+      r.finish();
       await r.stop();
     }
   });

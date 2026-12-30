@@ -127,6 +127,9 @@ class Upstream {
   private client: Promise<Client> | undefined;
   private listed: Promise<Tool[]> | undefined;
   private closed = false;
+  /** The calls under way on each connection, and the connections to close once theirs have ended. */
+  private readonly busy = new Map<Client, number>();
+  private readonly dropped = new Set<Client>();
 
   constructor(
     readonly name: string,
@@ -202,7 +205,9 @@ class Upstream {
     signal: AbortSignal,
     again = true,
   ): Promise<z.infer<typeof AnyResult>> {
-    const client = await this.opened();
+    const connection = this.opened();
+    const client = await connection;
+    this.busy.set(client, (this.busy.get(client) ?? 0) + 1);
     try {
       return await client.request(
         { method: "tools/call", params: { name: tool, arguments: input } },
@@ -210,18 +215,41 @@ class Upstream {
         { signal, timeout: NO_TIMEOUT_MS },
       );
     } catch (e) {
+      // The SDK rejects what is under way when a connection closes, and forgets the transport first: the server may still be at it.
+      if (e instanceof McpError && e.code === ErrorCode.ConnectionClosed && !client.transport)
+        return refusal(
+          `The connection to ${this.name} closed before it answered. The call may have run: check before you call it again.`,
+        );
       // The server's own error leaves the connection good; after any other the next use connects again.
       if (!(e instanceof McpError) && !signal.aborted) {
-        this.client = undefined;
-        this.listed = undefined;
-        void client.close().catch(() => {});
+        this.drop(connection, client);
         const code = httpStatus(e as Error);
         // The server forgot the session, as after a restart, and ran nothing: the approval the call carries is not lost.
         if (code === 404 && again) return this.call(tool, input, signal, false);
         if (code === 401) this.failed(e as Error);
       }
       throw e;
+    } finally {
+      this.done(client);
     }
+  }
+
+  /** Leaves a connection to the calls already on it; closing it now would take their answers. */
+  private drop(connection: Promise<Client>, client: Client) {
+    if (this.client === connection) {
+      this.client = undefined;
+      this.listed = undefined;
+    }
+    // Its closing later must not forget the connection that replaced it.
+    delete client.onclose;
+    this.dropped.add(client);
+  }
+
+  private done(client: Client) {
+    const left = this.busy.get(client)! - 1;
+    if (left) return void this.busy.set(client, left);
+    this.busy.delete(client);
+    if (this.dropped.delete(client)) void client.close().catch(() => {});
   }
 
   close() {
