@@ -7,7 +7,7 @@ import type { HandoffHost } from "./test-host.ts";
 
 /** Does what the web page does on Connect, then what Google's redirect does. Returns the integration's id. */
 export async function connectGoogle(
-  host: HandoffHost,
+  host: Pick<HandoffHost, "ui" | "clientUrl">,
   google: FakeGoogle,
   service: GoogleService,
 ): Promise<string> {

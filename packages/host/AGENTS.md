@@ -5,6 +5,7 @@ Module layering rules live in `.dependency-cruiser.cjs` and `docs/adr/0003-featu
 ## Testing and fakes
 
 - Prefer whole-host tests via `startHandoffHost` over mocking internals.
+- **Journeys** (`src/journeys/`, `bun run test:journeys`): one test per thing a user must be able to rely on, against the real host. `src/testing/hermetic.ts` puts HTTP, child processes and timers in memory and refuses everything else, `src/testing/scripted-clis.ts` has the five CLIs, `src/testing/journey.ts` starts the host. Wait with `until`, `page.next` or `host.idle`, never for time; a timer with a delay never fires.
 - **Fake Claude CLI** (`src/testing/fake-claude.ts`): reads `loop.json` (`host.loopScript(...)`), `plan-usage.json`, `invalid-token`, and `oauth.json` (see file header for all steps). A `loop.json` `match` is a substring of the entire message including the appended `<work_state>` block—use distinctive match strings.
 - **Fake ACP CLI** (`src/testing/fake-acp.ts`): the agent every `startHandoffHost` host runs Antigravity and OpenCode bots on (`HostServerOptions.harnessPaths`). Script a prompt with `host.acpScript(...)` and read what it saw with `host.acpCalls()` (see file header).
 - **Fake Codex and Pi** (`src/testing/fake-codex.ts`, `src/testing/fake-pi.ts`): a host has them when it is started with `{ installed: ["codex"] }`. Script them with `host.harnessScript(id, …)` and read what they saw with `host.harnessCalls(id)`.
