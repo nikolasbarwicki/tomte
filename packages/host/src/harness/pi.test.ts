@@ -62,6 +62,8 @@ async function session(
     model?: string;
     resume?: string;
     cwd?: string;
+    emit?: (e: SessionEvent) => void;
+    log?: (line: string) => void;
     servers?: Parameters<typeof pi.open>[0]["servers"];
   } = {},
 ) {
@@ -81,12 +83,12 @@ async function session(
       signal: new AbortController().signal,
     },
     {
-      emit: (e) => events.push(e),
+      emit: o.emit ?? ((e) => events.push(e)),
       decide: async (call) => {
         asked.push(call);
         return o.decide?.(call) ?? { allow: true, input: call.input };
       },
-      log: () => {},
+      log: o.log ?? (() => {}),
     },
   );
   open.push(s);
@@ -120,6 +122,19 @@ describe.skipIf(process.platform === "win32")("Pi", () => {
     expect(events.map((e) => (e.type === "delta" ? e.text : "")).join("")).toBe(
       "one\u2028two\u2029three",
     );
+  });
+
+  test("an event the host cannot record ends the session, and does not stop the host", async () => {
+    const lines: string[] = [];
+    const { s } = await session({
+      emit: () => {
+        throw new Error("ENOSPC: no space left on device");
+      },
+      log: (line) => lines.push(line),
+    });
+    await expect(s.prompt("go")).rejects.toThrow("Pi closed");
+    expect(s.ended).toBe(true);
+    expect(lines.join("\n")).toContain("ENOSPC");
   });
 
   test("a call the host cannot decide is cancelled, and does not run", async () => {

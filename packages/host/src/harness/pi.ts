@@ -201,7 +201,16 @@ class PiRpc {
           const m = Incoming.safeParse(raw);
           // Pi sends many more records than the host reads.
           if (!m.success) return;
-          if (m.data.type !== "response") return this.on(m.data);
+          if (m.data.type !== "response") {
+            try {
+              this.on(m.data);
+            } catch (e) {
+              // What it says can no longer be followed, and thrown here it would stop the host.
+              o.log(`[${NAME}] ${m.data.type} failed: ${(e as Error).message}`);
+              void this.close();
+            }
+            return;
+          }
           const p = this.pending.get(m.data.id ?? "");
           if (!p) return;
           this.pending.delete(m.data.id ?? "");
