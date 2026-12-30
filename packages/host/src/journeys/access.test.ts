@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 
-import { journey } from "../testing/journey.ts";
+import { journey, until } from "../testing/journey.ts";
 import { asDevice } from "../testing/paired-device.ts";
 
 journey(
@@ -29,6 +29,22 @@ journey(
     expect(host.world.heard.map((h) => h.text)).toEqual(["let me in"]);
   },
 );
+
+journey("the owner's Claude token reaches the CLI on a descriptor only", async (start) => {
+  const token = "sk-ant-oat01-fake_synthetic-long-lived-token";
+  const host = await start();
+  await host.ok("/api/providers/claude/token", { token });
+  const botId = host.createBot("Ada");
+  await host.ok("/api/open", { botId });
+  await host.ok("/api/send", { text: "hello" });
+  await until(() => host.world.heard.length === 1);
+  await host.idle(botId);
+
+  const chat = host.world.starts.find((s) => s.args.join(" ").includes(botId));
+  expect(chat?.handed).toBe(token);
+  const seen = host.world.starts.map(({ args, env }) => ({ args, env }));
+  expect(JSON.stringify(seen)).not.toContain(token);
+});
 
 journey("a chat goes on in the same session after a host restart", async (start) => {
   const host = await start();

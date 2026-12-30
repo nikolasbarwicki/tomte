@@ -167,6 +167,23 @@ describe("what the agent sees of a server", () => {
   });
 });
 
+test("a wrong token, a page's request and a request for another host are refused", async () => {
+  const { gateway } = await open();
+  const { url, token } = gateway.servers[0]!;
+  const status = async (headers: Record<string, string>) =>
+    (
+      await fetch(url, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, ...headers },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      })
+    ).status;
+  expect(await status({})).toBe(200);
+  expect(await status({ authorization: "Bearer nope" })).toBe(401);
+  expect(await status({ origin: "http://evil.example" })).toBe(403);
+  expect(await status({ host: "evil.example" })).toBe(403);
+});
+
 describe("a call the agent did not ask about", () => {
   test("is decided before it runs, and runs with the input the owner approved", async () => {
     await open({

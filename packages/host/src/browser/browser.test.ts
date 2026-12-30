@@ -14,6 +14,7 @@ import { parseHostConfig } from "../platform/config.ts";
 import { migrate } from "../platform/db.ts";
 import { memorySecrets } from "../platform/secrets.ts";
 import { defined } from "../testing/defined.ts";
+import { programs } from "../testing/hermetic.ts";
 import { asDevice, clientPost, pairDevice } from "../testing/paired-device.ts";
 import type { SandboxStatus } from "./sandbox.ts";
 
@@ -167,6 +168,30 @@ describe("endpoint hardening", () => {
     lease.release();
     expect((await post(url, { authorization: `Bearer ${token}` })).status).toBe(401);
     await closeAll();
+  });
+
+  test("a token acts only as its own bot", async () => {
+    const sessions: (string | undefined)[] = [];
+    programs.set(FAKE_ENGINE, (p) => {
+      sessions.push(p.args[p.args.indexOf("--session") + 1]);
+      p.print({ success: true, data: { origin: "https://example.com", snapshot: "- text" } });
+      p.exit(0);
+    });
+    try {
+      const [a, b] = [newBot("a"), newBot("b")];
+      await enable(a);
+      await enable(b);
+      const [first, second] = [await connect(a), await connect(b)];
+      const open = { name: "browser_open", arguments: { url: "https://example.com" } };
+      await first.client.callTool(open);
+      expect(new Set(sessions)).toEqual(new Set([`tomte-${a}`]));
+      sessions.length = 0;
+      await second.client.callTool(open);
+      expect(new Set(sessions)).toEqual(new Set([`tomte-${b}`]));
+      await closeAll();
+    } finally {
+      programs.delete(FAKE_ENGINE);
+    }
   });
 
   test("revoking a bot revokes every token it holds", async () => {

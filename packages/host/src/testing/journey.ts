@@ -55,6 +55,7 @@ async function startHost({ flags = [], options = {} }: StartOptions, stops: (() 
     resumed: [],
     servers: [],
     codexPolicy: "untrusted",
+    piGate: true,
   };
   const bin = join(root, "bin");
   mkdirSync(bin);

@@ -92,6 +92,81 @@ journey(
   },
 );
 
+journey(
+  "Codex: each file of a change is asked about, and one denial declines it all",
+  async (start) => {
+    const host = await start();
+    await openBot(host, "codex");
+    host.world.script = async (t) =>
+      t.say((await t.edit(["free.txt", "../a.txt", "../b.txt"])) ? "changed" : "was refused");
+    const page = await host.page();
+
+    // The first is in the workspace, where a bot may write; the others are not.
+    await host.ok("/api/send", { text: "write them" });
+    const a = await page.next("approve");
+    expect(String(a.input)).toContain("a.txt");
+    await host.ok("/api/answer", { id: a.id, value: "allow" });
+    const b = await page.next("approve", 2);
+    expect(String(b.input)).toContain("b.txt");
+    await host.ok("/api/answer", { id: b.id, value: "deny" });
+    expect(await page.next("delta")).toMatchObject({ text: "was refused" });
+    await page.next("done");
+  },
+);
+
+journey("Codex: a file changed without asking ends the session", async (start) => {
+  const host = await start();
+  await openBot(host, "codex");
+  host.world.script = async (t) => void (await t.edit(["a.txt"], false));
+  const page = await host.page();
+  await host.ok("/api/send", { text: "write it" });
+  expect(await page.next("error")).toMatchObject({
+    message: expect.stringContaining("changed a file"),
+  });
+});
+
+journey(
+  "OpenCode: an allowed call does not cover another command on the same call",
+  async (start) => {
+    const host = await start();
+    await openBot(host, "opencode");
+    host.world.script = async (t) =>
+      t.say((await t.run("ls", "ls", "rm -rf /")) ? "ran it" : "was refused");
+    const page = await host.page();
+
+    await host.ok("/api/send", { text: "look around" });
+    const first = await page.next("approve");
+    await host.ok("/api/answer", { id: first.id, value: "allow" });
+    // The same question again needs no second card; another command does.
+    const other = await page.next("approve", 2);
+    expect(String(other.input)).toContain("rm -rf /");
+    await host.ok("/api/answer", { id: other.id, value: "deny" });
+    expect(await page.next("delta")).toMatchObject({ text: "was refused" });
+    expect(host.world.ran).toEqual(["ls", "ls"]);
+  },
+);
+
+journey("Pi gets no message when its approval gate is not running", async (start) => {
+  const host = await start();
+  await openBot(host, "pi");
+  const page = await host.page();
+  const refused = { message: expect.stringContaining("did not load Tomte's rules") };
+
+  // Not from the start, and not when it goes away between two messages.
+  host.world.piGate = false;
+  await host.ok("/api/send", { text: "one" });
+  expect(await page.next("error")).toMatchObject(refused);
+  expect(host.world.heard).toEqual([]);
+
+  host.world.piGate = true;
+  await host.ok("/api/send", { text: "two" });
+  await page.next("done");
+  host.world.piGate = false;
+  await host.ok("/api/send", { text: "three" });
+  expect(await page.next("error", 2)).toMatchObject(refused);
+  expect(host.world.heard).toHaveLength(1);
+});
+
 journey("an approval answered after 24 hours is refused and runs nothing", async (start) => {
   let now = Date.now();
   const host = await start({ options: { now: () => now } });

@@ -228,6 +228,8 @@ export interface Running {
   args: string[];
   env: Record<string, string | undefined>;
   cwd: string;
+  /** What the host handed over on descriptor 3; undefined when it opened none. */
+  handed: string | undefined;
   /** Writes one line to stdout: text as it is, anything else as JSON. */
   print: (line: unknown) => void;
   /** Calls `listener` with each line of stdin, read as JSON. */
@@ -245,13 +247,14 @@ interface StartOptions {
   cwd?: string;
   env?: Record<string, string | undefined>;
   signal?: AbortSignal;
+  stdio?: string | string[];
 }
 
 class MemoryChild extends EventEmitter {
   readonly stdin = new PassThrough();
   readonly stdout = new PassThrough();
   readonly stderr = new PassThrough();
-  readonly stdio = [this.stdin, this.stdout, this.stderr, new PassThrough()];
+  readonly stdio: PassThrough[] = [this.stdin, this.stdout, this.stderr];
   pid: number | undefined = PID;
   exitCode: number | null = null;
   readonly signalCode = null;
@@ -266,6 +269,7 @@ class MemoryChild extends EventEmitter {
       queueMicrotask(() => this.emit("error", missing));
       return;
     }
+    if (Array.isArray(o.stdio) && o.stdio[3] === "pipe") this.stdio.push(new PassThrough());
     o.signal?.addEventListener("abort", () => this.kill());
     setImmediate(() => {
       this.emit("spawn");
@@ -274,6 +278,7 @@ class MemoryChild extends EventEmitter {
         args,
         env: o.env ?? process.env,
         cwd: o.cwd ?? process.cwd(),
+        handed: (this.stdio[3]?.read() as Buffer | null | undefined)?.toString(),
         print: (line) =>
           this.stdout.write((typeof line === "string" ? line : JSON.stringify(line)) + "\n"),
         onMessage: (l) => (listener = l),
