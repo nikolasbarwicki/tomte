@@ -720,7 +720,7 @@ export function createChats(deps: ChatsDeps): Chats {
       },
       onBusy: () => setPresence(chat(), "typing"),
       onEvent: (e) => {
-        if (e.type === "compacted") emit(chat(), e);
+        if (e.type === "compacted" || e.type === "info") emit(chat(), e);
       },
       onTurn: (out) => frontTurnEnded(chat(), out),
       onRest: () => void frontRests(chat()),

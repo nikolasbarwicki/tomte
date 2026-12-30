@@ -1,10 +1,12 @@
-/** What a turn shows while it runs: a new block of text and its pieces, a tool call, a compaction of the context. */
+/** What a turn shows while it runs: a new block of text and its pieces, a tool call, a compaction of the context, a host line. */
 export type TurnEvent =
   | { type: "text_start" }
   | { type: "delta"; text: string }
   /** `input` is the call's input as JSON. */
   | { type: "tool"; name: string; input: string }
-  | { type: "compacted"; trigger: "manual" | "auto"; preTokens: number };
+  | { type: "compacted"; trigger: "manual" | "auto"; preTokens: number }
+  /** A line from the host in the chat. */
+  | { type: "info"; text: string };
 
 /** What a session tells the host: what the turn shows, and the end of a block of text, from a harness that says so before the next event. */
 export type SessionEvent = TurnEvent | { type: "text_end" };

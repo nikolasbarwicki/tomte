@@ -254,7 +254,7 @@ export class HarnessThread implements BotThread {
     return !!this.live;
   }
 
-  private async open() {
+  private async open(onEvent: ((e: TurnEvent) => void) | undefined) {
     const { harness, delegate, role, memory } = this.o;
     const { traits } = harness;
     await harness.ready();
@@ -265,6 +265,7 @@ export class HarnessThread implements BotThread {
     this.skillDirs = skills.map((s) => s.path);
     const lease = this.o.hostServers?.();
     let session: HarnessSession | undefined;
+    const resume = this.nativeId;
     const opening = new AbortController();
     opening.signal.addEventListener("abort", () => session?.close());
     const late = setTimeout(
@@ -281,7 +282,7 @@ export class HarnessThread implements BotThread {
       const promptOf = role ? role.prompt.bind(role) : systemPromptAppend;
       session = await harness.open(
         {
-          resume: this.nativeId,
+          resume,
           sessionId: this.sessionId,
           model: this.model,
           effort: this.effort,
@@ -317,6 +318,12 @@ export class HarnessThread implements BotThread {
       this.nativeId = session.nativeId;
       if (this.o.logFile !== undefined && !session.resumed)
         startSessionLog(this.o.logFile, session.nativeId);
+      // Said here: from now on the new session is the one resumed, also when this turn fails.
+      if (resume !== undefined && !session.resumed)
+        onEvent?.({
+          type: "info",
+          text: `${harness.name} could not resume its earlier session, so the bot starts without the conversation so far.`,
+        });
       // A model or effort picked while the harness was starting.
       await session.configure({ model: this.model, effort: this.effort });
       this.live = {
@@ -394,7 +401,7 @@ export class HarnessThread implements BotThread {
         throw new Error(
           `${name} would run what ${file} names without asking you, so Tomte does not start a turn there. Move or delete it, or use another harness for this bot.`,
         );
-      if (!this.live) await this.open();
+      if (!this.live) await this.open(onEvent);
       const live = this.live;
       if (this.closedMidSend || !live) throw new Error("thread closed while opening");
       this.record({ kind: "user", texts: [text], at: Date.now(), byApp: false });

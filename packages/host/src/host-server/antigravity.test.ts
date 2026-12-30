@@ -525,6 +525,11 @@ describe("an Antigravity bot", () => {
     ).toContain(lost);
     const replacement = defined(promptedSessions(h).at(-1), "replacement session");
     expect(replacement).not.toBe(lost);
+    const forgot = () =>
+      of("info").filter((e) => String(e.text).includes("could not resume its earlier session"));
+    expect(forgot()).toHaveLength(1);
+    await send(h, "once more");
+    expect(forgot()).toHaveLength(1);
     page!.stop();
 
     await h.restart();
