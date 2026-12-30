@@ -10,7 +10,7 @@
 //                  without a permission request, as a CLI that never asks), reply `reply`
 //                  (`echo: <message>` when left out) in two pieces `pauseMs` apart, end on `stopReason` (`end_turn`) or fail with `error`. `once` runs the script
 //                  for one prompt only; `after` is a command an OpenCode wants once the turn has ended, `afterMcp` an MCP tool
-//                  called then without asking
+//                  called then without asking. `requests` (OpenCode) are permission requests about one tool call, asked in turn until one is refused
 // A rejected permission ends the turn with no text: with `end_turn`, as agy 1.6.3 and 1.6.5 do, or with `cancelled`, as OpenCode 2.7.0 does.
 // OpenCode 2.7.0 also takes its permission rules from its configuration, announces a tool call before its input, asks twice
 // about a command that names a path outside its folder, runs a message that starts with `/` as a command of its own, and reports what
@@ -65,6 +65,7 @@ type Script = {
   once?: boolean;
   after?: string;
   afterMcp?: McpCall;
+  requests?: { name: string; kind?: string; rawInput: object; locations?: { path: string }[] }[];
 };
 type Session = { model: string; effort: string | null; mode: string };
 type McpEntry = { name: string; url?: string; headers?: { name: string; value: string }[] };
@@ -176,20 +177,26 @@ async function opencodeAsks(sessionId: string, tool: string, kind: string, rawIn
   });
   if (effect === "allow") return true;
   const times = / \/(etc|tmp)\//.test(JSON.stringify(rawInput)) ? 2 : 1;
-  for (let i = 0; i < times; i++) {
-    const answer = (await ask("session/request_permission", {
-      sessionId,
-      toolCall: { ...call, name: tool, status: "pending", rawInput },
-      options: [
-        { optionId: "once", name: "Allow once", kind: "allow_once" },
-        { optionId: "always", name: "Always allow", kind: "allow_always" },
-        { optionId: "reject", name: "Reject", kind: "reject_once" },
-      ],
-    })) as { outcome: { outcome: string; optionId?: string } };
-    record({ type: "permission", tool, outcome: answer.outcome });
-    if (answer.outcome.optionId !== "once") return false;
-  }
+  for (let i = 0; i < times; i++)
+    if (!(await opencodeRequest(sessionId, { ...call, name: tool, rawInput }))) return false;
   return true;
+}
+
+async function opencodeRequest(
+  sessionId: string,
+  toolCall: { name: string; [field: string]: unknown },
+) {
+  const answer = (await ask("session/request_permission", {
+    sessionId,
+    toolCall: { ...toolCall, status: "pending" },
+    options: [
+      { optionId: "once", name: "Allow once", kind: "allow_once" },
+      { optionId: "always", name: "Always allow", kind: "allow_always" },
+      { optionId: "reject", name: "Reject", kind: "reject_once" },
+    ],
+  })) as { outcome: { outcome: string; optionId?: string } };
+  record({ type: "permission", tool: toolCall.name, outcome: answer.outcome });
+  return answer.outcome.optionId === "once";
 }
 
 async function callTool(servers: McpEntry[], { server, tool, args = {} }: McpCall) {
@@ -238,6 +245,11 @@ async function prompt(params: { sessionId: string; prompt: { text?: string }[] }
       messageId: randomUUID(),
       content: { type: "text", text: script.before },
     });
+  if (script.requests) {
+    const toolCallId = randomUUID();
+    for (const request of script.requests)
+      if (!(await opencodeRequest(sessionId, { toolCallId, ...request }))) return DENIED;
+  }
   const command = script.shell ?? script.execute;
   if (command !== undefined) {
     const allowed = isOpenCode

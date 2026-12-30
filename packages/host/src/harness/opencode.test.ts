@@ -62,6 +62,10 @@ describe("what the host decides on", () => {
   });
 
   test.each([
+    ["grep", { value: JSON.stringify({ pattern: "key", path: "~/.ssh" }) }],
+    ["glob", { value: JSON.stringify({ pattern: "*", path: "~/.ssh" }) }],
+    ["grep", { pattern: "key", value: "{}" }],
+    ["glob", { path: "~/.ssh" }],
     ["glob", { pattern: "../*.env" }],
     ["glob", { pattern: "/etc/ho*" }],
     ["glob", { pattern: "{a,../../b}/*" }],
@@ -142,6 +146,20 @@ describe("a session", () => {
       { type: "tool", name: "Bash", input: JSON.stringify(tool.input) },
     ]);
   });
+
+  const read = { name: "read", kind: "read", rawInput: { path: "a" }, locations: [{ path: "a" }] };
+  test.each([
+    ["kind", { ...read, kind: "other" }],
+    ["location", { ...read, locations: [{ path: "/etc" }] }],
+  ])(
+    "a second request on a call that was allowed is decided again when its %s differs",
+    async (_what, second) => {
+      const { session, decided } = await open(true, { requests: [read, second] });
+      await session.prompt("go");
+      const tool = { name: "Read", input: { file_path: "a" } };
+      expect(decided).toEqual([tool, tool]);
+    },
+  );
 
   test("a turn that a denial ended is done; one that OpenCode cancelled by itself is not", async () => {
     const denied = await open(false, { execute: "touch x" });

@@ -137,8 +137,14 @@ class LiveAcpSession implements HarnessSession {
   private cost: { before: number | undefined; now?: number | undefined };
   /** The tool calls of this turn announced without their input. */
   private readonly announced = new Map<string, AcpToolCall>();
-  /** The decision on each announced call, as an agent may ask twice about one: OpenCode does for a path outside its folder. */
-  private readonly decided = new Map<string, { tool: string; decision: Promise<CallDecision> }>();
+  /**
+   * The decision on each announced call, as an agent may ask twice about one: OpenCode does for a path outside its folder. It holds
+   * only for a request of the same kind about the same call.
+   */
+  private readonly decided = new Map<
+    string,
+    { request: string; decision: Promise<CallDecision> }
+  >();
   private denied = false;
   /** False between turns: OpenCode wakes the model by itself when a command it moved to the background ends. */
   private prompted = false;
@@ -191,10 +197,11 @@ class LiveAcpSession implements HarnessSession {
       // Between turns nobody would see what the agent goes on to do; refused, it stops.
       if (sessionId !== nativeId || !this.prompted) return "deny";
       const tool = profile.canonicalTool(call, cwd);
-      const key = JSON.stringify(tool);
+      // The locations are part of the kind: a follow-up about a path the input does not name differs only there.
+      const request = JSON.stringify([tool, call.name, call.kind, call.locations]);
       const known = this.decided.get(call.toolCallId);
-      const decision = known?.tool === key ? known.decision : host.decide(tool);
-      this.decided.set(call.toolCallId, { tool: key, decision });
+      const decision = known?.request === request ? known.decision : host.decide(tool);
+      this.decided.set(call.toolCallId, { request, decision });
       if ((await decision).allow) return "allow";
       this.denied = true;
       return "deny";

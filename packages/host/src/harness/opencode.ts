@@ -27,6 +27,17 @@ const ToolInput = z
   .loose()
   .catch({});
 
+/**
+ * A search input that can be read as it is. OpenCode unwraps and decodes an input sent as `{ value: "<JSON>" }` before it runs it, so
+ * one with that wrapper, or without the fields the tool requires, may search somewhere its visible fields do not say.
+ */
+const Search = z.looseObject({
+  pattern: z.string(),
+  path: z.string().optional(),
+  include: z.string().optional(),
+  value: z.never().optional(),
+});
+
 /** Whether a glob can reach out of the folder it is searched in. */
 const leaves = (glob: string) => /(^|[{,])[/\\~]|\.\.|:/.test(glob);
 
@@ -59,6 +70,7 @@ export function opencodeTool(call: AcpToolCall, cwd: string): ToolCall {
       break;
     case "grep":
     case "glob": {
+      if (!Search.safeParse(call.rawInput).success) break;
       const files = call.name === "glob" ? input.pattern : input.include;
       if (files === undefined || !leaves(files))
         return { name: "Read", input: { file_path: path ?? cwd } };
