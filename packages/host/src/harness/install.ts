@@ -3,10 +3,13 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import type { HarnessId } from "@tomte/contract/events";
 import { z } from "zod";
+
+import { acquireDataRootLock, DataRootLocked } from "../platform/data-root-lock.ts";
 
 /** What a release is built for. */
 export interface CliPlatform {
@@ -137,6 +140,23 @@ async function findFile(dir: string, name: string): Promise<string | undefined> 
   return undefined;
 }
 
+const LOCK_WAIT_MS = 5 * 60_000;
+
+/** Holds `root` against every other install of it, in this process or another, as the command line's beside the host's. */
+async function lockRoot(root: string) {
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      return acquireDataRootLock(root);
+    } catch (e) {
+      if (!(e instanceof DataRootLocked)) throw e;
+      if (Date.now() >= deadline)
+        throw new Error(`another install into ${root} has not ended`, { cause: e });
+      await sleep(50);
+    }
+  }
+}
+
 /**
  * Downloads a release, checks it against its published checksum and makes it `root`'s managed copy; resolves with the binary.
  * Nothing a lookup would find is written unless the checksum matched and the release holds the binary: it is unpacked next to
@@ -150,7 +170,17 @@ export async function installCli(
   const platform = o.platform ?? hostPlatform();
   const release = await download(cli.source, platform, o.fetch ?? fetch);
   const exe = platform.os === "win32" ? `${cli.binary}.exe` : cli.binary;
-  await mkdir(root, { recursive: true });
+  // Also creates `root`.
+  const lock = await lockRoot(root);
+  try {
+    return await place(root, exe, release);
+  } finally {
+    lock.release();
+  }
+}
+
+/** Makes `release` the managed copy of `root`, which the caller holds. */
+async function place(root: string, exe: string, release: Release): Promise<string> {
   // What an install that was killed left behind.
   for (const name of await readdir(root))
     if (name.startsWith(".tmp-")) await rm(join(root, name), { recursive: true, force: true });

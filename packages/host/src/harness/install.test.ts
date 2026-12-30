@@ -105,6 +105,20 @@ describe.skipIf(process.platform === "win32")("installing a release", () => {
     expect(readdirSync(join(dir, "root")).sort()).toEqual(["1.0.0", "current"]);
   });
 
+  // The command line's `install-cli` against the Install button in Settings.
+  test("installs of the same release at once all succeed", async () => {
+    const bytes = Buffer.from(script("1.0.0"));
+    const fetch = serving({ SHA256SUMS: `${sha256(bytes)}  bare\n`, "/v1.0.0/bare": bytes });
+    const one = () => install(github("bare"), fetch);
+    // Nothing to unpack, so the two reach the folder together.
+    for (let round = 0; round < 20; round++) {
+      const [first, second] = await Promise.all([one(), one()]);
+      expect(second).toBe(first);
+      expect(run(first)).toBe("fake-cli 1.0.0");
+    }
+    expect(readdirSync(join(dir, "root")).sort()).toEqual(["current", "v1.0.0"]);
+  });
+
   test("a GitHub archive and a bare binary are found and run", async () => {
     for (const [asset, bytes] of [
       ["cli.tar.gz", tgz({ [BINARY]: script("2.0.0") })],
