@@ -23,6 +23,8 @@ export interface Turn {
   /** The session the CLI was started for. Claude Code only: the host names it on the command line. */
   session: string;
   say(text: string): void;
+  /** Ends the turn in an error that says `error`, once the script returns. Claude Code only. */
+  fail(error: string): void;
   /**
    * Asks to run a shell command, as this CLI asks; when allowed it goes to `CliWorld.ran`. OpenCode may then ask again on the same call:
    * it does so for each of `again`, up to the first refusal.
@@ -65,6 +67,9 @@ const PI_GATE_ENV = "TOMTE_PI_GATE";
 
 const noTools = () => Promise.reject(new Error("this scripted CLI calls no MCP tools"));
 const noEdits = () => Promise.reject(new Error("only the scripted Codex changes files"));
+const noFailures = () => {
+  throw new Error("only the scripted Claude Code fails a turn");
+};
 
 /** Requests a CLI sent and waits for the answer of, by id. */
 class Asked<T> {
@@ -189,11 +194,15 @@ const claude =
       p.print({ parent_tool_use_id: null, uuid: randomUUID(), session_id: session, ...message });
     async function turn(text: string) {
       let said = "";
+      let error: string | undefined;
       world.heard.push({ session, text });
       await world.script({
         text,
         session,
         edit: noEdits,
+        fail(why) {
+          error = why;
+        },
         say(words) {
           said += words;
           const stream = (event: object) => emit({ type: "stream_event", event });
@@ -235,9 +244,9 @@ const claude =
       });
       emit({
         type: "result",
-        subtype: "success",
-        is_error: false,
-        result: said,
+        ...(error === undefined
+          ? { subtype: "success", is_error: false, result: said }
+          : { subtype: "error_during_execution", is_error: true, errors: [error] }),
         duration_ms: 1,
         duration_api_ms: 1,
         num_turns: 1,
@@ -318,6 +327,7 @@ const codex =
         text,
         session: threadId,
         use: noTools,
+        fail: noFailures,
         say: (delta) => notify("item/agentMessage/delta", { itemId: randomUUID(), delta }),
         async run(command) {
           const itemId = randomUUID();
@@ -430,6 +440,7 @@ const acp =
           text,
           session: sessionId,
           edit: noEdits,
+          fail: noFailures,
           async use(server, tool, args) {
             const { url, headers } = defined(
               servers.find((s) => s.name === server),
@@ -541,6 +552,7 @@ async function runPi(world: CliWorld, p: Running) {
       session: sessionId,
       use: noTools,
       edit: noEdits,
+      fail: noFailures,
       say(words) {
         event("text_start");
         event("text_delta", words);
