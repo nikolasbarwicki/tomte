@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { HarnessSession } from "../harness/index.ts";
+import type { HarnessSession, SessionHost } from "../harness/index.ts";
 import { HarnessThread, type SessionOpening } from "./harness-thread.ts";
 
 let dir: string;
@@ -13,10 +13,14 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 /** A thread on a harness whose session opens when `start` is called; `configured` is what the session was last set to. */
-function thread(logFile?: string) {
+function thread(logFile?: string, projectFiles?: readonly string[]) {
   const starting = Promise.withResolvers<void>();
   const asked = Promise.withResolvers<void>();
-  const state = { configured: {}, closed: false };
+  const state = {
+    configured: {},
+    closed: false,
+    decide: undefined as SessionHost["decide"] | undefined,
+  };
   const session = (o: SessionOpening): HarnessSession => {
     state.configured = { model: o.model, effort: o.effort };
     return {
@@ -40,8 +44,10 @@ function thread(logFile?: string) {
         denial: "continues",
       },
       takesIntegrations: true,
+      projectFiles,
       ready: async () => {},
-      open: async (o) => {
+      open: async (o, host) => {
+        state.decide = host.decide;
         const opened = session(o);
         asked.resolve();
         await starting.promise;
@@ -82,4 +88,14 @@ test("a session whose log cannot be written is closed", async () => {
   await expect(t.send("hi")).rejects.toThrow();
   expect(state.closed).toBe(true);
   expect(t.isLive).toBe(false);
+});
+
+test("a write into a folder of the harness's project files asks, though it is in the workspace", async () => {
+  const { t, state, start } = thread(undefined, [".stub/hooks.json"]);
+  start();
+  await t.send("hi");
+  const write = (file_path: string) => state.decide?.({ name: "Write", input: { file_path } });
+  expect(await write(".stub/notes.md")).toMatchObject({ allow: false });
+  expect(await write("notes.md")).toMatchObject({ allow: true });
+  t.close();
 });
