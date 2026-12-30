@@ -4,7 +4,6 @@ import type { ServerResponse } from "node:http";
 import type { z } from "zod";
 
 import type { Browser } from "../../browser/index.ts";
-import type { Channels } from "../../channels/index.ts";
 import type { DeviceAuth } from "../../device-auth/index.ts";
 import type { Events as ExternalEvents } from "../../events/index.ts";
 import type { ClaudeAccess, HarnessDirectory } from "../../harness/index.ts";
@@ -52,7 +51,6 @@ export interface ApiContext {
   /** The secrets backend: the custom Claude provider is kept there. */
   secrets: SecretStore;
   devices: DeviceAuth;
-  channels: Channels;
   /** Which device each request came from, and the responses still open for it. */
   sessions: DeviceSessions;
   events: EventStream;

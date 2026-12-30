@@ -21,8 +21,8 @@ export function createHostStatus(o: {
   upkeep: Upkeep;
 }): {
   current(): HostStatus;
-  /** A status, by default the current one, as the page's stream carries it. */
-  event(status?: HostStatus): { type: "host-status"; status: SentHostStatus };
+  /** The current status as the page's stream carries it. */
+  event(): { type: "host-status"; status: SentHostStatus };
 } {
   const claudeStatus = (): HarnessStatus => {
     const { state, ...rest } = o.claude.status();
@@ -55,9 +55,9 @@ export function createHostStatus(o: {
   };
   return {
     current,
-    event: (status = current()) => ({
+    event: () => ({
       type: "host-status",
-      status: sentHostStatus(status, o.claude.status()),
+      status: sentHostStatus(current(), o.claude.status()),
     }),
   };
 }

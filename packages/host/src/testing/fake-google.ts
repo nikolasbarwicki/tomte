@@ -1,4 +1,4 @@
-// A fake Google for tests (prior art: fake-telegram.ts): the OAuth consent page and token endpoint, and the hosted MCP servers (`mcp`, in
+// A fake Google for tests: the OAuth consent page and token endpoint, and the hosted MCP servers (`mcp`, in
 // `fake-google-mcp.ts`), on one loopback origin. `HostServerOptions.google` takes `endpoints`; nothing here ever reaches
 // accounts.google.com, oauth2.googleapis.com or a hosted MCP server. It records every request (`requests`), so a test can say what the
 // host asked for and with which bearer token. To make a route misbehave (a token refusal, a 503) script it with `respond`, and a tool

@@ -31,7 +31,7 @@ export interface PresenceOptions {
 
 export interface Presence {
   /**
-   * The owner did something (any request from a paired device except the event stream; a channel's message or button).
+   * The owner did something (any request from a paired device except the event stream).
    * At most one write a minute; one that is written ends the absence.
    */
   touch(at?: number): void;
@@ -41,7 +41,7 @@ export interface Presence {
 
 /**
  * The owner's presence: the time of their last action, kept in the database so a restart does not reset it. Features tell it what
- * counts as an action (`touch`) and what an absence does (`warn`, `pause`, `returned`); it knows nothing of routines or channels.
+ * counts as an action (`touch`) and what an absence does (`warn`, `pause`, `returned`); it knows nothing of routines.
  */
 export function createPresence(o: PresenceOptions): Presence {
   const store = createPresenceStore(o.db);

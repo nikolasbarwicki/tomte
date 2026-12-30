@@ -67,7 +67,7 @@ export interface SmokeOptions {
   hostFlags?: (runDir: string) => string[] | Promise<string[]>;
   /** The environment the host's configuration is read from, such as `TOMTE_ASK_APPROVAL`; the process environment is left alone. */
   env?: Record<string, string>;
-  /** The host's timing overrides, the channel adapters it runs and where Telegram's API is (`startHandoffHost`'s fourth argument). */
+  /** The host's timing and endpoint overrides (`startHandoffHost`'s fourth argument). */
   timing?: Parameters<typeof startHandoffHost>[3];
   /** Which CLIs the host starts with (`startHandoffHost`'s sixth argument); Claude and the fake `agy` when omitted. */
   clis?: Parameters<typeof startHandoffHost>[5];

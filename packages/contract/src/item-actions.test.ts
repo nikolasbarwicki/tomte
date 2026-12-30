@@ -43,6 +43,7 @@ test("failed, done and stopped items each offer their own buttons", () => {
   ]);
 });
 
-test("a kind this function does not know has no actions", () => {
+test("a notice and a kind this function does not know have no actions", () => {
+  expect(itemActions(item("notice"))).toEqual([]);
   expect(itemActions(item("some-later-kind"))).toEqual([]);
 });

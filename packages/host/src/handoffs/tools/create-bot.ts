@@ -8,8 +8,7 @@ import { errorResult, jsonResult } from "./result.ts";
 const MAX_BOTS = 20;
 
 /**
- * Sized so the approval card, which shows exactly these arguments, stays under the cap beyond which a card on a channel offers
- * Deny only (`wait-cards.ts`).
+ * Sized so the approval card, which shows exactly these arguments, stays short enough for the owner to read whole.
  */
 const MAX_NAME_LENGTH = 80;
 const MAX_PURPOSE_LENGTH = 400;

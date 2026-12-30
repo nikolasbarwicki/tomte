@@ -177,14 +177,10 @@ export async function startHandoffHost(
   ui?: UiAssets,
   /** Stands in for the OS file manager, so a test sees what the host would reveal and never launches one. */
   reveal?: HostServerOptions["reveal"],
-  /** Overrides for the host's timing, so a test need not wait out the defaults, the channel adapters it runs and where Telegram's API is. */
+  /** Overrides for the host's timing and endpoints, so a test need not wait out the defaults or reach a real service. */
   timing?: Pick<
     HostServerOptions,
     | "frontIdleMs"
-    | "channelAdapters"
-    | "telegram"
-    | "cards"
-    | "notices"
     | "absenceCheckMs"
     | "lockedTools"
     | "google"

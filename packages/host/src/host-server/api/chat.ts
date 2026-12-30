@@ -52,7 +52,7 @@ export function chatRoutes({
         if (!mentions.some((m) => m.id === target.id))
           mentions.push({ id: target.id, name: target.name });
       }
-      const sent = await chats.send(
+      const sent = chats.send(
         chat.bot.id,
         [withMentions(text, mentions), ...attachmentTags(files, attachments)]
           .filter(Boolean)
@@ -63,7 +63,7 @@ export function chatRoutes({
         answer,
       );
       if (sent.outcome === "refused") return json(res, { error: sent.reason }, 409);
-      // The conversation is here now: the bot's replies stop going to the phone.
+      // When the owner last wrote to each bot chooses the harness of a new one.
       setOrigin(db, chat.bot.id, "web", Date.now());
       if (sent.outcome === "queued")
         return json(res, { ok: true, outcome: "queued", queued: sent.queued });

@@ -6,7 +6,6 @@ import { InvalidBody, readJsonObject } from "../../platform/json-body.ts";
 import { UPLOAD_PATH } from "../boundary.ts";
 import { json, type Handler } from "../http.ts";
 import { botRoutes } from "./bots.ts";
-import { channelApi } from "./channels.ts";
 import { chatRoutes } from "./chat.ts";
 import type { ApiContext, ApiRequest } from "./context.ts";
 import { deviceApi } from "./devices.ts";
@@ -40,7 +39,6 @@ export function createApi(ctx: ApiContext): Handler {
     if (path === UPLOAD_PATH) return uploadFile(ctx, req, res, query);
     const b = await readJsonObject(req);
     if (path.startsWith("/api/devices/")) return deviceApi(ctx, req, res, path, b);
-    if (path.startsWith("/api/channels/")) return channelApi(ctx, res, path, b);
     if (path.startsWith("/api/routines/")) return routineApi(ctx, res, path, b);
     if (path.startsWith("/api/integrations/")) return integrationApi(ctx, res, path, b);
     const r: ApiRequest = { res, path, query, parse: (schema) => schema.parse(b) };

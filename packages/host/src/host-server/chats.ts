@@ -95,12 +95,10 @@ export interface ChatsDeps extends ThreadEnv {
   routinesEvent(botId: string): RoutinesEvent;
   workEvent(botId: string): WorkEvent;
   broadcast: (e: HostEvent) => void;
-  /** A bot said something in its chat: a standard turn's answer, a background-tasks front's reply or one of its reports; not a scheduled run's turn. The host sends it on to the channel the owner writes from. */
-  botSaid(botId: string, text: string): void;
 }
 
-/** What happened to a message the user sent, as the web UI and every channel see it. */
-export type SendOutcome =
+/** What happened to a message the user sent. */
+type SendOutcome =
   | { outcome: "answered"; ask: string }
   | { outcome: "queued"; queued: string }
   | { outcome: "sent" }
@@ -127,7 +125,7 @@ export interface OpenChat {
 }
 
 /** What a user message carries besides its text: the bots it mentions and the files and folders attached to it. */
-export type MessageRefs = { mentions: Mention[]; attachments: Attachment[] };
+type MessageRefs = { mentions: Mention[]; attachments: Attachment[] };
 
 /** What `ask_user` returns when the owner has not answered by the time the harness would give up on the call. */
 const LATE_ANSWER =
@@ -135,9 +133,6 @@ const LATE_ANSWER =
 
 const lateApproval = (tool: string) =>
   `The request to use ${tool} was sent to the owner, who has not answered yet. Nothing was run. The answer will arrive later as a message in this conversation. End your turn now: do not retry and do not work around it.`;
-
-/** A message that carries nothing besides its text. */
-export const NO_REFS: MessageRefs = { mentions: [], attachments: [] };
 
 /** The refs as a transcript event carries them: an empty list is left out. */
 const shownRefs = ({ mentions, attachments }: MessageRefs) => ({
@@ -153,13 +148,12 @@ export interface Chats {
   /** Delivers what `deliver` held while the gate was closed (an update draining or applying); called when the gate reopens. */
   releaseHeld(): void;
   /**
-   * Gives the user's message to a bot, shown or not, or resolves a question it asked, and returns what happened. The web route and every channel use this one function.
+   * Gives the user's message to the bot the page shows, or resolves a question it asked, and returns what happened.
    * With `eventId` the message answers that needs-you item, and the host decides where the answer goes:
    * - `answered`: the bot has a pending question linked to this item; it receives `answer` (the message when omitted) as the question's answer, and the item is closed as acted. No chat message is created, and queued answers to the item are cancelled.
    * - `queued`: the bot is busy; the item is closed only when the entry is delivered, never on queueing.
    * - `sent`: the message is shown and the turn runs; the item is closed as it starts. A background-tasks bot always answers `sent` (its front answers it after the turn it is in) and never `queued`.
-   * - `refused`: the bot does not exist, the item is not open for this bot any more, an answer to it is already queued, or the host is draining for an update (`UPDATING`; an answer to a question a turn is waiting on is still `answered`, since it ends work).
-   * A bot that has no chat open gets one for the message, released again when nothing is left running in it.
+   * - `refused`: the bot does not exist or has no chat open, the item is not open for this bot any more, an answer to it is already queued, or the host is draining for an update (`UPDATING`; an answer to a question a turn is waiting on is still `answered`, since it ends work).
    */
   send(
     botId: string,
@@ -168,7 +162,7 @@ export interface Chats {
     refs: MessageRefs,
     eventId?: string,
     answer?: string,
-  ): Promise<SendOutcome>;
+  ): SendOutcome;
   /** Shows an event in a bot's chat if it has one. */
   emitTo(botId: string, e: ServerEvent): void;
   /** Gives the external-event rows already in a bot's chat their new state, shown live when the chat is. */
@@ -369,7 +363,6 @@ export function createChats(deps: ChatsDeps): Chats {
     emit(chat, e);
     if (e.type !== "report") return;
     recordMessage(db, chat.bot.id, { from: "bot", text: e.text, at: Date.now() });
-    deps.botSaid(chat.bot.id, e.text);
     announceBots();
   }
 
@@ -463,10 +456,8 @@ export function createChats(deps: ChatsDeps): Chats {
     if (out instanceof Error) emit(chat, { type: "error", message: out.message });
     else {
       emit(chat, { type: "done" });
-      if (out.text.trim()) {
+      if (out.text.trim())
         recordMessage(db, chat.bot.id, { from: "bot", text: out.text, at: Date.now() });
-        deps.botSaid(chat.bot.id, out.text);
-      }
     }
   }
 
@@ -493,11 +484,8 @@ export function createChats(deps: ChatsDeps): Chats {
     try {
       out = await chat.thread.send(text, (e) => showTurnEvent(chat, e));
       emit(chat, { type: "done" });
-      if (out.text.trim()) {
+      if (out.text.trim())
         recordMessage(db, chat.bot.id, { from: "bot", text: out.text, at: Date.now() });
-        // A scheduled run's output is its routine's to report (the result notice), not a message of the conversation.
-        if (chat.routineRun === undefined) deps.botSaid(chat.bot.id, out.text);
-      }
       const usage = await chat.thread
         .contextUsage()
         .catch((e) => console.error(`[host] context usage failed: ${(e as Error).message}`));
@@ -864,15 +852,17 @@ export function createChats(deps: ChatsDeps): Chats {
     return true;
   }
 
-  /** Gives a message to a bot's chat, whether or not the page shows it; see `Chats.send`. */
-  function sendIn(
-    chat: Chat,
+  function send(
+    botId: string,
     text: string,
     shown: string,
     refs: MessageRefs,
     eventId?: string,
     answer?: string,
   ): SendOutcome {
+    const chat = chats.get(botId);
+    // A bot being deleted is in the trash before its chat closes.
+    if (!chat || !getBot(dataRoot, botId)) return { outcome: "refused", reason: "no such bot" };
     if (eventId !== undefined) {
       if (!deps.items.isOpen(chat.bot.id, eventId))
         return { outcome: "refused", reason: "that item is already handled" };
@@ -907,27 +897,6 @@ export function createChats(deps: ChatsDeps): Chats {
     void turn(chat, text);
     if (eventId !== undefined) deps.items.acted(chat.bot.id, eventId, answer ?? shown);
     return { outcome: "sent" };
-  }
-
-  async function send(
-    botId: string,
-    text: string,
-    shown: string,
-    refs: MessageRefs,
-    eventId?: string,
-    answer?: string,
-  ): Promise<SendOutcome> {
-    const bot = getBot(dataRoot, botId);
-    if (!bot) return { outcome: "refused", reason: "no such bot" };
-    let chat = chats.get(botId);
-    if (!chat) {
-      const t = await deps.transcript(bot);
-      chat = chats.get(botId) ?? createChat(bot, t);
-    }
-    const outcome = sendIn(chat, text, shown, refs, eventId, answer);
-    // A chat opened only for this message is closed again unless the message started something in it.
-    release(chat);
-    return outcome;
   }
 
   async function applyEffort(chat: Chat, effort: string) {

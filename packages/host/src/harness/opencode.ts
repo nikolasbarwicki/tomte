@@ -235,7 +235,7 @@ const profile: AcpProfile = {
     };
   },
   canonicalTool: opencodeTool,
-  // `/automation` and `/goal` would make OpenCode work on its own, also at the word of someone in a channel.
+  // `/automation` and `/goal` would make OpenCode work on its own.
   promptText: (text) => (text.trimStart().startsWith("/") ? `\u200b${text.trimStart()}` : text),
 };
 
