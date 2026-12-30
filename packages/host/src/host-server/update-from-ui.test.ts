@@ -463,3 +463,27 @@ test("a card answered while an update drains reaches the bot after the update re
   await h.until(() => outcomes().length === 1);
   expect(outcomes()[0]).toContain('"Which branch?": release');
 });
+
+test("a task's answer held while an update drains goes to the task, not the front, once the drain is cancelled", async () => {
+  const GOAL = "tidy the invoices";
+  let tasks = "";
+  const { h, id, run } = await drainingWithCard(async (h) => {
+    tasks = await backgroundTasksBot(h);
+    h.loopScript(
+      startsTask(GOAL, { agent: "worker" }),
+      taskDoes(GOAL, [calls("ask_user", { question: "Which folder?" }, "host")]),
+    );
+    await say(h, GOAL);
+  });
+  const given = () => tasksHeard(h, tasks).filter((t) => t.text.includes("ZANZIBAR"));
+  expect((await h.ui("/api/answer", { id, value: "ZANZIBAR" })).status).toBe(200);
+  expect(given()).toEqual([]);
+
+  await run({ op: "cancel" });
+  h.release();
+  await h.until(() => tasksOf(h, tasks).status(GOAL) === "done");
+  expect(given()).toHaveLength(1);
+  expect(h.messagesOf(tasks).filter((t) => t.includes(`<human-wait-result id="${id}">`))).toEqual(
+    [],
+  );
+});
