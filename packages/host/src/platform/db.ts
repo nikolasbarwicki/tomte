@@ -566,8 +566,7 @@ async function sweepVaultSecrets(db: Database, secrets: SecretStore): Promise<vo
     console.error(`[db] deleted ${deleted} of ${ids.length} stored website passwords`);
 }
 
-// Where the owner's latest message to each bot came from (`web` or a channel's kind), so the bot's replies go to the phone while the
-// conversation is there. One row per bot; it is in the database so a restart does not send the conversation back to the web.
+// When the owner last wrote to each bot, one row per bot; it chooses the harness of a new one. V37 drops `origin`.
 const SCHEMA_V29 = `
 CREATE TABLE IF NOT EXISTS chat_origins (
   bot_id TEXT PRIMARY KEY,
@@ -817,6 +816,35 @@ const SCHEMA_V36 = (db: Database) => {
     );
 };
 
+// The channels layer is gone: its tables go, with a routine's opt-in to a result on the phone and where the owner's latest message
+// came from. `chat_origins.set_at` stays. The Telegram bot token is deleted from the secret store before this step, by
+// `sweepChannelToken`.
+const SCHEMA_V37 = (db: Database) => {
+  db.run("DROP TABLE IF EXISTS channel_cards");
+  db.run("DROP TABLE IF EXISTS channel_link_codes");
+  db.run("DROP TABLE IF EXISTS channel_links");
+  for (const [table, column] of [
+    ["routines", "notify_result"],
+    ["chat_origins", "origin"],
+  ] as const) {
+    const have = db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
+    if (have.some((c) => c.name === column)) db.run(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+  }
+};
+
+/**
+ * Deletes the Telegram bot token (`channel-token:telegram`) from the secret store while `channel_links` still exists; V37 then drops
+ * the table. A no-op once it is gone. A token that cannot be deleted is logged and left. Logs go to stderr, as above.
+ */
+async function sweepChannelToken(db: Database, secrets: SecretStore): Promise<void> {
+  if (!tableNames(db).has("channel_links")) return;
+  try {
+    await secrets.delete("channel-token:telegram");
+  } catch (e) {
+    console.error(`[db] deleting the stored Telegram bot token failed: ${(e as Error).message}`);
+  }
+}
+
 const MIGRATIONS = [
   SCHEMA_V1,
   SCHEMA_V2,
@@ -854,6 +882,7 @@ const MIGRATIONS = [
   SCHEMA_V34,
   SCHEMA_V35,
   SCHEMA_V36,
+  SCHEMA_V37,
 ];
 
 /** The schema version this binary writes and the newest database it can open. */
@@ -897,7 +926,7 @@ export function migrate(db: Database): Database {
 
 const DB_FILE = "tomte.db";
 
-/** Opens the database in the data root, creating the directory and the file on first run; the vault's passwords are swept from `secrets` before the migrations drop it. */
+/** Opens the database in the data root, creating the directory and the file on first run; the secrets of removed features are swept from `secrets` before the migrations drop the tables that name them. */
 export async function openDb(dataRoot: string, secrets: SecretStore): Promise<Database> {
   mkdirSync(dataRoot, { recursive: true });
   const db = new Database(join(dataRoot, DB_FILE), { create: true });
@@ -905,6 +934,7 @@ export async function openDb(dataRoot: string, secrets: SecretStore): Promise<Da
     schemaVersion(db);
     await sweepVaultSecrets(db, secrets);
     await sweepOldGmailSecrets(db, secrets);
+    await sweepChannelToken(db, secrets);
     return migrate(db);
   } catch (e) {
     db.close();
