@@ -261,3 +261,23 @@ test("a message queued behind a routine run in the background survives the chat'
   host.release();
   await host.until(() => host.messagesOf(bot).includes("and the weather?"));
 });
+
+test("the news that a task ended goes to the front again after its turn failed, even in a chat not shown", async () => {
+  const bot = await backgroundTasksBot(host);
+  const GOAL = "research ALPHA";
+  host.loopScript(startsTask(GOAL), taskDoes(GOAL, [{ waitFor: "finish" }], "ALPHA costs $20."), {
+    match: "<task-ended",
+    steps: [{ exit: 1 }],
+  });
+  await say(host, GOAL);
+  await tasksOf(host, bot).running(GOAL);
+  const ended = () => frontHeard(host, bot).filter((t) => t.startsWith("<task-ended"));
+  await open(host.createBot("Other"));
+  host.allow("finish");
+  await host.until(() => ended().length === 1);
+  await host.until(() => !host.server.isWorking(bot));
+
+  await anotherTurn(bot, "status?");
+  await host.until(() => ended().length === 2);
+  expect(ended()[1]).toContain("ALPHA costs $20.");
+});

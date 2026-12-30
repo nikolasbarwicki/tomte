@@ -314,6 +314,7 @@ export function createChats(deps: ChatsDeps): Chats {
   /** Closes a chat that is neither shown nor running; its session resumes from disk when the bot is opened again. */
   function release(chat: Chat) {
     if (chat === current || chat.busy || chat.inbox.length || chat.presence !== "idle") return;
+    if (chat.front?.owes()) return;
     closeSessions(chat, "released");
     chats.delete(chat.bot.id);
   }

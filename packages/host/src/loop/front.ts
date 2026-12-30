@@ -22,6 +22,8 @@ export interface FrontDeps {
 interface Notice {
   text: string;
   taken?: (() => void) | undefined;
+  /** True for the app's, false for what the user said. */
+  app: boolean;
 }
 
 /**
@@ -32,6 +34,8 @@ export class Front {
   readonly tasks: Tasks;
   private readonly said: string[] = [];
   private readonly notices: Notice[] = [];
+  /** Notices whose turn failed, to go again with whatever comes next. */
+  private readonly failed: Notice[] = [];
   private busy = false;
   private closed = false;
   /** What it was told about the tasks a restart cut off, or "" when there were none. Forgotten when that turn fails. */
@@ -46,14 +50,25 @@ export class Front {
   /** The user's message. */
   send(text: string): void {
     this.said.push(text);
+    this.retry();
     this.recover();
     void this.run();
   }
 
   /** A message of the app's. */
   tell(text: string, taken?: () => void): void {
-    this.notices.push({ text, taken });
+    this.retry();
+    this.notices.push({ text, taken, app: true });
     void this.run();
+  }
+
+  /** True while a notice still has to reach it, so its chat stays. */
+  owes(): boolean {
+    return this.failed.length > 0;
+  }
+
+  private retry(): void {
+    this.notices.unshift(...this.failed.splice(0));
   }
 
   /** Tells it about the tasks an app restart cut off, once, so that it resumes them; false when there are none. */
@@ -82,7 +97,9 @@ export class Front {
   }
 
   private next(): Notice | undefined {
-    return this.said.length ? { text: this.said.splice(0).join("\n\n") } : this.notices.shift();
+    return this.said.length
+      ? { text: this.said.splice(0).join("\n\n"), app: false }
+      : this.notices.shift();
   }
 
   private async run() {
@@ -92,7 +109,11 @@ export class Front {
     for (let next = this.next(); next !== undefined && !this.closed; next = this.next()) {
       const out = await this.turn(next).catch((e: Error) => e);
       if (this.closed) return;
-      if (out instanceof Error && next.text === this.recovered) this.recovered = undefined;
+      if (out instanceof Error) {
+        // The restart notice is made again by `recover`; the user's own words are theirs to repeat.
+        if (next.text === this.recovered) this.recovered = undefined;
+        else if (next.app) this.failed.push(next);
+      }
       this.d.onTurn(out);
       if (this.stale !== undefined) this.d.thread.close(this.stale);
       this.stale = undefined;
