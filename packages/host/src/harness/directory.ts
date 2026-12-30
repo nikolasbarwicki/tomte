@@ -263,21 +263,17 @@ export function createHarnessDirectory(o: {
   const card = (id: AdapterId): HarnessCard => {
     const { cli } = harnesses[id];
     const file = path(id);
+    // Installed or not, it is not available here: nothing about the CLI is told, so no page offers to check or install it.
     if (o.remote)
       return {
-        found: file !== undefined,
+        found: false,
         status: "failed",
         detail: LOCAL_ONLY,
         models: [],
         cliVersion: null,
         checking: false,
         untested: false,
-        install: {
-          state: file === undefined ? "missing" : "installed",
-          canInstall: false,
-          version: cli.version,
-          error: null,
-        },
+        install: { state: "missing", canInstall: false, version: cli.version, error: null },
       };
     const kept = answers.get(id);
     const answer = file !== undefined && kept?.path === file ? kept : undefined;

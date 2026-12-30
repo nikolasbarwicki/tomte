@@ -298,17 +298,18 @@ describe("remote mode", () => {
     ).rejects.toThrow("remote mode runs bots on Claude Code only");
   });
 
-  test("offers no other harness", async () => {
+  test("offers no other harness, installed or not, as something to check again", async () => {
     const { h, w } = await start({}, REMOTE);
     await h.until(() => w.hostStatus() !== undefined);
     expect(states(w).antigravity).toBe("failed");
     const card = ModelProviders.parse(
       await (await h.ui("/api/providers", {})).json(),
     ).providers.find((p) => p.id === "antigravity");
+    // The CLI is installed, but a page says "Not available" only of a failed card that is also missing.
     expect(card).toMatchObject({
       status: "failed",
       checking: false,
-      install: { canInstall: false },
+      install: { state: "missing", canInstall: false },
     });
   });
 

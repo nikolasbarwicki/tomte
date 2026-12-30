@@ -54,7 +54,7 @@ export function statusLabel(p: Provider): string {
   if (p.install.state === "installing") return "Installing";
   if (p.status === "connected") return "Ready";
   if (p.install.state === "failed") return "Install failed";
-  // Only a remote host says this of a CLI that is not there: it runs bots on Claude alone.
+  // Only a remote host says `failed` and `missing`, installed or not: it runs bots on Claude alone.
   if (p.status === "failed") return p.install.state === "missing" ? "Not available" : "Not working";
   if (p.install.state === "missing") return "Not installed";
   if (p.tokenRejected) return "Token rejected";
