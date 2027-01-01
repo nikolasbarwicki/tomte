@@ -21,7 +21,7 @@ The single source of truth for the README's feature table; change both together.
 | Desktop app for macOS with tray, start at login and auto-update                    | Beta    | Unsigned until signing secrets exist                                                                    |
 | Linux server install with HTTPS (Caddy) or Tailscale                               | Beta    | [deploy kit](../deploy/README.md), [ADR-0006](adr/0006-remote-mode-is-linux-only.md)                    |
 | Windows and Linux desktop installers                                               | Beta    | Built by CI, never run yet                                                                              |
-| Signed and notarized macOS and Windows builds                                      | Planned | Code exists, never run against real certificates                                                        |
+| Signed and notarized macOS and Windows builds                                      | Planned | macOS arm64 signed and notarized locally; no signed release yet, Windows never signed                   |
 | Webhook triggers for routines                                                      | Planned |                                                                                                         |
 | Other harnesses per bot: Codex, Antigravity (`agy`), OpenCode, Pi                  | Beta    | Local mode only; a bot with the browser on needs Claude ([ADR-0016](adr/0016-harness-adapter-layer.md)) |
 | A fallback to another harness on a rate limit                                      | Planned |                                                                                                         |
@@ -31,7 +31,7 @@ The single source of truth for the README's feature table; change both together.
 Claims we have not run, so you know where the edges are:
 
 - Windows and Linux desktop installers have not been launched on a real machine.
-- Code signing and notarization have been tested against fixtures only.
+- Signing and notarization have run for real only on one Mac, for arm64 (`bun run sign:local`). The release workflow's signing and Windows signing have been tested against fixtures only.
 - Whether a sandboxed bot on macOS can read the Claude sign-in from the keychain was never probed ([threat model](threat-model.md#known-gaps)).
 - macOS auto-update of an unsigned app is not expected to work.
 - Gmail and Calendar on Google's hosted MCP servers have had one short test with a real account: a mail search, one send and the list of calendars. Drive, Docs, Sheets and Google's own approval requests have been tested only against a fake Google. With the access Tomte asks for, Google probably lets a bot trash, share and update only the Drive files that Tomte created ([ADR-0017](adr/0017-google-services-run-through-googles-mcp-servers.md#evaluation)).
