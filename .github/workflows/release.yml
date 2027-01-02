@@ -158,7 +158,8 @@ jobs:
     # The macOS job signs every binary in the bundled Chrome with a timestamp and notarizes, for two architectures.
     timeout-minutes: 120
     strategy:
-      fail-fast: true
+      # One OS's failure must not hide another's result; `publish` needs all of them anyway.
+      fail-fast: false
       matrix:
         # `archs` is what the app is packaged for; `hosts` selects the host artifacts those apps bundle; `bundle` is
         # the folder package:desktop writes (scripts/desktop-kit.ts bundleDirName).

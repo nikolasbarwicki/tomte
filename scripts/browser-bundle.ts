@@ -65,13 +65,16 @@ async function fetchVerified(url: string, name: string, sha256: string): Promise
   return file;
 }
 
-/** Unzips with the OS tool that keeps the app bundle intact: `ditto` keeps macOS symlinks and attributes. */
+/**
+ * Unzips with the OS tool that keeps the app bundle intact: `ditto` keeps macOS symlinks and attributes. Windows' own
+ * `tar` is named by path: in Git Bash `tar` is GNU tar, which reads no zip and takes `D:` for a remote host.
+ */
 async function unzip(zip: string, dest: string): Promise<void> {
   const cmd =
     process.platform === "darwin"
       ? ["ditto", "-x", "-k", zip, dest]
       : process.platform === "win32"
-        ? ["tar", "-xf", zip, "-C", dest]
+        ? [`${process.env.SystemRoot}\\System32\\tar.exe`, "-xf", zip, "-C", dest]
         : ["unzip", "-q", zip, "-d", dest];
   const p = Bun.spawn(cmd, { stdout: "inherit", stderr: "inherit" });
   if ((await p.exited) !== 0) throw new Error(`unpacking ${zip} failed`);
