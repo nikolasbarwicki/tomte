@@ -6,6 +6,7 @@
 //   bun scripts/signing.ts sign-host <binary>
 //       signs the host binary in place with this OS's identity (macOS: Developer ID Application, hardened runtime,
 //       timestamp and the entitlements of scripts/entitlements.mac.plist; Windows: Authenticode, SHA-256, timestamped).
+//       Needs only the certificate and its password, not the notarization key: a host binary is not notarized alone.
 //   bun scripts/signing.ts verify <bundleDir> <version> <arch>...
 //       checks a signed `package:desktop` run for this OS: the apps, the macOS update zips and the installer are signed
 //       and valid, notarized and stapled (macOS), and the bundled host and browser (engine, Chrome and its helpers and
@@ -152,6 +153,7 @@ async function signHostWindows(binary: string, dir: string): Promise<void> {
   const script = join(dir, "sign.ps1");
   await writeFile(script, SIGN_WINDOWS_SCRIPT);
   await run(["powershell", "-NoProfile", "-NonInteractive", "-File", script], {
+    WINDOWS_CERTIFICATE_PASSWORD: required("WINDOWS_CERTIFICATE_PASSWORD"),
     SIGN_PFX_PATH: pfx,
     SIGN_TARGET: binary,
     SIGN_TIMESTAMP_URL: TIMESTAMP_URL,
@@ -169,7 +171,6 @@ async function signHost(binary: string): Promise<void> {
   if (platform !== "darwin" && platform !== "win32") {
     throw new Error(`there is no host signing on ${platform}`);
   }
-  planSigning(platform, process.env, true);
   const dir = await mkdtemp(join(process.env.RUNNER_TEMP ?? tmpdir(), "tomte-sign-"));
   try {
     const target = resolve(binary);

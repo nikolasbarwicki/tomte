@@ -155,7 +155,8 @@ jobs:
     name: desktop ${{ matrix.os }}
     needs: [verify, host]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    # The macOS job signs every binary in the bundled Chrome with a timestamp and notarizes, for two architectures.
+    timeout-minutes: 120
     strategy:
       fail-fast: true
       matrix:
