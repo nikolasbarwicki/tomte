@@ -18,7 +18,7 @@ import { CREDENTIAL_FD, handCredential, stdioFor, type SpawnSpec } from "./spawn
 
 /** The name and version the host reports to Claude Code and to the MCP servers it hosts. */
 const APP = "tomte";
-export const VERSION = "0.1.1";
+export const VERSION = "0.1.2-rc.1";
 
 /** What the last full check found: the sign-in, its account (only while signed in) and the CLI's version. */
 interface ClaudeReport {
