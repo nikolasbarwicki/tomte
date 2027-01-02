@@ -71,7 +71,7 @@ The Electron main process runs no host code (enforced by `dependency-cruiser`); 
 
 ### 9. Supply chain
 
-Releases are built in GitHub Actions from a tag that must match `VERSION`; assets carry `SHA256SUMS`. macOS and Windows signing is implemented but has never run against real certificates, so current builds are unsigned. SBOM and provenance attestations are not in place yet.
+Releases are built in GitHub Actions from a tag that must match `VERSION`; assets carry `SHA256SUMS`. The release workflow signs and notarizes the macOS builds. Windows signing is implemented but has never run against a real certificate, so Windows builds are unsigned. SBOM and provenance attestations are not in place yet.
 
 ### 10. Google's services and prompt injection
 
@@ -102,7 +102,7 @@ With a real Google account, only a mail search, one approved send and the list o
 ## Known gaps
 
 - **macOS remote sign-in**: unverified whether a sandboxed bot can ask the keychain for the Claude sign-in. Remote mode is therefore Linux only ([ADR-0006](adr/0006-remote-mode-is-linux-only.md)); on a Mac the sign-in is only as private as your login session.
-- **Unsigned builds**: Gatekeeper and SmartScreen warn on first launch; macOS auto-update of an unsigned app is not expected to work.
+- **Unsigned builds**: SmartScreen warns on the first launch of the Windows app. Gatekeeper does the same for a macOS app built without the signing secrets, and auto-update of such an app is not expected to work.
 - **Windows and Linux desktop installers** are built by CI and have never been run.
 - **Plain HTTP**: a host exposed without HTTPS or Tailscale sends the session cookie in clear. The deploy kit sets up HTTPS; nothing forces you to use it.
 - **Model behaviour**: a bot that follows an injected instruction can misuse any `auto` tool. Keep write tools at `ask`.

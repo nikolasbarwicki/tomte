@@ -84,7 +84,8 @@ Regenerate the images with `bun run shots:readme`.
 | Desktop app for macOS with tray, start at login and auto-update                    | Beta    |
 | Linux server install with HTTPS (Caddy) or Tailscale                               | Beta    |
 | Windows and Linux desktop installers (built by CI, never run yet)                  | Beta    |
-| Signed and notarized macOS and Windows builds                                      | Planned |
+| Signed and notarized macOS builds                                                  | Beta    |
+| Signed Windows builds                                                              | Planned |
 | Webhook triggers for routines                                                      | Planned |
 | Other harnesses per bot: Codex, Antigravity (`agy`), OpenCode, Pi                  | Beta    |
 | A fallback to another harness on a rate limit                                      | Planned |
@@ -110,7 +111,7 @@ Open the URL, install and sign in to an agent (Claude or another) under Settings
 ### Desktop app (from the first release)
 
 1. Download the installer for your system from the [releases page](https://github.com/nikolasbarwicki/tomte/releases) and open it. On macOS, pick `arm64` for Apple silicon (Apple menu → About This Mac shows "Chip: Apple M…") and `x64` for Intel.
-2. Until builds are signed: on macOS, right-click Tomte.app → Open the first time; on Windows, SmartScreen → More info → Run anyway.
+2. The Windows installer is not signed yet: SmartScreen → More info → Run anyway.
 3. Without an agent CLI on your computer, the app opens on Settings → Models: install one there and sign in with your account. Nothing is installed unasked.
 
 ### Linux server (from the first release)
