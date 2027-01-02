@@ -4,7 +4,7 @@
 // holding a ground rect, the body path and the eyes path. Everything else is derived from them:
 //   .github/assets/      README logos, banners, download buttons, the social preview PNG (upload it in repo settings)
 //   packages/web/public/ favicon.svg, following the browser's colour scheme
-//   brand/               app-icon.png (Windows, Linux) and app-icon-mac.png (macOS grid), read by package:desktop
+//   brand/               app-icon.png (Linux), app-icon.ico (Windows) and app-icon-mac.png (macOS grid), read by package:desktop
 //   packages/desktop/assets/ trayTemplate.png and @2x, the body as a black template image macOS tints
 // PNGs are rendered by headless Chrome (CHROME_PATH, as the smokes use).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -130,11 +130,36 @@ async function render(
   page: Page,
   image: string,
   size: { width: number; height: number },
-  file: string,
-) {
-  await page.setViewportSize(size);
+  file?: string,
+): Promise<Buffer> {
+  // The viewport never goes below 1024: in a small one Chrome's screenshot is cut off and repeats from the top.
+  await page.setViewportSize({
+    width: Math.max(size.width, 1024),
+    height: Math.max(size.height, 1024),
+  });
   await page.setContent(`<!doctype html><html><body style="margin:0">${image}</body></html>`);
-  await page.screenshot({ path: file, omitBackground: true, clip: { x: 0, y: 0, ...size } });
+  const png = await page.screenshot({ omitBackground: true, clip: { x: 0, y: 0, ...size } });
+  if (file !== undefined) writeFileSync(file, png);
+  return png;
+}
+
+/** An `.ico` of square PNGs (Windows Vista and later read PNG entries); a side of 256 is written as 0. */
+function ico(images: { side: number; png: Buffer }[]): Buffer {
+  const head = Buffer.alloc(6 + 16 * images.length);
+  head.writeUInt16LE(1, 2);
+  head.writeUInt16LE(images.length, 4);
+  let offset = head.length;
+  for (const [i, { side, png }] of images.entries()) {
+    const at = 6 + 16 * i;
+    head.writeUInt8(side % 256, at);
+    head.writeUInt8(side % 256, at + 1);
+    head.writeUInt16LE(1, at + 4);
+    head.writeUInt16LE(32, at + 6);
+    head.writeUInt32LE(png.length, at + 8);
+    head.writeUInt32LE(offset, at + 12);
+    offset += png.length;
+  }
+  return Buffer.concat([head, ...images.map((image) => image.png)]);
 }
 
 /** The body's bounds in the 100-unit space, squared and padded, so the tray glyph fills its 18px box. */
@@ -171,6 +196,12 @@ try {
   await render(page, social, { width: 1280, height: 640 }, join(GITHUB, "social-preview.png"));
   await render(page, appIconMac, { width: 1024, height: 1024 }, join(BRAND, "app-icon-mac.png"));
   await render(page, appIcon, { width: 1024, height: 1024 }, join(BRAND, "app-icon.png"));
+  const entries: { side: number; png: Buffer }[] = [];
+  for (const side of [16, 24, 32, 48, 64, 128, 256]) {
+    const image = svg(side, side, tile("dark", 0, 0, side));
+    entries.push({ side, png: await render(page, image, { width: side, height: side }) });
+  }
+  writeFileSync(join(BRAND, "app-icon.ico"), ico(entries));
   const viewBox = await trayViewBox(page);
   for (const [file, size] of [
     ["trayTemplate.png", 18],

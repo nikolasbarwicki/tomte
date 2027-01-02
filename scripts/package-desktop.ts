@@ -125,8 +125,11 @@ const SIGNING_AND_PUBLISH_ENV = [
 ];
 
 const MAC_CATEGORY = "public.app-category.developer-tools";
-/** App icons drawn by `bun run brand:assets`: the macOS one sits on Apple's icon grid, the other fills its canvas. */
-const APP_ICON = join(ROOT, "brand/app-icon.png");
+/**
+ * App icons drawn by `bun run brand:assets`: the macOS one sits on Apple's icon grid, the others fill their canvas.
+ * Windows gets an `.ico`: electron-builder converts a PNG with a tool that never exits under Bun (`icnsFromPng`).
+ */
+const APP_ICON = join(ROOT, PLATFORM === "win32" ? "brand/app-icon.ico" : "brand/app-icon.png");
 const MAC_ICON_PNG = join(ROOT, "brand/app-icon-mac.png");
 /** The staged `.icns` of `MAC_ICON_PNG` (`icnsFromPng`), so electron-builder never converts an icon under Bun. */
 const MAC_ICON = join(STAGE, "app-icon-mac.icns");
