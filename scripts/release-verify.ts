@@ -137,12 +137,13 @@ const updatable = (name: string): boolean =>
   name.endsWith("-mac.zip") || name.endsWith(".exe") || name.endsWith(".AppImage");
 
 /**
- * Blockmaps a release must carry: the updater's differential download reads the zip's, the exe's and the AppImage's.
- * The `.deb` (fpm) has none, and the DMG's is optional: CI ships the one electron-builder writes, while a stapled DMG
- * (the local signing route, `scripts/local-signing.ts`) has none, since stapling changes the bytes it was built from.
+ * Blockmap files a release must carry: the updater's differential download reads the zip's and the exe's. An AppImage
+ * holds its own inside the file. The `.deb` (fpm) has none, and the DMG's is optional: CI ships the one
+ * electron-builder writes, while a stapled DMG (the local signing route, `scripts/local-signing.ts`) has none, since
+ * stapling changes the bytes it was built from.
  */
 const blockmapRequired = (installer: string): boolean =>
-  !installer.endsWith(".deb") && !installer.endsWith(".dmg");
+  installer.endsWith("-mac.zip") || installer.endsWith(".exe");
 
 /** Every file name a release folder holds for `version` and the scope's installers (all of them when published). */
 export function expectedFiles(
