@@ -38,7 +38,7 @@
     "fmt:check": "oxfmt --check",
     "lint": "oxlint --type-aware",
     "knip": "knip",
-    "prepare": "if git rev-parse --git-dir >/dev/null 2>&1; then lefthook install; fi",
+    "prepare": "if git rev-parse --git-dir >/dev/null; then lefthook install; fi",
     "build:desktop": "bun scripts/build-desktop.ts",
     "package:desktop": "bun scripts/package-desktop.ts",
     "sign:local": "bun scripts/sign-local.ts",
